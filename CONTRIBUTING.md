@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository; build base (G53) |
+| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository; build base (G53); Linux test stand (G54) |
 | Date | 2026-12-17 |
 | Related | [doc/DESIGN.md](doc/DESIGN.md) (architecture and decision log), [doc/API.md](doc/API.md) (API catalog), [PLAN.md](PLAN.md) (implementation plan) |
 
@@ -20,12 +20,12 @@ Every rule states its rationale and, where useful, the rejected alternative.
 
 ## 2. Formatting
 
-- **Emacs is authoritative:** indentation and braces as Emacs (cc-mode or lua-mode) sets them while typing; details below.
+- **Emacs is authoritative:** indentation and braces as Emacs (cc-mode, lua-mode or sh-mode) sets them while typing; details below.
   - Rationale: Emacs is the maintainer's main editor; a rule the editor fights on every line will not be kept.
-- **Line length at most 80 columns** in C, Lua and CMake code. Markdown files (`README.md`, `PLAN.md`, `CONTRIBUTING.md`, `DESIGN.md`, `API.md`, manual pages) have no fixed wrap: one paragraph or list item per line, so that they wrap cleanly in Typora and on GitHub (G24).
+- **Line length at most 80 columns** in C, Lua, CMake and shell code. Markdown files (`README.md`, `PLAN.md`, `CONTRIBUTING.md`, `DESIGN.md`, `API.md`, manual pages) have no fixed wrap: one paragraph or list item per line, so that they wrap cleanly in Typora and on GitHub (G24).
 - **Style in detail:** Emacs defaults without own settings (maintainer: GNU Emacs 27.2), that is cc-mode style `gnu` with 2 columns of indentation. Braces as the maintainer has typed them so far: `{` on the same line as `if`/`for`/function head (Emacs does not move it), blocks always with braces.
 - **No tabs:** the `.dir-locals.el` in the repository sets `indent-tabs-mode nil` (otherwise Emacs mixes in tabs from 8 columns on, which only look right at tab width 8). Typing habits do not change.
-- **`.dir-locals.el`** in the repository root, valid for all Emacs users: `((c-mode . ((c-file-style . "gnu") (c-basic-offset . 2) (indent-tabs-mode . nil) (fill-column . 80))) (lua-mode . ((lua-indent-level . 3) (indent-tabs-mode . nil) (fill-column . 80))))`; `lua-indent-level` is set so that Emacs users with their own setting also get 3 columns. In addition an `.editorconfig` for other editors (C and CMake 2 spaces, Lua 3 spaces, `max_line_length = 80` only for C, Lua and CMake, no limit for Markdown, no tabs, LF, UTF-8, no trailing whitespace).
+- **`.dir-locals.el`** in the repository root, valid for all Emacs users: `((c-mode . ((c-file-style . "gnu") (c-basic-offset . 2) (indent-tabs-mode . nil) (fill-column . 80))) (lua-mode . ((lua-indent-level . 3) (indent-tabs-mode . nil) (fill-column . 80))) (sh-mode . ((sh-basic-offset . 4) (indent-tabs-mode . nil) (fill-column . 80))))`; `lua-indent-level` and `sh-basic-offset` are set so that Emacs users with their own setting also get 3 or 4 columns. In addition an `.editorconfig` for other editors (C and CMake 2 spaces, Lua 3 spaces, shell scripts 4 spaces, `max_line_length = 80` only for C, Lua, CMake and shell scripts, no limit for Markdown, no tabs, LF, UTF-8, no trailing whitespace).
 - **No `.clang-format` as a rule**, because it would conflict with cc-mode in the details. The kernel generator writes directly in the same style. Rejected: automatic formatting with clang-format.
 
 ## 3. Naming
@@ -233,3 +233,4 @@ numlu/
 | G51 | 2026-12-15 | Review 12 | The charging of received arrays is implemented in `bind-lanes`, in the helper of `bind-gc` (design #203) |
 | G52 | 2026-12-15 | Review 13 | The helper of `bind-gc` reads each operand header again after the result userdata and all buffers of the call exist, and takes the reference and the header copy only then; nothing reads the Lua header after the reference is taken; a view function reads the operand header after the view's userdata exists (design #205) |
 | G53 | 2026-12-17 | Build base | Interface targets `numlu::options`, `numlu::layer_*` and `numlu::module`, one layer target per target; headers included by bare name and unique across `src/` and `include/`; `.gitignore` (added by the maintainer with `repo-skeleton`) in the directory tree (task `build-base`) |
+| G54 | 2026-12-17 | Linux test stand | Shell scripts (so far only `tools/linux-deps.sh`) are POSIX `sh` (they run under dash), indented as Emacs `sh-mode` does by default (4 columns), no tabs, at most 80 columns, and shellcheck finds nothing; `.dir-locals.el` and `.editorconfig` got their `sh` entries (task `build-linux`, design #209) |

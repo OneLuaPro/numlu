@@ -1,0 +1,4 @@
+# NumPy and SciPy for test/data/gen_reference.py (design section 15, #175).
+# tools/linux-deps.sh installs these fixed versions into its Python venv.
+numpy==2.5.5
+scipy==1.18.1

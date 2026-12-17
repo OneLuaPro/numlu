@@ -5,4 +5,7 @@
             (fill-column . 80)))
  (lua-mode . ((lua-indent-level . 3)
               (indent-tabs-mode . nil)
-              (fill-column . 80))))
+              (fill-column . 80)))
+ (sh-mode . ((sh-basic-offset . 4)
+             (indent-tabs-mode . nil)
+             (fill-column . 80))))

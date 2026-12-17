@@ -27,6 +27,8 @@ The user documentation (ldoc) follows with the code.
 
 numlu is built with CMake (3.31 or newer) and Intel oneAPI on Windows x64, as part of the OneLuaPro superbuild or on its own; the C sources are portable C11 and also build on Linux with gcc and clang for sanitizer runs. Prerequisites: Lua 5.5 from [OneLuaPro/lua](https://github.com/OneLuaPro/lua) (found through `find_package(liblua CONFIG)` and `-DLUA_HINTS=<prefix>`, default `c:/Apps` on Windows; its interpreter runs the kernel generator), Intel oneMKL (linked statically; found through the oneAPI environment `setvars` or `-DMKL_DIR=<prefix>/lib/cmake/mkl`) and, at run time, lcomplex. ldoc, busted and luacheck are taken only from `<CMAKE_INSTALL_PREFIX>/bin` and only when an option needs them, never from `PATH`; without `-DCMAKE_INSTALL_PREFIX` numlu installs into the Lua prefix. The build options are described in [doc/DESIGN.md](doc/DESIGN.md), section 14; they are added step by step in phase 0.
 
+On Linux, `sh tools/linux-deps.sh <root>` sets up the test stand: Lua 5.5, lcomplex, lanes, busted, luacheck and ldoc from the OneLuaPro forks, and oneMKL, CMake, NumPy and SciPy from pip, all in fixed versions. Then `. <root>/env.sh` and `cmake -C <root>/numlu-linux.cmake -S . -B <build>` configure numlu against it.
+
 ## History
 
 An earlier attempt (March 2026) stopped before the arithmetic operations. Its state is kept as tag `v0.0-prototype` and branch `legacy`; `main` starts anew.
