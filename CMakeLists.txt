@@ -9,12 +9,12 @@
 # Base from the task build-base: platform and compiler checks, options,
 # C runtime, C standard, floating-point model, warnings, and the interface
 # targets that carry them to every target of numlu; oneMKL from the task
-# build-mkl. Lua and the tools follow with build-tools (see PLAN.md and
+# build-mkl; Lua and the tools from build-tools (see PLAN.md and
 # doc/DESIGN.md, section 14).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
-# see the section oneMKL below):
-#   cmake -S . -B build -G Ninja
+# Lua and the tools as in the section "Lua and tools" below):
+#   cmake -S . -B build -G Ninja -DLUA_HINTS=<prefix of Lua 5.5>
 #   cmake --build build
 #
 # Every numlu target links numlu::options (directly or through one of the
@@ -263,12 +263,145 @@ if(NOT MKL_FOUND)
 endif()
 
 # ------------------------------------------------------------------------------
+# Lua and tools (design section 14, #79, #88, #112, #208)
+# ------------------------------------------------------------------------------
+# Never programs from PATH. Lua 5.5 (headers, on Windows the import library
+# liblua.lib, and the interpreter for the kernel generator) comes from
+# LUA_HINTS; in the superbuild that is ONELUAPRO_BUILDROOT, where only Lua
+# lies. ldoc, luacheck, busted and the interpreter of the smoke test come
+# from CMAKE_INSTALL_PREFIX/bin; in the superbuild that is ONELUAPRO_PREFIX,
+# where those packages are installed. Every search looks only in that one
+# directory and runs anew on each configure, so a changed LUA_HINTS or
+# CMAKE_INSTALL_PREFIX takes effect in an existing build directory.
+if(WIN32)
+  set(NUMLU_LUA_HINTS_DEFAULT "c:/Apps")
+else()
+  set(NUMLU_LUA_HINTS_DEFAULT "")
+endif()
+set(LUA_HINTS "${NUMLU_LUA_HINTS_DEFAULT}" CACHE PATH
+  "Prefix of Lua 5.5 from OneLuaPro/lua (superbuild: ONELUAPRO_BUILDROOT)")
+if(NOT LUA_HINTS)
+  message(FATAL_ERROR "Pass -DLUA_HINTS=<prefix>, the prefix of Lua 5.5 "
+    "built with OneLuaPro/lua (it holds bin/lua and "
+    "share/cmake/liblua/libluaConfig.cmake).")
+endif()
+file(TO_CMAKE_PATH "${LUA_HINTS}" NUMLU_LUA_PREFIX)
+
+# numlu_find_tool(<var> <name> <dir>): <var> is the full path of program
+# <name> in <dir>, or <var>-NOTFOUND. No cache entry: numlu chooses its
+# tools only through LUA_HINTS and CMAKE_INSTALL_PREFIX, so a -D<var>
+# passed in is refused rather than silently used or ignored.
+function(numlu_find_tool var name dir)
+  if(DEFINED CACHE{${var}})
+    message(FATAL_ERROR "${var} was passed in; numlu finds ${name} itself "
+      "in ${dir} (design section 14). Remove -D${var}.")
+  endif()
+  find_program(${var} NAMES ${name} PATHS "${dir}"
+    NO_DEFAULT_PATH NO_CACHE)
+  set(${var} "${${var}}" PARENT_SCOPE)
+endfunction()
+
+# numlu_check_lua(<exe> <what>): <exe> must run and be Lua 5.5. -E ignores
+# LUA_INIT, LUA_PATH and LUA_CPATH of the environment.
+function(numlu_check_lua exe what)
+  execute_process(COMMAND "${exe}" -E -e "io.write(_VERSION)"
+    RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err
+    TIMEOUT 60)
+  if(NOT res STREQUAL "0" OR NOT out STREQUAL "Lua 5.5")
+    message(FATAL_ERROR "${what} ${exe} does not run as Lua 5.5 "
+      "(exit: ${res}, _VERSION: \"${out}\").\n${err}")
+  endif()
+endfunction()
+
+# liblua: headers and, on Windows, liblua.lib with LUA_BUILD_AS_DLL (the
+# imported target liblua carries both); on Linux only the headers, the Lua
+# API comes from the interpreter. liblua_DIR is cleared first: find_package
+# reuses a cached liblua_DIR without searching.
+unset(liblua_DIR CACHE)
+find_package(liblua 5.5 CONFIG QUIET
+  PATHS "${NUMLU_LUA_PREFIX}" NO_DEFAULT_PATH)
+if(NOT liblua_FOUND)
+  set(NUMLU_LUA_REASON "")
+  foreach(cfg ver IN ZIP_LISTS liblua_CONSIDERED_CONFIGS
+      liblua_CONSIDERED_VERSIONS)
+    string(APPEND NUMLU_LUA_REASON "\nFound version ${ver} in ${cfg}.")
+  endforeach()
+  message(FATAL_ERROR "numlu needs Lua 5.5 from OneLuaPro/lua under "
+    "LUA_HINTS=${LUA_HINTS} (share/cmake/liblua/libluaConfig.cmake)."
+    "${NUMLU_LUA_REASON}")
+endif()
+
+# Interpreter for the kernel generator (gen-base), next to liblua
+numlu_find_tool(LUA_EXECUTABLE lua "${NUMLU_LUA_PREFIX}/bin")
+if(NOT LUA_EXECUTABLE)
+  message(FATAL_ERROR "No Lua interpreter in ${NUMLU_LUA_PREFIX}/bin "
+    "(LUA_HINTS); the kernel generator needs it.")
+endif()
+numlu_check_lua("${LUA_EXECUTABLE}" "The Lua interpreter of LUA_HINTS")
+
+# Without an explicit install prefix numlu installs next to Lua, as the
+# other OneLuaPro packages do (CMake's default would be a separate
+# directory without lua and the tools)
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(CMAKE_INSTALL_PREFIX "${LIBLUA_INSTALLDIR}" CACHE PATH
+    "Install path prefix, prepended onto install directories." FORCE)
+endif()
+file(TO_CMAKE_PATH "${CMAKE_INSTALL_PREFIX}" NUMLU_TOOL_PREFIX)
+set(NUMLU_TOOL_DIR "${NUMLU_TOOL_PREFIX}/bin")
+
+# Tools from the install prefix, only those the options need (design #112:
+# luacheck only with NUMLU_BUILD_TESTS, not in the smoke test).
+# numlu_need_tool(<var> <name> <option>) records that <option> needs the
+# program <name>; each program is then searched once.
+set(NUMLU_TOOL_VARS "")
+macro(numlu_need_tool var name opt)
+  if(NOT "${var}" IN_LIST NUMLU_TOOL_VARS)
+    list(APPEND NUMLU_TOOL_VARS ${var})
+    set(NUMLU_TOOL_NAME_${var} ${name})
+  endif()
+  list(APPEND NUMLU_TOOL_OPTS_${var} ${opt})
+endmacro()
+if(NUMLU_BUILD_DOC)
+  numlu_need_tool(LDOC_EXECUTABLE ldoc NUMLU_BUILD_DOC)
+endif()
+if(NUMLU_BUILD_TESTS)
+  numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_BUILD_TESTS)
+  numlu_need_tool(LUACHECK_EXECUTABLE luacheck NUMLU_BUILD_TESTS)
+endif()
+if(NUMLU_SMOKE_TEST)
+  numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SMOKE_TEST)
+  numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_SMOKE_TEST)
+endif()
+set(NUMLU_TOOLS_FOUND "")
+set(NUMLU_TOOLS_MISSING "")
+foreach(var IN LISTS NUMLU_TOOL_VARS)
+  numlu_find_tool(${var} ${NUMLU_TOOL_NAME_${var}} "${NUMLU_TOOL_DIR}")
+  if(${var})
+    list(APPEND NUMLU_TOOLS_FOUND ${var})
+  else()
+    list(JOIN NUMLU_TOOL_OPTS_${var} ", " opts)
+    string(APPEND NUMLU_TOOLS_MISSING
+      "\n  ${NUMLU_TOOL_NAME_${var}} (${opts})")
+  endif()
+endforeach()
+if(NUMLU_TOOLS_MISSING)
+  message(FATAL_ERROR "Missing in ${NUMLU_TOOL_DIR} "
+    "(CMAKE_INSTALL_PREFIX/bin):${NUMLU_TOOLS_MISSING}\nInstall them "
+    "there, pass the right -DCMAKE_INSTALL_PREFIX, or switch those options "
+    "off.")
+endif()
+if(LUA_INSTALLED_EXECUTABLE)
+  numlu_check_lua("${LUA_INSTALLED_EXECUTABLE}"
+    "The Lua interpreter of the smoke test")
+endif()
+
+# ------------------------------------------------------------------------------
 # numlu::layer_* - separate include paths per layer
 # ------------------------------------------------------------------------------
 # Each layer sees only the directories the design allows it (CONTRIBUTING.md,
 # section 7; G12, G53): the core neither Lua nor MKL, the backend MKL
 # (include path, MKL_ILP64 and the link line from MKL::MKL), the binding Lua
-# (build-tools adds it there) but not MKL. Headers are included by their
+# (liblua, see above) but not MKL. Headers are included by their
 # bare name, so header names are unique across src/ and include/. A target
 # links exactly one layer.
 set(NUMLU_INC_PORT    ${PROJECT_SOURCE_DIR}/src/port)
@@ -300,7 +433,7 @@ add_library(numlu::layer_binding ALIAS numlu_layer_binding)
 target_include_directories(numlu_layer_binding INTERFACE
   ${NUMLU_INC_BINDING} ${NUMLU_INC_PUBLIC} ${NUMLU_INC_BACKEND}
   ${NUMLU_INC_CORE} ${NUMLU_INC_PORT})
-target_link_libraries(numlu_layer_binding INTERFACE numlu::options)
+target_link_libraries(numlu_layer_binding INTERFACE numlu::options liblua)
 
 # ------------------------------------------------------------------------------
 # numlu::module - link settings for the Lua module (numlu.dll / numlu.so)
@@ -336,6 +469,12 @@ message(STATUS "  flags passed   ${NUMLU_SUMMARY_PASSED}")
 message(STATUS "  numlu flags    ${NUMLU_SUMMARY_OPTS}")
 message(STATUS "  oneMKL         ${MKL_VERSION} (${MKL_LINK}, "
   "${MKL_INTERFACE}, ${MKL_THREADING}) in ${MKL_ROOT}")
+message(STATUS "  Lua            ${liblua_VERSION} in ${LIBLUA_INSTALLDIR}")
+message(STATUS "  generator Lua  ${LUA_EXECUTABLE}")
+message(STATUS "  install prefix ${CMAKE_INSTALL_PREFIX}")
+foreach(var IN LISTS NUMLU_TOOLS_FOUND)
+  message(STATUS "  ${var} = ${${var}}")
+endforeach()
 foreach(opt IN ITEMS NUMLU_BUILD_TESTS NUMLU_WERROR NUMLU_BUILD_DOC
     NUMLU_SMOKE_TEST NUMLU_WITH_HDF5 NUMLU_MKL_THREADING)
   message(STATUS "  ${opt} = ${${opt}}")
