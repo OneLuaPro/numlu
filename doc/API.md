@@ -78,7 +78,7 @@
 |---|---|---|---|---|
 | `tostring(A)`, `print(A)` | `__tostring` | string | 1 | #39 |
 | `printoptions` | `numlu.printoptions{precision = 4, threshold = 1000, linewidth = 100}` (defaults); without argument: query only | table of the previous values (proposal) | 1 | #39 |
-| `gcoptions` | `numlu.gcoptions{threshold, factor, cap}` – threshold, factor and upper limit from design section 6 (`cap` default 1 GB; field names proposal); without argument: query only; the threshold GC runs only while Lua's collector runs (not after `collectgarbage("stop")`); `printoptions` and `gcoptions` apply per Lua state, a new lane starts with the defaults | table of the previous values (proposal) | 1 | #54, #115, #151 |
+| `gcoptions` | `numlu.gcoptions{threshold, factor, cap}` – trigger `min(max(threshold, factor × Lua heap after numlu's last full collection), cap)` from design section 6 (defaults 64 MB, 2, 1 GB, #212; field names proposal); without argument: query only; the threshold GC runs only while Lua's collector runs (not after `collectgarbage("stop")`); `printoptions` and `gcoptions` apply per Lua state, a new lane starts with the defaults | table of the previous values (proposal) | 1 | #54, #115, #151, #212 |
 | `memstats` | `numlu.memstats({reset})` – `{reset = true}` resets the peak values | table `{live_bytes, live_buffers, peak_bytes, peak_buffers, foreign_bytes, foreign_buffers, since_gc}` (field names proposal) | 1 | #54, #108 |
 | `isarray` | `numlu.isarray(x)` – function only, never raises an error | Boolean (`true` for arrays and views) | 1 | #143 |
 | `nan` | `numlu.nan` – positive quiet NaN as Lua number (Inf: `math.huge`) | Lua number | 1 | #159 |

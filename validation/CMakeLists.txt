@@ -12,7 +12,7 @@
 # interpreter of the install prefix, where lanes and lcomplex are installed
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
-#   cmake --build <build> --target val-lanes
+#   cmake --build <build> --target val-lanes   (or val-gc)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -41,3 +41,14 @@ add_custom_target(val-lanes
   USES_TERMINAL
   VERBATIM
   COMMENT "val-lanes: lanes measurements with rbuf")
+
+# val-gc: the threshold GC of the own memory accounting in the main state
+# and in lanes (PLAN.md val-gc; design section 6, #54, #200); about 70 s
+add_custom_target(val-gc
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_gc.lua"
+  DEPENDS rbuf
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-gc: threshold GC measurements with rbuf")

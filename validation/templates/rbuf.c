@@ -28,8 +28,15 @@
 **   counter only if the collection returned 0. The first call that gets a
 **   received array charges it to the calling state (#201); an exempt
 **   element access does so once and then runs the threshold test (#202).
-** - Process-wide atomic counters: live buffers and their peak, live bytes,
-**   buffers created.
+** - Process-wide atomic counters: live buffers and live bytes with their
+**   peaks, buffers created.
+** - For val-gc: the bytes per array object can be set (objcharge), the
+**   trigger can grow with the Lua heap measured after the last threshold
+**   collection (heapfactor, a candidate rule), and a guard object whose
+**   __gc runs at the end of each cycle of Lua's own collector counts those
+**   cycles and the threshold collections that follow one within half a
+**   trigger (guard = "watch"), or also resets the counter (guard =
+**   "reset", the guard object of design section 6).
 ** - The module pins itself (Windows: GetModuleHandleExW with PIN, Linux:
 **   -z nodelete from numlu::module), as numlu does (design section 6), so
 **   that __gc stays valid in keeper states closed at process exit.
@@ -39,13 +46,19 @@
 **                           bytes (default 8 n) is the accounted size
 **   rbuf.isarray(x)
 **   rbuf.memstats([reset])  {live_buffers, peak_buffers, live_bytes,
-**                           created, since_gc, collections, charged};
-**                           the last three belong to the calling state;
-**                           reset = true sets the peak to the live count
-**   rbuf.gcoptions{threshold, factor, cap, charge}
-**                           per state; charge = false switches off the
-**                           charging of received arrays (measurement only);
-**                           returns the previous values
+**                           peak_bytes, created, since_gc, collections,
+**                           charged, cycles, doubles}; the last five
+**                           belong to the calling state; reset = true sets
+**                           the peaks to the live values
+**   rbuf.gcoptions{threshold, factor, heapfactor, cap, objcharge, charge,
+**                 guard}
+**                           per state; trigger min(max(threshold, factor x
+**                           live bytes, heapfactor x Lua heap after the
+**                           last threshold collection), cap); charge =
+**                           false switches off the charging of received
+**                           arrays, guard is "off", "watch" or "reset"
+**                           (measurement only); returns the previous
+**                           values
 **   rbuf.exitreport()       print the live buffers to stderr at exit
 **   rbuf.__array_mt         the metatable (lanes looks it up by name)
 **   A:sum()                 a reduction: charges, threshold test
@@ -99,17 +112,32 @@ typedef struct rbuf_State {
   int64_t since;                /* allocated since the last full cycle */
   int64_t threshold;
   double factor;
+  double heapfactor;            /* val-gc: times heapLive (0: off) */
+  double heapLive;              /* Lua heap after the last collection */
   int64_t cap;
+  int64_t objcharge;            /* bytes per array object (#200) */
   int64_t collections;          /* threshold collections that ran */
   int64_t charged;              /* received arrays charged */
+  int64_t cycles;               /* guard: Lua's own cycles seen */
+  int64_t doubles;              /* guard: collections soon after one */
+  int64_t sinceCycle;           /* guard: since at the last own cycle */
   int charge;                   /* charge received arrays (default on) */
+  int guard;                    /* RBUF_GUARD_* */
+  int cycleSeen;                /* guard: own cycle since the last run */
+  int inCollect;                /* inside the threshold LUA_GCCOLLECT */
 } rbuf_State;
 
+#define RBUF_GUARD_OFF 0
+#define RBUF_GUARD_WATCH 1      /* count Lua's own cycles */
+#define RBUF_GUARD_RESET 2      /* ... and reset the counter (#54) */
+
 /* Process-wide counters and the one-time initialization (G18) */
-static atomic_llong liveBuffers, peakBuffers, liveBytes, created;
+static atomic_llong liveBuffers, peakBuffers, liveBytes, peakBytes;
+static atomic_llong created;
 static atomic_int exitReportOn;
 static atomic_flag onceFlag = ATOMIC_FLAG_INIT;
 static const char stateKey = 0;  /* registry key; its address pins below */
+static const char guardKey = 0;  /* registry key of the guard metatable */
 
 static void *alignedAlloc(size_t size) {
   size = size == 0 ? RBUF_ALIGN : (size + RBUF_ALIGN - 1)
@@ -163,20 +191,55 @@ static void gcCheck(lua_State *L, rbuf_State *s) {
   double trigger = s->factor * (double)atomic_load(&liveBytes);
   if (trigger < (double)s->threshold)
     trigger = (double)s->threshold;
+  if (trigger < s->heapfactor * s->heapLive)
+    trigger = s->heapfactor * s->heapLive;
   if (trigger > (double)s->cap)
     trigger = (double)s->cap;
   if ((double)s->since > trigger && lua_gc(L, LUA_GCISRUNNING) == 1) {
+    int rc;
     s->collections++;
-    if (lua_gc(L, LUA_GCCOLLECT) == 0)
+    if (s->cycleSeen && (double)(s->since - s->sinceCycle) < trigger / 2)
+      s->doubles++;
+    s->cycleSeen = 0;
+    s->inCollect = 1;
+    rc = lua_gc(L, LUA_GCCOLLECT);
+    s->inCollect = 0;
+    if (rc == 0) {
       s->since = 0;
+      s->heapLive = 1024.0 * lua_gc(L, LUA_GCCOUNT) + lua_gc(L, LUA_GCCOUNTB);
+    }
   }
+}
+
+/* val-gc: a guard object, garbage from birth, whose __gc tells that a
+** cycle of Lua's own collector ended; it makes its successor there */
+static void newGuard(lua_State *L) {
+  lua_newuserdatauv(L, 0, 0);
+  lua_rawgetp(L, LUA_REGISTRYINDEX, &guardKey);
+  lua_setmetatable(L, -2);
+  lua_pop(L, 1);
+}
+
+static int l_guardgc(lua_State *L) {
+  rbuf_State *s = getState(L);
+  if (s == NULL || s->guard == RBUF_GUARD_OFF)
+    return 0;
+  if (!s->inCollect) {
+    s->cycles++;
+    s->cycleSeen = 1;
+    s->sinceCycle = s->since;
+    if (s->guard == RBUF_GUARD_RESET)
+      s->sinceCycle = s->since = 0;
+  }
+  newGuard(L);
+  return 0;
 }
 
 static void charge(rbuf_State *s, rbuf_Array *a) {
   if (a->flags & RBUF_RECEIVED) {
     a->flags &= ~RBUF_RECEIVED;
     if (s->charge && a->buf) {
-      s->since += a->buf->bytes + RBUF_OBJCHARGE;
+      s->since += a->buf->bytes + s->objcharge;
       s->charged++;
     }
   }
@@ -244,13 +307,17 @@ static int l_new(lua_State *L) {
   a->buf = b;
   a->len = n;
   atomic_fetch_add(&created, 1);
-  atomic_fetch_add(&liveBytes, bytes);
+  live = atomic_fetch_add(&liveBytes, bytes) + bytes;
+  peak = atomic_load(&peakBytes);
+  while (live > peak
+         && !atomic_compare_exchange_weak(&peakBytes, &peak, live)) {
+  }
   live = atomic_fetch_add(&liveBuffers, 1) + 1;
   peak = atomic_load(&peakBuffers);
   while (live > peak
          && !atomic_compare_exchange_weak(&peakBuffers, &peak, live)) {
   }
-  s->since += bytes + RBUF_OBJCHARGE;
+  s->since += bytes + s->objcharge;
   return 1;
 }
 
@@ -289,7 +356,7 @@ static int l_view(lua_State *L) {
   atomic_fetch_add(&v->buf->refs, 1);
   v->offset = a->offset + (i - 1);
   v->len = j - i + 1;
-  s->since += RBUF_OBJCHARGE;
+  s->since += s->objcharge;
   return 1;
 }
 
@@ -367,18 +434,25 @@ static void setInt(lua_State *L, const char *k, int64_t v) {
 
 static int l_memstats(lua_State *L) {
   rbuf_State *s = getState(L);
-  if (lua_toboolean(L, 1))
+  if (lua_toboolean(L, 1)) {
     atomic_store(&peakBuffers, atomic_load(&liveBuffers));
-  lua_createtable(L, 0, 7);
+    atomic_store(&peakBytes, atomic_load(&liveBytes));
+  }
+  lua_createtable(L, 0, 10);
   setInt(L, "live_buffers", atomic_load(&liveBuffers));
   setInt(L, "peak_buffers", atomic_load(&peakBuffers));
   setInt(L, "live_bytes", atomic_load(&liveBytes));
+  setInt(L, "peak_bytes", atomic_load(&peakBytes));
   setInt(L, "created", atomic_load(&created));
   setInt(L, "since_gc", s->since);
   setInt(L, "collections", s->collections);
   setInt(L, "charged", s->charged);
+  setInt(L, "cycles", s->cycles);
+  setInt(L, "doubles", s->doubles);
   return 1;
 }
+
+static const char *const guardNames[] = {"off", "watch", "reset", NULL};
 
 static int l_gcoptions(lua_State *L) {
   rbuf_State *s = getState(L);
@@ -389,19 +463,32 @@ static int l_gcoptions(lua_State *L) {
       s->threshold = luaL_checkinteger(L, -1);
     if (lua_getfield(L, 1, "factor") != LUA_TNIL)
       s->factor = luaL_checknumber(L, -1);
+    if (lua_getfield(L, 1, "heapfactor") != LUA_TNIL)
+      s->heapfactor = luaL_checknumber(L, -1);
     if (lua_getfield(L, 1, "cap") != LUA_TNIL)
       s->cap = luaL_checkinteger(L, -1);
+    if (lua_getfield(L, 1, "objcharge") != LUA_TNIL)
+      s->objcharge = luaL_checkinteger(L, -1);
     if (lua_getfield(L, 1, "charge") != LUA_TNIL)
       s->charge = lua_toboolean(L, -1);
-    lua_pop(L, 4);
+    if (lua_getfield(L, 1, "guard") != LUA_TNIL)
+      s->guard = luaL_checkoption(L, -1, NULL, guardNames);
+    lua_pop(L, 7);
+    if (old.guard == RBUF_GUARD_OFF && s->guard != RBUF_GUARD_OFF)
+      newGuard(L);
   }
-  lua_createtable(L, 0, 4);
+  lua_createtable(L, 0, 7);
   setInt(L, "threshold", old.threshold);
   lua_pushnumber(L, old.factor);
   lua_setfield(L, -2, "factor");
+  lua_pushnumber(L, old.heapfactor);
+  lua_setfield(L, -2, "heapfactor");
   setInt(L, "cap", old.cap);
+  setInt(L, "objcharge", old.objcharge);
   lua_pushboolean(L, old.charge);
   lua_setfield(L, -2, "charge");
+  lua_pushstring(L, guardNames[old.guard]);
+  lua_setfield(L, -2, "guard");
   return 1;
 }
 
@@ -435,8 +522,13 @@ RBUF_EXPORT int luaopen_rbuf(lua_State *L) {
   s->threshold = 64 * 1024 * 1024;
   s->factor = 0.0;
   s->cap = 1024 * 1024 * 1024;
+  s->objcharge = RBUF_OBJCHARGE;
   s->charge = 1;
   lua_rawsetp(L, LUA_REGISTRYINDEX, &stateKey);
+  lua_createtable(L, 0, 1);
+  lua_pushcfunction(L, l_guardgc);
+  lua_setfield(L, -2, "__gc");
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &guardKey);
   luaL_newlib(L, moduleFuncs);
   luaL_newmetatable(L, RBUF_MT);
   luaL_newlib(L, methods);
