@@ -13,9 +13,12 @@
 --   before-lr   as before, then lanes.require("rbuf") as well
 -- Cases: send (main to a Linda), lrecv (a lane receives it), arg (lane
 -- argument), lsend (a lane sends an array to the main state), ret (a lane
--- returns an array). Measured with the lanes fork c78fb73: "ret" aborts
--- the process in every order but "lanes" (lanes raises the error in the
--- lane's state outside a protected call), so the runner leaves it out.
+-- returns an array). Since the lanes fork dbba8ef a later lanes.require
+-- also renames a module loaded before lanes.configure, so "before-lr"
+-- works like "lanes", and a value that the caller cannot receive from a
+-- lane raises a Lua error in the caller (with c78fb73, "ret" aborted the
+-- process in every order but "lanes", and "before-lr" failed like
+-- "before").
 --
 -- Usage: lua lanes_require.lua <order> <case>
 -- Prints one line: OK (the transfer works, or fails with a Lua error as
@@ -75,7 +78,8 @@ end)
 local works = ok and (res == 6 or res == 3)
 -- Only lanes.require after lanes.configure is expected to work; "before"
 -- passes a send to a Linda, which stays inside the main state's names
-local expected = order == "lanes" or (case == "send" and order ~= "plain")
+local expected = order == "lanes" or order == "before-lr"
+   or (case == "send" and order == "before")
 local detail = works and "works"
    or ("error: " .. tostring(res):gsub("^.-:%d+: ", ""):sub(1, 80))
 print(string.format("%s %-9s %-5s %s", works == expected and "OK  " or "FAIL",

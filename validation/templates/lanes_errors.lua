@@ -9,7 +9,8 @@
 -- (lanes.collectgarbage) the count of live buffers is back to 0.
 --
 -- Usage: lua lanes_errors.lua <keepers_gc_threshold>
--- Prints one line per check, starting with OK or FAIL.
+-- Prints one line per check, starting with OK or FAIL, and an INFO line
+-- with the counts at the end.
 
 local threshold = math.tointeger(tonumber(arg[1])) or -1
 local lanes = require("lanes").configure{keepers_gc_threshold = threshold}
@@ -104,11 +105,11 @@ do
 end
 
 -- A lane whose arguments cannot be copied: the arrays copied before the
--- failure sit in the state of the lane, which never runs. Measured with
--- the lanes fork c78fb73: if the main state collects the failed lane's
--- handle at once (before the lane's thread has ended), lanes never closes
--- that state, not even at process exit; if it collects later, nothing
--- stays. So this case only reports.
+-- failure sit in the state of the lane, which never runs, until its
+-- thread closes it. The main state collects the failed lane's handle at
+-- once (before the lane's thread has ended) or later. With the lanes
+-- fork c78fb73 the first left that state open until the process ended
+-- (a race in lanes, fixed in dbba8ef).
 for _, early in ipairs{false, true} do
    local gen = lanes.gen("*", {required = {"rbuf"}}, function()
       return true
@@ -124,11 +125,11 @@ for _, early in ipairs{false, true} do
       lanes.sleep(0.05)
    end
    local after, secs = settled()
-   print(string.format("INFO threshold %2d failed lane(A, coroutine) x %d, "
-                          .. "handle collected %s: %d failed, live after "
-                          .. "keeper GC %d (%.0f ms)", threshold, rounds,
-                       early and "at once" or "later", failed, after,
-                       secs * 1000))
+   check(string.format("failed lane(A, coroutine) x %d, handle collected "
+                          .. "%s", rounds, early and "at once" or "later"),
+         failed == rounds and after == 0,
+         string.format("%d failed, live after keeper GC %d (%.0f ms)",
+                       failed, after, secs * 1000))
 end
 print(string.format("INFO threshold %2d live at the end %d, created %d",
                     threshold, live(), rbuf.memstats().created))

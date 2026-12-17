@@ -114,13 +114,10 @@ print("\n== error paths")
 step("lanes_errors.lua", "-1")
 step("lanes_errors.lua", "0")
 
-print("\n== loading the module (\"ret\" aborts the process unless the order"
-         .. " is \"lanes\")")
+print("\n== loading the module")
 for _, order in ipairs{"lanes", "plain", "before", "before-lr"} do
    for _, case in ipairs{"send", "lrecv", "arg", "lsend", "ret"} do
-      if order == "lanes" or case ~= "ret" then
-         step("lanes_require.lua", order, case)
-      end
+      step("lanes_require.lua", order, case)
    end
 end
 
