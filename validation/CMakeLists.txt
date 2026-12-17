@@ -12,7 +12,7 @@
 # interpreter of the install prefix, where lanes and lcomplex are installed
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
-#   cmake --build <build> --target val-lanes   (or val-gc)
+#   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -52,3 +52,40 @@ add_custom_target(val-gc
   USES_TERMINAL
   VERBATIM
   COMMENT "val-gc: threshold GC measurements with rbuf")
+
+# mklval: the val-mkl-link prototype, linked as numlu.dll will be: the MKL
+# calls in a static library on the backend layer (the only one that sees
+# mkl.h and MKL_ILP64; MKL::MKL reaches the module as a link-only
+# dependency), the Lua binding and the image reader on the binding layer
+# with numlu::module. The static library needs position-independent code
+# to go into the Linux module.
+add_library(mklval_backend STATIC templates/mklval_backend.c)
+target_link_libraries(mklval_backend PRIVATE numlu::layer_backend)
+set_target_properties(mklval_backend PROPERTIES
+  POSITION_INDEPENDENT_CODE ON)
+add_library(mklval MODULE templates/mklval.c templates/mklval_image.c)
+target_link_libraries(mklval PRIVATE
+  numlu::layer_binding numlu::module mklval_backend)
+set_target_properties(mklval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# With Ninja the runner shows the link command of mklval (ninja -t
+# commands); other generators: cmake --build <build> --target mklval -v
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+  set(NUMLU_VAL_NINJA "${CMAKE_MAKE_PROGRAM}")
+else()
+  set(NUMLU_VAL_NINJA "-")
+endif()
+
+# val-mkl-link: static MKL in a module DLL (PLAN.md val-mkl-link; design
+# sections 2, 6 and 14, #41, #82, #186); about 20 s
+add_custom_target(val-mkl-link
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_mkl_link.lua"
+    "${NUMLU_VAL_NINJA}" "${CMAKE_BINARY_DIR}"
+  DEPENDS rbuf mklval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-mkl-link: static MKL in a module")

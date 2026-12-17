@@ -455,6 +455,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(numlu_module INTERFACE
     LINKER:--exclude-libs,ALL
     LINKER:-z,nodelete)
+  # icx links its own libraries (libimf, libsvml, libirng, libintlc)
+  # dynamically by default, so the module would need them on the library
+  # path. -static-intel links them statically, except libimf: icx turns
+  # the -lm of MKL's link line into a dynamic -limf, so libimf is left
+  # out and the C math functions come from the C library (val-mkl-link,
+  # design #213). On Windows /MT selects Intel's static libraries.
+  if(NUMLU_ICX)
+    target_link_options(numlu_module INTERFACE
+      -static-intel -no-intel-lib=libimf)
+  endif()
 endif()
 
 # ------------------------------------------------------------------------------

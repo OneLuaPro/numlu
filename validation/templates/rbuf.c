@@ -60,6 +60,9 @@
 **                           (measurement only); returns the previous
 **                           values
 **   rbuf.exitreport()       print the live buffers to stderr at exit
+**   rbuf.clock()            monotonic clock in seconds (QueryPerformance-
+**                           Counter, clock_gettime); val-mkl-link times
+**                           require with it
 **   rbuf.__array_mt         the metatable (lanes looks it up by name)
 **   A:sum()                 a reduction: charges, threshold test
 **   A:view(i, j)            view of the elements i..j: a new header
@@ -73,6 +76,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <malloc.h>             /* _aligned_malloc */
@@ -498,12 +502,27 @@ static int l_exitreport(lua_State *L) {
   return 0;
 }
 
+static int l_clock(lua_State *L) {
+#if defined(_WIN32)
+  LARGE_INTEGER t, f;
+  QueryPerformanceCounter(&t);
+  QueryPerformanceFrequency(&f);
+  lua_pushnumber(L, (double)t.QuadPart / (double)f.QuadPart);
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  lua_pushnumber(L, (double)t.tv_sec + 1e-9 * (double)t.tv_nsec);
+#endif
+  return 1;
+}
+
 static const luaL_Reg moduleFuncs[] = {
   {"new", l_new},
   {"isarray", l_isarray},
   {"memstats", l_memstats},
   {"gcoptions", l_gcoptions},
   {"exitreport", l_exitreport},
+  {"clock", l_clock},
   {NULL, NULL}
 };
 
