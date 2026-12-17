@@ -33,7 +33,7 @@ info("MKL " .. i.versionstring)
 report(i.intsize == 8, "MKL_INT has " .. i.intsize .. " bytes (ILP64)")
 report(i.versionstring:find(i.headerversion, 1, true) ~= nil,
        "header version " .. i.headerversion
-          .. " (numlu._MKLVERSION) matches mkl_get_version_string")
+          .. " (for numlu._BACKEND) matches mkl_get_version_string")
 
 -- One call each
 for _, name in ipairs{"gemm", "gesv", "ilp64", "vmdExp", "dfti"} do

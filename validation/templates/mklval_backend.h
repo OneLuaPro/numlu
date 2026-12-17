@@ -24,8 +24,8 @@
 /* Load-time step of numlu (design section 6): only mkl_set_xerbla */
 void mvbInit(void);
 
-/* sizeof(MKL_INT) as compiled; numlu._MKLVERSION from the header macros;
-   mkl_get_version_string (does not block mkl_cbwr_set) */
+/* sizeof(MKL_INT) as compiled; the version in numlu._BACKEND from the
+   header macros; mkl_get_version_string (does not block mkl_cbwr_set) */
 int mvbIntSize(void);
 void mvbHeaderVersion(char *buf, size_t len);
 void mvbVersionString(char *buf, size_t len);
