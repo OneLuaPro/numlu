@@ -8,11 +8,12 @@
 # ------------------------------------------------------------------------------
 # Base from the task build-base: platform and compiler checks, options,
 # C runtime, C standard, floating-point model, warnings, and the interface
-# targets that carry them to every target of numlu. MKL follows with
-# build-mkl, Lua and the tools with build-tools (see PLAN.md and
+# targets that carry them to every target of numlu; oneMKL from the task
+# build-mkl. Lua and the tools follow with build-tools (see PLAN.md and
 # doc/DESIGN.md, section 14).
 #
-# Out-of-source build:
+# Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
+# see the section oneMKL below):
 #   cmake -S . -B build -G Ninja
 #   cmake --build build
 #
@@ -216,13 +217,60 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # ------------------------------------------------------------------------------
+# oneMKL (design sections 2 and 14, #82, #111, #173)
+# ------------------------------------------------------------------------------
+# Static, ILP64, sequential, through MKLConfig.cmake of oneMKL (target
+# MKL::MKL). It is found through CMAKE_PREFIX_PATH, which the oneAPI
+# environment (setvars) sets, or explicitly through
+# -DMKL_DIR=<prefix>/lib/cmake/mkl; the environment variable MKLROOT alone
+# is not enough. Without oneMKL numlu does not build; the superbuild checks
+# for oneMKL itself and skips numlu.
+
+# The one place that selects the MKL libraries. The threading layer follows
+# NUMLU_MKL_THREADING (only "sequential" so far, checked above); every
+# threaded layer would need libiomp5md.dll or tbb12.dll (design #111).
+# Normal variables, so MKLConfig.cmake creates no cache entries for them; a
+# different value passed in with -D is refused rather than ignored.
+set(MKL_LINK static)
+set(MKL_INTERFACE ilp64)
+set(MKL_THREADING ${NUMLU_MKL_THREADING})
+foreach(var IN ITEMS MKL_LINK MKL_INTERFACE MKL_THREADING)
+  if(DEFINED CACHE{${var}} AND NOT "$CACHE{${var}}" STREQUAL "${${var}}")
+    message(FATAL_ERROR "${var}=$CACHE{${var}} was passed in; numlu "
+      "selects the MKL libraries itself (${var}=${${var}}, design section "
+      "14). Remove -D${var}.")
+  endif()
+endforeach()
+# No cluster, Fortran 95 or offload libraries (offload would also bring the
+# DLL runtime -MD)
+foreach(var IN ITEMS ENABLE_BLAS95 ENABLE_LAPACK95 ENABLE_BLACS ENABLE_CDFT
+    ENABLE_SCALAPACK ENABLE_OMP_OFFLOAD)
+  set(${var} OFF)
+endforeach()
+
+find_package(MKL CONFIG QUIET)
+if(NOT MKL_FOUND)
+  if(MKL_NOT_FOUND_MESSAGE)
+    set(NUMLU_MKL_REASON "\nMKLConfig.cmake: ${MKL_NOT_FOUND_MESSAGE}")
+  else()
+    set(NUMLU_MKL_REASON "\nMKLConfig.cmake was not found.")
+  endif()
+  message(FATAL_ERROR "numlu needs oneMKL (static, ILP64, "
+    "${MKL_THREADING}). Configure in the oneAPI environment (setvars, it "
+    "sets CMAKE_PREFIX_PATH) or pass "
+    "-DMKL_DIR=<oneAPI>/mkl/latest/lib/cmake/mkl; the environment variable "
+    "MKLROOT alone is not enough.${NUMLU_MKL_REASON}")
+endif()
+
+# ------------------------------------------------------------------------------
 # numlu::layer_* - separate include paths per layer
 # ------------------------------------------------------------------------------
 # Each layer sees only the directories the design allows it (CONTRIBUTING.md,
 # section 7; G12, G53): the core neither Lua nor MKL, the backend MKL
-# (build-mkl adds it there), the binding Lua (build-tools adds it there) but
-# not MKL. Headers are included by their bare name, so header names are
-# unique across src/ and include/. A target links exactly one layer.
+# (include path, MKL_ILP64 and the link line from MKL::MKL), the binding Lua
+# (build-tools adds it there) but not MKL. Headers are included by their
+# bare name, so header names are unique across src/ and include/. A target
+# links exactly one layer.
 set(NUMLU_INC_PORT    ${PROJECT_SOURCE_DIR}/src/port)
 set(NUMLU_INC_CORE    ${PROJECT_SOURCE_DIR}/src/core)
 set(NUMLU_INC_BACKEND ${PROJECT_SOURCE_DIR}/src/backend)
@@ -245,7 +293,7 @@ add_library(numlu_layer_backend INTERFACE)
 add_library(numlu::layer_backend ALIAS numlu_layer_backend)
 target_include_directories(numlu_layer_backend INTERFACE
   ${NUMLU_INC_BACKEND} ${NUMLU_INC_CORE} ${NUMLU_INC_PORT})
-target_link_libraries(numlu_layer_backend INTERFACE numlu::options)
+target_link_libraries(numlu_layer_backend INTERFACE numlu::options MKL::MKL)
 
 add_library(numlu_layer_binding INTERFACE)
 add_library(numlu::layer_binding ALIAS numlu_layer_binding)
@@ -286,6 +334,8 @@ string(STRIP "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${NUMLU_BUILD_TYPE_UC}}"
   NUMLU_SUMMARY_PASSED)
 message(STATUS "  flags passed   ${NUMLU_SUMMARY_PASSED}")
 message(STATUS "  numlu flags    ${NUMLU_SUMMARY_OPTS}")
+message(STATUS "  oneMKL         ${MKL_VERSION} (${MKL_LINK}, "
+  "${MKL_INTERFACE}, ${MKL_THREADING}) in ${MKL_ROOT}")
 foreach(opt IN ITEMS NUMLU_BUILD_TESTS NUMLU_WERROR NUMLU_BUILD_DOC
     NUMLU_SMOKE_TEST NUMLU_WITH_HDF5 NUMLU_MKL_THREADING)
   message(STATUS "  ${opt} = ${${opt}}")
