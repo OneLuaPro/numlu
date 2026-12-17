@@ -9,7 +9,8 @@
 # Base from the task build-base: platform and compiler checks, options,
 # C runtime, C standard, floating-point model, warnings, and the interface
 # targets that carry them to every target of numlu; oneMKL from the task
-# build-mkl; Lua and the tools from build-tools (see PLAN.md and
+# build-mkl; Lua and the tools from build-tools; the phase-0 validation
+# programs in validation/ from val-lanes on (see PLAN.md and
 # doc/DESIGN.md, section 14).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
@@ -70,6 +71,8 @@ option(NUMLU_WERROR "Treat compiler warnings as errors" OFF)
 option(NUMLU_BUILD_DOC "Build the ldoc documentation (doc-base)" OFF)
 option(NUMLU_SMOKE_TEST "Smoke test after installation (test-smoke)" OFF)
 option(NUMLU_WITH_HDF5 "HDF5, io.h5read/h5write, MAT v7.3 (phase 6)" OFF)
+option(NUMLU_BUILD_VALIDATION
+  "Phase-0 validation programs and their run targets (val-*)" OFF)
 set(NUMLU_MKL_THREADING "sequential" CACHE STRING
   "MKL threading layer: sequential | intel_thread (after 1.0)")
 set_property(CACHE NUMLU_MKL_THREADING
@@ -268,11 +271,12 @@ endif()
 # Never programs from PATH. Lua 5.5 (headers, on Windows the import library
 # liblua.lib, and the interpreter for the kernel generator) comes from
 # LUA_HINTS; in the superbuild that is ONELUAPRO_BUILDROOT, where only Lua
-# lies. ldoc, luacheck, busted and the interpreter of the smoke test come
-# from CMAKE_INSTALL_PREFIX/bin; in the superbuild that is ONELUAPRO_PREFIX,
-# where those packages are installed. Every search looks only in that one
-# directory and runs anew on each configure, so a changed LUA_HINTS or
-# CMAKE_INSTALL_PREFIX takes effect in an existing build directory.
+# lies. ldoc, luacheck, busted and the interpreter of the smoke test and of
+# the validation programs come from CMAKE_INSTALL_PREFIX/bin; in the
+# superbuild that is ONELUAPRO_PREFIX, where those packages are installed.
+# Every search looks only in that one directory and runs anew on each
+# configure, so a changed LUA_HINTS or CMAKE_INSTALL_PREFIX takes effect in
+# an existing build directory.
 if(WIN32)
   set(NUMLU_LUA_HINTS_DEFAULT "c:/Apps")
 else()
@@ -372,6 +376,10 @@ if(NUMLU_SMOKE_TEST)
   numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SMOKE_TEST)
   numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_SMOKE_TEST)
 endif()
+if(NUMLU_BUILD_VALIDATION)
+  # The validation programs run where lanes and lcomplex are installed
+  numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_BUILD_VALIDATION)
+endif()
 set(NUMLU_TOOLS_FOUND "")
 set(NUMLU_TOOLS_MISSING "")
 foreach(var IN LISTS NUMLU_TOOL_VARS)
@@ -392,7 +400,7 @@ if(NUMLU_TOOLS_MISSING)
 endif()
 if(LUA_INSTALLED_EXECUTABLE)
   numlu_check_lua("${LUA_INSTALLED_EXECUTABLE}"
-    "The Lua interpreter of the smoke test")
+    "The Lua interpreter of the install prefix")
 endif()
 
 # ------------------------------------------------------------------------------
@@ -450,6 +458,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # ------------------------------------------------------------------------------
+# Phase-0 validation programs (PLAN.md, phase 0; design section 16)
+# ------------------------------------------------------------------------------
+if(NUMLU_BUILD_VALIDATION)
+  add_subdirectory(validation)
+endif()
+
+# ------------------------------------------------------------------------------
 # Summary
 # ------------------------------------------------------------------------------
 get_target_property(NUMLU_SUMMARY_OPTS numlu_options
@@ -476,6 +491,7 @@ foreach(var IN LISTS NUMLU_TOOLS_FOUND)
   message(STATUS "  ${var} = ${${var}}")
 endforeach()
 foreach(opt IN ITEMS NUMLU_BUILD_TESTS NUMLU_WERROR NUMLU_BUILD_DOC
-    NUMLU_SMOKE_TEST NUMLU_WITH_HDF5 NUMLU_MKL_THREADING)
+    NUMLU_SMOKE_TEST NUMLU_BUILD_VALIDATION NUMLU_WITH_HDF5
+    NUMLU_MKL_THREADING)
   message(STATUS "  ${opt} = ${${opt}}")
 endforeach()
