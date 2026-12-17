@@ -1,0 +1,8 @@
+;; Emacs settings for numlu (CONTRIBUTING.md, section 2)
+((c-mode . ((c-file-style . "gnu")
+            (c-basic-offset . 2)
+            (indent-tabs-mode . nil)
+            (fill-column . 80)))
+ (lua-mode . ((lua-indent-level . 3)
+              (indent-tabs-mode . nil)
+              (fill-column . 80))))

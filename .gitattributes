@@ -1,0 +1,4 @@
+# Line endings (CONTRIBUTING.md, section 7): LF in the repository and in
+# every working tree. Test data stays byte-exact.
+* text=auto eol=lf
+test/data/** -text

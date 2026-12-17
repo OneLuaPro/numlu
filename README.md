@@ -1,0 +1,36 @@
+# numlu
+
+N-D arrays for Lua 5.5: a lean, NumPy-like array package for the [OneLuaPro](https://github.com/OneLuaPro) distribution, built on Intel oneMKL (BLAS, LAPACK, VML, VSL, DFTI).
+
+> **Status:** under development, not usable yet. The design is complete and reviewed; the code starts with phase 0 (validation). [PLAN.md](PLAN.md) shows the current state task by task.
+
+## Goals
+
+- Arrays of any dimension: computing in `float64` and `complex128`, `int64` and `bool` as helper types, the smaller integer and float types for storage; 1-based indexing and column-major order (Fortran, MATLAB, LAPACK), views with strides, slicing and strict broadcasting.
+- Linear algebra first (`numlu.blas`, `numlu.lapack`, `numlu.linalg`), then measurement-data analysis (`numlu.stats`, `numlu.random`, `numlu.io` with npy, CSV and MAT files), then signal processing (`numlu.fft`, `numlu.signal`).
+- Familiar to NumPy users, but not NumPy-compatible: every deviation is listed on the documentation page "numlu for NumPy users".
+- Arrays can be passed between lanes without copying the data (the lanes share the memory); complex scalars are [lcomplex](https://github.com/OneLuaPro/lcomplex) values.
+- A public C API for other C modules.
+
+## Documents
+
+| File | Content |
+|---|---|
+| [doc/DESIGN.md](doc/DESIGN.md) | Architecture and design with the full decision log (`#n`) |
+| [doc/API.md](doc/API.md) | API catalog: every public function with signature, phase and log number |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Coding guidelines (`G<n>`), file layout, commit messages, workflow |
+| [PLAN.md](PLAN.md) | Implementation plan from the first task to version 1.0; replaces a changelog |
+
+The user documentation (ldoc) follows with the code.
+
+## Building
+
+numlu is built with CMake (3.31 or newer) and Intel oneAPI on Windows x64, as part of the OneLuaPro superbuild or on its own; the C sources are portable C11 and also build on Linux with gcc and clang for sanitizer runs. Prerequisites: Lua 5.5 from [OneLuaPro/lua](https://github.com/OneLuaPro/lua) (found through `find_package(liblua CONFIG)` and `-DLUA_HINTS=<prefix>`), Intel oneMKL (linked statically) and, at run time, lcomplex. The build options are described in [doc/DESIGN.md](doc/DESIGN.md), section 14; they are added step by step in phase 0.
+
+## History
+
+An earlier attempt (March 2026) stopped before the arithmetic operations. Its state is kept as tag `v0.0-prototype` and branch `legacy`; `main` starts anew.
+
+## License
+
+numlu is released under the MIT license, see [LICENSE](LICENSE). The binary `numlu.dll` will contain oneMKL, linked statically, which is under the Intel Simplified Software License; the license texts are shipped with the binary (see [doc/DESIGN.md](doc/DESIGN.md), section 14).

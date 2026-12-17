@@ -1,0 +1,401 @@
+# numlu – API catalog
+
+| | |
+|---|---|
+| Status | Decided: open points O1–O14 settled (#122–#136), checked against `PLAN.md` and the design, reviewed in rounds 4 to 7 with their checks (#137–#184); translated from the German working draft (#185); review 8 worked in (#186–#188); language polish (#190); leftovers of the check of review 8 (#191); review 9 worked in (#192–#194) with the leftovers of its check (#195); review 10 worked in (#196–#198) with the leftovers of its check (#199); review 11 worked in (#200, #201) with the leftovers of its check (#202); review 12 worked in (#203) with the leftovers of its check (#204); review 13 worked in (#205) with the leftovers of its check (#206). The review phase is closed (stop rule met with reviews 12 and 13, design section 17); from `repo-skeleton` on the catalog lives in the repository |
+| Related | [DESIGN.md](DESIGN.md) (annex B, #114, #119, #147), [PLAN.md](../PLAN.md) |
+| Location | `doc/API.md` in the repository OneLuaPro/numlu, taken over unchanged by the task `repo-skeleton` and maintained there in the same patch as every signature change (G33, #147, #185) |
+| Purpose | All public functions in one place: signature, method, view or copy, default axis, return, phase, log number. `PLAN.md` is checked against it; the table "function × dtype class" is in section 21 (#170). The catalog covers the Lua API and, in section 18, the entries of the C API (`numlu.h`); its rules are in the design, section 4. |
+
+**How to read:**
+- Signatures in Lua notation. `shape…` means: single numbers or a table (`zeros(3, 4)` or `zeros({3, 4})`); a negative length or a float without integer value is an `error()` (like Lua's "number has no integer representation"), and the product of the lengths is checked for overflow (#200). `[x]` is an optional argument at a fixed position (only the one central argument of a function, design section 8); `{…}` is the options table as the last argument.
+- **M** = also as method (`A:f(...)` is the same function as `numlu.f(A, ...)` or `numlu.linalg.f(A, ...)`; no alias, #52). "M only" means: only as method. The submodules `stats`, `random`, `io`, `fft`, `signal` have no array methods; the only exceptions are `A:tofile` and `A:tobytes` (#122, #180). **V** = the result is a view, **C** = copy, **N** = new array, **L** = Lua value.
+- Column default axis: "1" means default axis 1; "all" means without axis over all elements (the result is then a Lua value, there are no 0-D arrays); "linear" means indices in column order like `A[k]`; "–" means no axis. Axes are 1-based; negative axis numbers count from the end (`-1` is the last axis, for `expand` and `stack` the last position of the result; design section 8, #181).
+- Array arguments are numlu arrays. numlu takes Lua tables only as indices for `take`/`put`, as a list for `concat`/`stack`, as shape and as `q` for `stats.quantile`; a table with integer keys in place of the options table is an error with a hint to `numlu.array{...}` (design section 8, #151).
+- Returns "`nil, errmsg[, info]`" only for results that depend on the data (design section 13); usage errors are always `error()`.
+- **[O n]** referred to an open point at the end in the draft; all are decided (section 20).
+- "Design section n" means a section of `doc/DESIGN.md`, "section n" a section of this file.
+- "(proposal)" in a row means: not yet stated explicitly in the design, but it follows NumPy or an existing rule. The review rounds check these rows too; the patch of the task in question settles them for good.
+
+---
+
+## 1. Core `numlu`: creation
+
+| Name | Signature | M | Result | Return | Phase | Log |
+|---|---|---|---|---|---|---|
+| `array` | `array(t, {dtype})` – nested tables, level k = axis k (inner tables are rows); `array{}` is 1-D of length 0; rows of unequal length, `array{{}}` and arrays as elements are an `error()` with a hint to `stack`/`concat`, `array(A)` with a hint to `copy`; Booleans mixed with numbers or lcomplex values (`array{1, true}`) are an `error()` (#196) | – | N | array; without `dtype` float64, also for Lua integers (design section 7); Booleans → bool, lcomplex → complex128 | 1 | #23, #33, #64, #196 |
+| `zeros`, `ones` | `zeros(shape…, {dtype})` – an empty table in last position after at least one shape value is the options table, alone it is an error | – | N | array | 1 | #33 |
+| `full` | `full(shape…, value, {dtype})` – `full(3, 4, 7)`; a forgotten value is not caught: `full(3, 4)` is a 1-D array of three fours (named in the reference of `full`, #194) | – | N | array; without `dtype` like `array`: float64 also for Lua integers, Boolean → bool, lcomplex → complex128 | 1 | #33, #96, #196 |
+| `eye` | `eye(m [, n], {dtype})` or `eye({m, n}, …)` – rows first, without diagonal offset | – | N | array m×m or m×n | 1 | #33, #126 |
+| `diag` | `diag(v [, k])` – only 1-D → 2-D, `v` on the k-th off-diagonal; 2-D is an error with a hint to `A:diagonal(k)` (both proposal; the design names only `diag(v)`) | – | N | 2-D array | 1 | #33 |
+| `seq` | `seq(start, stop [, step], {dtype})` – end inclusive, tolerance as in MATLAB; with `{dtype = "int64"}` integer arithmetic without tolerance; NaN or Inf as an argument and a count above the allocation limit (`seq(0, 1e300)`) are an `error()` (#200) (design section 9); step 0 is an `error()`, a step against the direction (`seq(5, 1)`) gives an empty array as in MATLAB and NumPy's `arange` (proposal) | – | N | 1-D float64, int64 with `{dtype = "int64"}` | 1 | #33, #99, #164 |
+| `linspace` | `linspace(a, b, n, {dtype})` – `n = 1` gives `a` as in NumPy (MATLAB: `b`), `n = 0` an empty array, negative `n` is an `error()` (proposal) | – | N | 1-D float64 | 1 | #33, #164 |
+
+## 2. Core `numlu`: properties, access, writing
+
+| Name | Signature | M | Result | Return | Phase | Log |
+|---|---|---|---|---|---|---|
+| `A.shape` | field | – | L | new Lua table `{n1, n2, …}` | 1 | #98 |
+| `A.dtype` | field | – | L | string, e.g. `"float64"` | 1 | #64 |
+| `A.ndim` | field | – | L | number | 1 | design section 8 |
+| `#A` | `__len` | – | L | number of elements | 1 | #17 |
+| `size` | `A:size([k])` | M only | L | length of axis k or number of elements | 1 | #98 |
+| `A(...)` | `A(i, j, …)` with exactly ndim indices, slices `{a, b [, s]}` or `":"` | – | L or V | Lua value (number, Boolean, lcomplex) when all are integers, otherwise view | 1 | #17, #89, #90, #102, #146 |
+| `A[k]`, `A[k] = v` | linear in column order; writing by the same rule as `set` | – | L | element | 1 | #17, #61, #92 |
+| `pairs(A)` | `__pairs` | – | L | `k, v` in column order | 1 | #92 |
+| `set` | `A:set(i, j, …, v)` – Booleans only into bool arrays, bool arrays take only Booleans (applies to all ways of writing) | M only | – | nothing | 1 | #16, #151 |
+| `assign` | `V:assign(B, {mask})` – broadcasting, same_kind, with a storage type on one side only the same dtype (#179); mask bool in exactly the shape of `V` | M only | – | nothing | 1 (`mask` 2) | #16, #61, #73 |
+| `fill` | `V:fill(x, {mask})` – mask as for `assign` | M only | – | nothing | 1 (`mask` 2) | #16, #73 |
+| `free` | `A:free()`; also `local A <close> = …` | M only | L | Boolean: whether this call freed the memory; A is unusable afterwards | 1 | #55, #138 |
+
+## 3. Core `numlu`: views and copies
+
+| Name | Signature | M | Result | Default axis | Return | Phase | Log |
+|---|---|---|---|---|---|---|---|
+| `transpose` | `A:transpose()` – only 2-D | yes | V | – | array | 1 | #34, #91 |
+| `permute` | `A:permute(p…)` – `p` a permutation of 1..ndim, as single numbers or a table like `shape…` (proposal) | yes | V | – | array | 1 | #34 |
+| `adjoint` | `A:adjoint()` – only 2-D | yes | C | – | array | 1 | #91, #100 |
+| `reshape` | `A:reshape(shape…)` – a view only with `isfortran`, otherwise an error; an open axis (NumPy `-1`, MATLAB `[]`) does not exist in V1, a negative value is an `error()` with a hint (migration page; proposal) | yes | V | – | array | 1 | #78, #91, #164 |
+| `ravel` | `A:ravel()` – column order | yes | C | – | 1-D | 1 | #34 |
+| `squeeze` | `A:squeeze()` – at least one axis remains | yes | V | – | array | 1 | #115 |
+| `expand` | `A:expand(axis)` – new axis of length 1 at position `axis` (1 to ndim+1) | yes | V | – | array | 1 | #34 |
+| `diagonal` | `A:diagonal([k])` – only 2-D (proposal) | yes | V | – | 1-D | 1 | #34 |
+| `flip` | `A:flip([axis])` | yes | V | 1 | array | 1 | #34, #95 |
+| `real`, `imag` | `A:real()`, `A:imag()` – on real arrays: `real` a view on itself, `imag` an error | yes | V | – | array; from complex128 float64, from complex64 float32 | 1 | #34, #64, #92 |
+| `readonly` | `A:readonly()` | yes | V | – | read-only view | 1 | #85 |
+| `split` | `split(A, n [, axis])` – n parts of equal length; if n does not divide the length, an error as with NumPy's `split` (proposal) | yes | V | 1 | n views as multiple returns (`local a, b = A:split(2)`; a table through `{A:split(n)}`) | 1 | #91, #95, #124 |
+| `copy` | `A:copy({order})` – `order = "C"` for row order | yes | C | – | array | 1 | #78 |
+| `astype` | `A:astype(dtype)` – checked; complex → real is an error with a hint to `real()`/`abs()`; finite values beyond the float32 range become ±Inf for the target float32 as in NumPy (design section 7) | yes | C | – | array | 1 | #61, #151, #164 |
+| `concat` | `concat({A, B, …} [, axis])` – same ndim, same lengths except along `axis`; dtype by promotion over all inputs, storage types only with the same dtype (design section 7) | – | C | 1 | array | 1 | #34, #95, #100 |
+| `stack` | `stack({A, B, …} [, axis])` – same shape, dtype as for `concat`, new axis; without axis as the last one (two 1-D of length n → n×2, two m×n → m×n×2), with `axis` = k at position k (1 to ndim+1) | – | C | last (new) | array | 1 | #34, #95, #132 |
+| `triu`, `tril` | `A:triu([k])`, `A:tril([k])` – only 2-D (proposal) | yes | C | – | array | 1 | #34 |
+| `totable` | `A:totable()` – nested like `array{…}` | yes | L | – | Lua table | 1 | #33 |
+| `isfortran`, `iscontiguous` | `A:isfortran()`, `A:iscontiguous()` | yes | L | – | Boolean | 1 | #78 |
+
+## 4. Core `numlu`: output, memory, module
+
+| Name | Signature | Return | Phase | Log |
+|---|---|---|---|---|
+| `tostring(A)`, `print(A)` | `__tostring` | string | 1 | #39 |
+| `printoptions` | `numlu.printoptions{precision = 4, threshold = 1000, linewidth = 100}` (defaults); without argument: query only | table of the previous values (proposal) | 1 | #39 |
+| `gcoptions` | `numlu.gcoptions{threshold, factor, cap}` – threshold, factor and upper limit from design section 6 (`cap` default 1 GB; field names proposal); without argument: query only; the threshold GC runs only while Lua's collector runs (not after `collectgarbage("stop")`); `printoptions` and `gcoptions` apply per Lua state, a new lane starts with the defaults | table of the previous values (proposal) | 1 | #54, #115, #151 |
+| `memstats` | `numlu.memstats({reset})` – `{reset = true}` resets the peak values | table `{live_bytes, live_buffers, peak_bytes, peak_buffers, foreign_bytes, foreign_buffers, since_gc}` (field names proposal) | 1 | #54, #108 |
+| `isarray` | `numlu.isarray(x)` – function only, never raises an error | Boolean (`true` for arrays and views) | 1 | #143 |
+| `nan` | `numlu.nan` – positive quiet NaN as Lua number (Inf: `math.huge`) | Lua number | 1 | #159 |
+| `features` | `numlu.features` | plain table with Booleans (`hdf5`) | 1 | #99, #103 |
+| `_VERSION`, `_MKLVERSION` | fields; `_MKLVERSION` is "major.update" of the linked MKL from the compile-time macros of `mkl_version.h`, e.g. `"2026.2"` (no MKL call at load time, design section 14) | strings | 1 | #96, #103, #173, #186 |
+
+## 5. Core `numlu`: elementwise (phase 2)
+
+All: `f(A [, B], {out})`, also as method (except `where`), broadcasting per design section 9, one operand may be a Lua scalar, at least one must be an array (`numlu.sqrt(2)` is an error with a hint to `math.sqrt`; exception: `isnan`, `isinf`, `isfinite` return a Boolean for a Lua number, #151), result N (or `out`), dtype by promotion or the basic rule (design section 7). `real`/`imag` are listed with the views (section 3). NaN in `minimum`, `maximum`, `clip`: propagates (design section 11).
+
+| Group | Functions | Log |
+|---|---|---|
+| Arithmetic | `add`, `sub`, `mul`, `div`, `pow`, `neg`, `mod`, `floordiv`, `abs`; `pow` with the Lua scalar 2 or 0.5 as exponent computes as `mul` or `sqrt`, the same as operator and as function (design section 9); otherwise through VML (`Powx` for a scalar exponent, `Pow` for an exponent array, which goes through VML even when it holds 2 or 0.5); `A ^ B` can differ from Lua's `A[k] ^ B[k]` in the last digit, whole-number results are exact for real arrays; a complex array goes through VML for every exponent except the Lua scalars 2 and 0.5, differs from repeated multiplication in the last digits, and `(0 + 0i) ^ 0` is NaN + NaN·i (NumPy: 1) (#202) | #32, #61, #92, #165 |
+| Exponential, logarithm | `exp`, `log`, `log10`, `log2`, `sqrt`, `hypot(A, B)` | #32 |
+| Trigonometry | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(Y, X)` | #32 |
+| Hyperbolic | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` | #32 |
+| Rounding | `floor`, `ceil`, `round`, `rint`, `trunc` | #32 |
+| Complex | `conj`, `angle` | #32 |
+| Other | `sign`, `clip(A, lo, hi)` – `lo`, `hi` scalars or arrays, both required (one-sided through `minimum`/`maximum`); scalars with `lo > hi` are an error, with arrays `hi` wins as in NumPy (#151); `minimum(A, B)`, `maximum(A, B)` | #32, #92 |
+| Special functions | `erf`, `erfc` | #32 |
+| Logic (bool only) | `logical_and`, `logical_or`, `logical_xor`, `logical_not` | #43 |
+| Tests | `isnan`, `isinf`, `isfinite` → bool | #26, #32 |
+| Comparisons | `eq`, `ne`, `lt`, `le`, `gt`, `ge` → bool; storage types against Lua scalars mathematically exact (`U:gt(300)` on uint8 false everywhere), float32/complex64 compare against the scalar rounded to float32 (`F:eq(0.1)` true for float32(0.1); design section 11) | #43, #118, #152 |
+| Selection | `where(M, X, Y)` – function only, no method (proposal); dtype by promotion of `X` and `Y`; two Lua scalars by the kind rule (two integers → int64, otherwise float64 or complex128, two Booleans → bool) | #43, #151 |
+
+Operators: mapping table in design section 9 (`+ - * / ^ % //`, unary `-`, `& | ~` on bool). `..` is an error with a hint to `tostring(A)` and `concat`.
+
+## 6. Core `numlu`: whole-array comparisons (phase 1)
+
+| Name | Signature | M | Return | Log |
+|---|---|---|---|---|
+| `equal` | `equal(A, B, {equal_nan = false})` – same shape and values; a different shape gives `false`; NaN is unequal, with `{equal_nan = true}` equal (like NumPy's `array_equal`) | yes | Boolean | #43, #115, #138 |
+| `allclose` | `allclose(A, B, {rtol = 1e-5, atol = 1e-8, equal_nan = false})` – equal to `isclose(A, B, …):all()`, so broadcasting, scalar allowed (`A:allclose(0)`), a non-matching shape is an error (defaults as in NumPy, proposal) | yes | Boolean | #43, #115, #138 |
+| `isclose` | `isclose(A, B, {rtol, atol, equal_nan})` – condition `abs(a − b) ≤ atol + rtol · abs(b)` per element, broadcasting; NaN gives `false`, with `{equal_nan = true}` NaN against NaN `true` (formula as in NumPy, for finite values only: infinities are close exactly when they are equal, so `isclose(inf, inf)` is `true` and `isclose(1e308, inf)` `false`); complex values with an infinite part are compared as a whole for equality, as in NumPy; int64 and bool are compared in float64 (`equal` compares exactly) | yes | bool array | #115, #138 |
+
+With different dtypes the comparison follows the promotion table, which is built in phase 1 already, with `core-dtype` (#118, #151); if one array is a storage type, both must have the same dtype (#179).
+
+## 7. Core `numlu`: reductions (phase 2)
+
+All also as method. Axis optional by position; options of the reductions `{keepdims, out, nan = "omit", mask = M}`, for `cumsum`/`cumprod` only `{out}` (proposal); without axis over all elements → Lua value. `{keepdims = true}` without axis gives an array with all axes of length 1, `{out}` without axis is an error, the mask has exactly the shape of `A`. Result types, the NaN rule and empty arrays (`min`/`max`/`minloc`/`maxloc` on empty arrays are an error) per design section 11. If nothing is left in a column after `{nan = "omit"}` or `{mask}`: `min`/`max` give NaN for float, `error()` for int64 and storage types, `minloc`/`maxloc` 0, without axis for N-D a 0 per axis (#139, #149).
+
+| Name | Signature | Default axis | Return | Log |
+|---|---|---|---|---|
+| `sum`, `prod`, `mean` | `A:sum([axis], {…})` | all | array or Lua value | #26, #35 |
+| `min`, `max` | `A:min([axis], {…})` | all | array or Lua value | #35, #92 |
+| `all`, `any` | `M:all([axis], {…})` – only on bool, otherwise an error with a hint to `ne(0)` | all | bool array or Boolean | #43, #140 |
+| `count` | `A:count([axis], {…})` – for bool the true elements, for numbers (storage types too) the elements not equal to 0; NaN counts as not equal to 0 | all | int64 array or Lua integer | #35, #140 |
+| `var`, `std` | `A:var([axis], {ddof = 1, …})` – N−1 by default | all | float64 array or Lua value, also for complex arrays | #35, #94 |
+| `minloc`, `maxloc` | `A:maxloc([axis], {…})` – without `{nan = "omit"}` the index of the first NaN | all | 1-D: one index; N-D without axis: indices as multiple returns; with axis: int64 array | #35, #92 |
+| `cumsum`, `cumprod` | `A:cumsum([axis], {out})` | 1 | array of the same shape; bool and int64 → int64 | #35, #95 |
+
+## 8. Core `numlu`: sorting, searching, selection (phase 2)
+
+| Name | Signature | M | Result | Default axis | Return | Log |
+|---|---|---|---|---|---|---|
+| `sort` | `A:sort([axis])` – stable, NaN at the end | yes | C | 1 | array | #70, #92 |
+| `argsort` | `A:argsort([axis])` – stable, NaN at the end | yes | N | 1 | int64, 1-based | #70, #92 |
+| `unique` | `A:unique()` – N-D is traversed in column order | yes | N | – | 1-D sorted, NaN once at the end | #70, #92 |
+| `searchsorted` | `a:searchsorted(v, {side = "left"})` – `a` 1-D sorted, NaN as the largest value; `side` as in NumPy (proposal) | yes | N or L | – | insertion positions 1-based; array for an array `v`, Lua integer for a number `v` | #70, #92 |
+| `diff` | `A:diff([axis])` – first differences; an axis of length 0 or 1 gives length 0, as in NumPy (proposal) | yes | N | 1 | array, shorter by 1 along the axis | #70, #95 |
+| `take` | `A:take(idx [, axis])` – int64 array or Lua table; indices like `A[k]`: negative ones in `-n..-1`, 0 and values outside are an `error()` with the position of the first wrong index; result shape without `axis` the shape of `idx` (a Lua table counts as 1-D), with `axis` that axis replaced by the shape of `idx`, as in NumPy (proposal) | yes | C | linear | array | #73, #99 |
+| `put` | `A:put(idx, values)` – writes into `A`; indices as for `take`, all checked before the first write; `values` one scalar for all positions or exactly as many as indices, otherwise `error()` | yes | – | linear | nothing | #73, #99, #151 |
+| `pack` | `A:pack(M)` – elements with a true mask, column order (Fortran `PACK`); `M` bool with exactly the shape of `A` | yes | C | – | 1-D | #73 |
+| `nonzero` | `M:nonzero()` – for numbers and storage types the elements not equal to 0, as for `count` | yes | N | – | 1-D: int64 array; N-D: one per axis (multiple returns) | #73, #151 |
+
+## 9. Core `numlu`: measurement data (phase 4)
+
+| Name | Signature | M | Default axis | Return | Log |
+|---|---|---|---|---|---|
+| `trapz` | `trapz(y [, x], {dx = 1, axis = 1})` – `x` 1-D with the axis length (proposal); `x` and `{dx}` together are an `error()` (applies to `cumtrapz` too) | yes | 1 | array or Lua value | #70, #97, #133, #151 |
+| `cumtrapz` | `cumtrapz(y [, x], {dx = 1, axis = 1})` – length n with a leading 0 as in MATLAB | yes | 1 | array, shape as `y` | #70, #97, #133, #134 |
+| `interp` | `interp(x, xp, fp)` – linear, `xp` 1-D strictly increasing (otherwise `error()`, NumPy silently computes nonsense there), `fp` of the same length; outside the range: the boundary value as in NumPy (proposal) | – | – | array in the shape of `x` or Lua value for a number `x` | #70 |
+| `polyfit` | `polyfit(x, y, n, {nan = "omit", sigma = s})` – `x`, `y` 1-D; `s` measurement uncertainty per point as in SciPy's `curve_fit`, 1-D with the length of `x`, all > 0 (otherwise `error()`); columns of the Vandermonde matrix scaled to norm 1 before `lstsq` as in NumPy | – | – | 1-D, highest power first; for data problems `nil, errmsg`, also with fewer points than coefficients and with rank deficiency (`rcond` = number of points · eps) | #95, #120, #121, #130, #131, #138 |
+| `polyval` | `polyval(p, x)` – `p` 1-D, highest power first (as `polyfit`); Horner, no `fma()` | – | – | array in the shape of `x` or Lua value for a number `x` | #95, #117 |
+
+## 10. `numlu.linalg` (phase 3)
+
+Options of all checking functions: `{check_finite = false}` (not for `eig`, `lstsq`), `{overwrite = true}` for solvers and factorizations; `{…}` in a row stands for those of the two that apply. Errors from the data: `nil, errmsg, info`, a NaN/Inf found gives `nil, errmsg` (#104, #116, #118). bool and int64 are computed in float64 (#93). Column "Checks" = check for NaN/Inf (design section 10). Matrices with an axis of length 0 are an `error()`, except for `matmul`, `dot`, `vdot`, `outer`, `trace`, `norm` (they compute like the reductions; every norm of something empty is 0, #141, #149). Arrays with more than two axes are an `error()` in all functions, not only in `norm`: no stacked matrices as in NumPy (proposal).
+
+| Name | Signature | M | Checks | Return | Log |
+|---|---|---|---|---|---|
+| `matmul` | `matmul(A, B)` – 1-D on the left a row, on the right a column; two 1-D are an error with a hint to `dot` | yes | no | array | #28, #94 |
+| `dot`, `vdot` | `dot(x, y)` – only 1-D | – | no | Lua value | #28 |
+| `outer` | `outer(x, y)` | – | no | 2-D | #28, #115 |
+| `cross` | `cross(x, y)` – length 3 | – | no | 1-D | #70 |
+| `trace` | `trace(A)` | yes | no | Lua value | #94 |
+| `matrix_power` | `matrix_power(A, n, {check_finite})` – the option takes effect only with `n < 0` | – | with `n < 0` | array | #110 |
+| `solve` | `solve(A, b, {overwrite, check_finite})` – `b` 1-D or 2-D (proposal as in NumPy) | yes | yes | array in the shape of `b` | #22, #29 |
+| `lstsq` | `lstsq(A, b, {rcond, overwrite})` – `rcond` default eps · max(m, n) as in NumPy (proposal) | – | always | `x, res, rank, s`; `res` (residual sums of squares per right-hand side; Lua number for 1-D `b`, 1-D array for 2-D `b`) is `nil` for rank < n or m ≤ n | #29, #123 |
+| `inv` | `inv(A, {…})` | yes | yes | array | #29 |
+| `pinv` | `pinv(A, {rcond, …})` – `rcond` default eps · max(m, n) as for `lstsq` (proposal; NumPy 1e-15, a line on the migration page, `gen_reference.py` passes the cutoff explicitly) | – | yes | array | #29 |
+| `det` | `det(A, {…})` – singular → 0 | yes | yes | Lua value | #29, #68 |
+| `lu` | `lu(A, {…})` – also m×n | – | yes | `P, L, U` with `A = P·L·U`, `P` m×m as a matrix, `L` m×k, `U` k×n, k = min(m, n) | #30, #94 |
+| `qr` | `qr(A, {full, …})` | – | yes | `Q, R` (economy) | #30, #94 |
+| `cholesky` | `cholesky(A, {upper, …})` – reads the lower triangle, with `{upper = true}` the upper | – | yes | `L` (lower, A = L·Lᴴ); with `{upper = true}` `U` | #30, #94 |
+| `svd` | `svd(A, {full, vectors, …})` – economy by default | – | yes | `U, s, V` with `A = U·diag(s)·Vᴴ`; with `{vectors = false}` only `s` | #30, #60 |
+| `eig` | `eig(A, {vectors, overwrite})` | – | always | `w, V`, always complex128; with `{vectors = false}` only `w` | #30, #94 |
+| `eigh` | `eigh(A, {upper, vectors, …})` – reads the lower triangle, with `{upper = true}` the upper (#157) | – | yes | `w` (float64, ascending as in LAPACK), `V` | #30, #94, #157 |
+| `norm` | `norm(A [, ord], {…})` – ndim > 2 is an error; 1-D: vector norm, `ord` 1, 2, `math.huge`, default 2; 2-D: matrix norm, `ord` 1, 2, `math.huge`, `"fro"`, default `"fro"` (defaults as in NumPy, proposal) | yes | only 2-D with `ord = 2` (SVD) | Lua value | #94, #116 |
+| `cond` | `cond(A, {…})` – only the 2-norm through the SVD (other norms when needed, proposal) | – | yes | Lua value | #94 |
+| `rank` | `rank(A, {tol, …})` – `tol` default `max(s) · max(m, n) · eps` as in NumPy (proposal) | – | yes | Lua integer | #94 |
+
+## 11. `numlu.blas` and `numlu.lapack` (phase 3)
+
+In place, generic names as in BLAS95/LAPACK95, no check for NaN/Inf except `lapack.geev` (#31, #59, #93, #113). LAPACK: `info` as the last return value. BLAS has no `info`: routines that overwrite an argument return nothing; `dot`/`dotu`/`dotc`, `nrm2` and `asum` return a Lua value, `iamax` a 1-based index (as in Fortran BLAS, not 0-based as in CBLAS; 0 for an empty vector).
+
+| Module | Routines (calling form) |
+|---|---|
+| `blas` | `gemm(A, B, C, {alpha, beta, transa, transb})`, `gemv(A, x, y, {alpha, beta, trans})`, `dot(x, y)`/`dotu`, `dotc`, `ger(A, x, y, {alpha})` (real), `geru`/`gerc` (complex, same form), `axpy(x, y, {a})` (`a` = 1 by default), `copy(x, y)`, `scal(x, a)`, `nrm2(x)`, `asum(x)`, `iamax(x)`; argument order as in BLAS95: arrays first, optional scalars in the options table, the required scalar of `scal` in second position (#158) |
+| `lapack` | `gesv(A, B)` → `ipiv, info`; `getrf(A)` → `ipiv, info`; `getrs(A, ipiv, B, {trans})` → `info`; `getri(A, ipiv)` → `info`; `potrf(A, {uplo})` → `info`; `potrs(A, B, {uplo})` → `info`; `trtrs(A, B, {uplo, trans, diag})` → `info`; `lange(A, norm)` → value, `norm` as LAPACK character `"M"`, `"1"`, `"I"`, `"F"`; `geev(A, {jobvl, jobvr})` → real `wr, wi, VL, VR, info`, complex `w, VL, VR, info` as in LAPACK95 (proposal), for NaN/Inf `nil, errmsg`; `syevd`/`heevd(A, {jobz, uplo})` → `w, info`; `gesdd(A, {jobz})` → `s, U, VT, info`; `gelsd(A, B, {rcond})` → `s, rank, info` (`B` needs max(m, n) rows, LAPACK writes the solution into it); `geqrf(A)` → `tau, info`; `orgqr`/`ungqr(A, tau)` → `info` |
+
+The returns of the `lapack` routines follow the LAPACK documentation: output arrays that LAPACK writes into arguments of their own (`ipiv`, `w`, `s`, `tau` …) are created by numlu and returned; inputs are overwritten. The list above is a proposal; the patch of the routine in question settles the exact form (`lapack-solve`, `lapack-eig`, `lapack-svd-qr`). Mixed precision (`{refine = true}` for `gesv`) only when needed (design section 10).
+
+## 12. `numlu.stats` (phase 4)
+
+| Name | Signature | Default axis | Return | Log |
+|---|---|---|---|---|
+| `median` | `stats.median(A [, axis], {nan = "omit", keepdims})` – without values (empty, all NaN with `omit`) NaN as for `mean` (applies to `quantile` too) | all | array or Lua value | #35, #151 |
+| `quantile` | `stats.quantile(A, q [, axis], {nan, keepdims})` – `q` a number, 1-D array or Lua table (`{0.25, 0.75}`) with values in [0, 1], type 7 (linear interpolation); for a 1-D `q` the `q` axis takes the place of the reduced axis (100×3, two quantiles along axis 1 → 2×3; NumPy puts it in front); `{method}` only after 1.0 | all | array or Lua value | #95, #151 |
+| `histogram` | `stats.histogram(A, {bins = 10, range = {lo, hi}})` – `bins` a number or an array of edges (proposal as in NumPy); NaN are not counted (NumPy raises without `range` and ignores them with `range`, MATLAB ignores them); edges `linspace(lo, hi, n + 1)`, x in bin i exactly when `edges[i] ≤ x < edges[i+1]`, the last bin closed on the right, computed like NumPy so that counts and edges agree (design section 11); Inf without `range` and `lo ≥ hi` are an `error()`, an empty array without `range` takes `[0, 1]` as in NumPy | all | `counts` (int64), `edges` (float64, n+1 edges) | #95, #151, #205 |
+| `cov` | `stats.cov(A, {ddof = 1})` – `A` 2-D (n measurements × p variables), variables in columns | – | p×p | #95 |
+| `corrcoef` | `stats.corrcoef(A)` – `A` 2-D, variables in columns | – | p×p | #95 |
+| `skewness` | `stats.skewness(A [, axis], {nan = "omit", keepdims})` (options as for the reductions, proposal); estimator not corrected (divided by N) as in SciPy and MATLAB, unlike `var` | all | array or Lua value | #35 |
+| `kurtosis` | `stats.kurtosis(A [, axis], {excess = true, nan = "omit", keepdims})` | all | array or Lua value | #95 |
+| `average` | `stats.average(A, w [, axis])` – weighted mean; `w` 1-D with the axis length or the same shape as `A` (a 1-D `w` on N-D without axis is an `error()` with a hint); `w` < 0 → `error()`; weight sum 0 → NaN (with axis in each affected column, the others stay valid; without axis NaN as Lua value; as in MATLAB and `mean` without values, #156) | all | array or Lua value | #35, #125, #156 |
+
+## 13. `numlu.random` (phase 4)
+
+| Name | Signature | Return | Log |
+|---|---|---|---|
+| `new` | `random.new([seed], {stream = k})` – `seed` a Lua integer; `local rng <close> = random.new(…)` releases the stream at the end of the block (`__close`, same as `__gc`; later use is an `error()`); without `seed` from the entropy of the operating system; `stream` default 0, allowed 0 to 2³²−1 (one counter word), otherwise `error()` | generator | #38, #96, #129, #144 |
+| `spawn` | `rng:spawn(n)` – child i (counted from 1, running per parent) gets the Philox key `sm64(sm64(sm64(seed) ^ stream) ^ i)` and stream 0 (`sm64` = SplitMix64 finalizer, formula in design section 11), the parent keeps counting its children; child j of a child with key `k` gets `sm64(sm64(sm64(k) ^ 0) ^ j)` | n generators (multiple returns) | #96, #128, #144, #153 |
+| `uniform` | `rng:uniform(lo, hi, shape…)` – interval `[lo, hi)` as in NumPy (proposal), `hi − lo` not finite (`uniform(-1e308, 1e308)`) is an `error()` as in NumPy, 53 bits per value (design section 11) | float64 array | #38, #166 |
+| `normal` | `rng:normal(mu, sigma, shape…)` – from 64 raw bits through the inverse normal distribution on the open interval (formula in design section 11); single draws give the same sequence as an array draw | float64 array | #38, #153, #166 |
+| `integers` | `rng:integers(lo, hi, shape…)` – `hi` included as in `math.random` and MATLAB `randi` (dice: `integers(1, 6, 100)`); no short form with one argument; Lemire's method from 64 raw bits (design section 11) | int64 array | #38, #96, #135, #166 |
+| `exponential` | `rng:exponential(scale, shape…)` – `−scale · log(u)` with an open `u` from 64 raw bits (design section 11) | float64 array | #38, #153, #166 |
+| `choice` | `rng:choice(A [, n], {replace = true})` – `A` 1-D or a number m for `1..m`; `n` a number, result 1-D; without `n` a Lua value; `replace = false` with `n` larger than the selection is an `error()` (proposal); method (Fisher-Yates) in design section 11 | array or Lua value | #38, #166 |
+| `permutation` | `rng:permutation(n)` → `1..n` shuffled (int64); `rng:permutation(A)` → shuffled copy of a 1-D array (proposal); method (Fisher-Yates) in design section 11 | array | #38, #166 |
+| `seed` | `rng:seed()` – the seed, also a randomly drawn one, to repeat a run; for children from `spawn` seed and stream of the root ancestor (to repeat a child: create the root anew, `spawn` in the same order) | `seed, stream` (two Lua integers) | #129, #145 |
+| default generator | the same names as `random.uniform(...)` and so on, including `random.spawn(n)`, per Lua state, created only on first use (so that `mkl_cbwr_set` can still take effect, #151); `random.new()` without `seed` and the default generator draw the seed from the entropy of the operating system (`BCryptGenRandom` or `getrandom`); `random.seed()` returns like `rng:seed()` the `seed, stream` of the default generator (stream always 0), `random.seed(n)` reseeds it (stream 0, child counter reset; only this Lua state), like MATLAB `rng(n)` and Lua's `math.randomseed(n)` | as above; `random.seed(n)` without return (proposal) | #38, #129, #144, #149 |
+
+Without `shape…`, `uniform`, `normal`, `integers`, `exponential` and `choice` (without `n`) return a single Lua value, as NumPy does with `size=None` (proposal); there are no 0-D arrays. The same seed and the same stream give the same random bits everywhere within a major version of numlu (#153; Philox key = `seed`, top counter word = `stream`); numlu computes the distributions itself from one 64-bit word per value with the formulas in design section 11 (#166); `uniform(lo, hi)` can return `hi` through rounding, rarely, also for ordinary intervals such as `[1, 3)` (documented, as in NumPy; code that computes a bin index from it clamps the index, #205); `uniform`, `integers`, `choice` and `permutation` are bit-identical, `normal` and `exponential` can differ in the last digit between instruction sets and MKL versions (design section 11, #173). Edge cases (proposal): `uniform` and `integers` with `lo > hi`, `normal` with `sigma < 0`, `exponential` with `scale ≤ 0` and `choice` from an empty array are an `error()`; `sigma = 0` and `lo = hi` give the one value.
+
+## 14. `numlu.io` (phase 4)
+
+| Format | Reading | Writing | Log |
+|---|---|---|---|
+| `.npy` | `io.load(name)` → array (column-major contiguous); a 0-D file (`np.save` of a scalar, `'shape': ()`) gives a Lua value, because there are no 0-D arrays (proposal) | `io.save(name, A)` – writes column-major with `fortran_order: True`, views too (proposal); appends no extension (NumPy appends `.npy`) | #36, #67, #94 (uint64), #122, #164 |
+| CSV/text | `io.loadtxt(name, {sep = ",", header = 0, decimal = ".", comments = "#", usecols, dtype})` → `array, names`; `array` float64, or int64 with `{dtype = "int64"}` (all selected columns through an exact integer parser; other `dtype` values are an `error()`; blanks and tabs around a field are skipped by both readers, inside a number they are an error; a hexadecimal field → `nil, errmsg`; a field that is not an integer, is empty or lies outside int64 → `nil, errmsg`; time stamps and values in two calls with `usecols`, #198), always 2-D (n × number of columns, also with one column; NumPy then gives 1-D); `header` = number of header lines, the names come from the last one, with `header = 0` `names` is `nil` (defaults and `header` proposal); empty fields → NaN; `nan`, `inf`, `infinity` with sign in any case are read; `sep = " "` means any amount of white space (as NumPy without `delimiter`); a UTF-8 BOM at the start is skipped; comment and empty lines are skipped; `decimal` equal to `sep` is an `error()` (#151); fields and header names in double quotes are unpacked (`""` inside is a quote character, as in RFC 4180); `usecols` takes 1-based column numbers or names from the header line; a separator at the end of every line gives no extra column (proposal) | `io.savetxt(name, A, {sep = ",", names, decimal = ".", fmt})` – `A` 1-D or 2-D, real (complex is an `error()`); 1-D is written as one column as with `savemat`, read back as n×1 (#149); `names` a table of the column names; floating-point numbers by default in the shortest form that reads back exactly (`%.15g`, else `%.16g`, else `%.17g`; `0.1` stays `0.1`), `{fmt = "%.6g"}` selectable for them (proposal), `{fmt}` on an int64 or integer storage array is an `error()`; int64 and integer storage types as integers (#198); NaN and Inf as `nan`, `inf`, `-inf` | #36, #67, #122, #151, #164, #198 |
+| Raw binary | `io.fromfile(name, dtype, {offset, count, byteorder})` → 1-D; if the file size from `offset` on is not a multiple of the element size or `count` reaches beyond the end of the file, `nil, errmsg` (proposal); bool bytes not equal to 0 count as true (design section 7) | `A:tofile(name, {byteorder})` (method only) | #36, #122, #164 |
+| Lua string (raw bytes) | `io.frombytes(s, dtype, {offset, count, byteorder})` → 1-D copy; a length from `offset` on that is not a multiple of the element size or `count` beyond the end → `nil, errmsg` as with `io.fromfile` (proposal) | `A:tobytes({byteorder})` → Lua string, elements in column order (method only) | #180 |
+| MAT v6/v7 | `io.loadmat(name, {squeeze, names})` → `t, skipped`: table `{name = array}` and table `{name = "struct"}` of the skipped variables (struct, cell, sparse, `string`, objects, function handles; `nil` if none); `{names = {"t", "u"}}` reads only these, a missing name → `nil, errmsg`; both byte orders (marker `IM`/`MI`); multi-row `char` arrays are skipped (class `"char"`), complex integer arrays up to 32 bits become complex128, complex int64/uint64 is skipped (proposal); the version is decided by bytes, not by the header text: a zero among the first four bytes (MAT v4) → `nil, "not a MAT-file version 5 (MAT version 4 is not supported)"`, version field 0x0200 (v7.3) → `nil, errmsg` with a hint, no `IM`/`MI` mark or another version field → `nil, "not a MAT-file"` | `io.savemat(name, t, {version = 7})` – default v7 (zlib), `6` without compression; Lua numbers (integer and float) as `double` 1×1, Lua integers with \|n\| > 2⁵³ → `nil, errmsg` with a hint to an int64 array; Lua Booleans as `logical` 1×1, lcomplex as complex `double` 1×1, strings as `char`; keys that are not a valid MATLAB name (spaces, over 63 characters, digit at the start) `error()`; a variable over 2³¹ bytes `nil, errmsg`; writes the variables sorted bytewise by name (`memcmp`, independent of the locale) and a fixed header text without date (`MATLAB 5.0 MAT-file, written by numlu`), so the same data give the same file | #36, #67, #95, #127, #155, #164, #186, #191 |
+
+All readers: errors from the file content → `nil, errmsg` (#115). Writers: `nil, errmsg` if the file cannot be written, like Lua's `io.open` (design section 13); `true` on success (proposal). File names always UTF-8, numbers in text independent of the locale (design section 13). Documentation convention: examples write `numlu.io.load(…)` or `local nio = numlu.io`, never `local io = numlu.io` (it hides Lua's `io`); in this catalog `io.` is short for `numlu.io.`.
+
+## 15. `numlu.fft` (phase 5)
+
+Options of the 1-D transforms `{n, axis = 1, norm = "backward" | "ortho" | "forward"}`, no additional positional argument (design section 8). `fft2`/`fftn` have no padding in V1 (no `s` as in NumPy). Several axes are called `axes` (number or table) in `fft2`, `fftn`, `fftshift` and `ifftshift`, as in NumPy (#142). Internally numlu always computes with 1-D descriptors per column and `fft2`/`fftn` as 1-D passes per axis; the descriptors are created on first use and kept in a cache per Lua state (at most 16, key length/type; #154).
+
+| Name | Signature | Return | Log |
+|---|---|---|---|
+| `fft`, `ifft` | `fft.fft(A, {n, axis, norm})` – `n` truncates or pads with zeros | complex128 | #37 |
+| `rfft`, `irfft` | `fft.rfft(A, {…})` – real input, length n//2+1; `irfft` without `{n}` gives the even length 2(m−1) as in NumPy, for odd lengths give `{n}` | complex128 or float64 | #37, #96 |
+| `fft2`, `ifft2`, `fftn`, `ifftn` | `fft.fft2(A, {axes, norm})` – `axes` default `{1, 2}` for `fft2`, all axes for `fftn` | complex128 | #37, #142, #154 |
+| `fftfreq`, `rfftfreq` | `fft.fftfreq(n, {d = 1})` – order as the FFT output (0, positive, negative) | float64 1-D | #37 |
+| `fftshift`, `ifftshift` | `fft.fftshift(A, {axes})` – without `axes` only axis 1 like `fft` (NumPy: all axes; after `fft2` therefore `{axes = {1, 2}}`) | array | #37, #142 |
+
+## 16. `numlu.signal` (phase 5)
+
+| Name | Signature | Return | Log |
+|---|---|---|---|
+| `hann`, `hamming`, `blackman`, `flattop` | `signal.hann(n, {sym = true})` – symmetric by default, `{sym = false}` periodic | float64 1-D | #70, #136 |
+| `kaiser` | `signal.kaiser(n, beta, {sym = true})` | float64 1-D | #70, #136 |
+| `convolve` | `signal.convolve(a, v, {mode = "full"})` – `mode` `"full"`, `"same"` or `"valid"`, both 1-D (proposal as in NumPy) | 1-D | #70 |
+
+## 17. `numlu.testing` (phase 1)
+
+| Name | Signature | Log |
+|---|---|---|
+| `assert.array_equal` | `assert.array_equal(expected, actual)` – luassert extension, loaded with `require "numlu.testing"`; the same shape is required (otherwise the assertion fails); NaN counts as equal, as in `numpy.testing` (through `equal_nan`) | #87, #118, #138 |
+| `assert.allclose` | `assert.allclose(expected, actual, {rtol = 1e-7, atol = 0})` – the same shape is required; tolerance relative to `expected`; defaults and NaN as in `numpy.testing.assert_allclose` (proposal) | #87, #118, #138 |
+
+`numlu.testing` is not a field of the module table `numlu`: accessing `numlu.testing` without a prior `require` reports `use require "numlu.testing"` through the fixed hint table (#159).
+
+## 18. C API (`numlu.h`)
+
+The function table from design section 4: a struct with major, minor and size in front, then function pointers in a fixed order; new entries only at the end (#49, #65). The entries `checkArray`, `testArray` and `retain` treat a received array like an exempt element access: charge it and run the threshold test once (design section 6, #202); `info` only charges it and never runs the collector. So a module checks all its arguments with `checkArray`/`testArray` first, as Lua C modules do with `luaL_check…` (#203). A pointer from `info` (data, shape, strides) is valid only until the module's next call that can allocate Lua memory or run the collector, because a collector step runs pending finalizers and a finalizer can call `free()` on an argument: every `lua_push…`/`lua_new…` that creates an object, `luaL_Buffer`, the entries `create`, `fromForeign` and `lowMemory`, and `checkArray`/`testArray`/`retain` on a received array. Safe orders are: check the arguments, create all outputs and Lua objects, then call `info` and work with the pointers without allocating; or hold an input with `retain` and read it through the handle (`bufferInfo`) while allocating (#205). Names, signatures and order are a proposal, `capi-base` settles them and maintains this section, `capi-foreign` and `capi-retain` add their entries (#151, G33). The column "Error path" states per entry whether it raises a Lua error or returns 0 or a status code; functions without `lua_State` never raise (design section 4). Returns and own parameters have a fixed width (`int32_t`, `int64_t`); the only exception is the stack index `int idx`, because the Lua C API itself has it as `int` (`lua_absindex`, `luaL_checkudata`).
+
+| No. | Entry | Signature (proposal) | `lua_State` | Error path | Task |
+|---|---|---|---|---|---|
+| – | `numlu_import` | `static inline const numlu_CAPI *numlu_import(lua_State *L)` in `numlu.h`: `require "numlu"`, table under `"numlu.capi.1"` from the registry, major equal, minor and size sufficient | yes | `luaL_error` | `capi-base` |
+| 1 | `testArray` | `int32_t (*testArray)(lua_State *L, int idx)` – 1 if a numlu array is at `idx`, otherwise 0; like `PyArray_Check`; may run the collector on a received array (#203) | yes | 0 | `capi-base` |
+| 2 | `checkArray` | `void (*checkArray)(lua_State *L, int idx)` – like `testArray`, but raises for anything else; may run the collector on a received array (#203); all further entries work with `idx`, a pointer to the opaque header would be useless; it accepts an array given up with `free()`, it is an array | yes | Lua error | `capi-base` |
+| 3 | `info` | `int32_t (*info)(lua_State *L, int idx, numlu_Info *out)` – never runs the collector (a received array is only charged; check all arguments with `checkArray`/`testArray` before fetching pointers, #203); fills the info structure (first field `size`, then data pointer, `int32_t dtype`, `int32_t ndim`, `const int64_t *shape`, `const int64_t *strides`, flags); valid as long as the array is on the stack and only until the module's next call that can allocate Lua memory or run the collector (see above, #205); the caller sets `out->size = sizeof(numlu_Info)` beforehand, numlu fills at most that many bytes (so old modules stay compatible); on an array given up with `free()` `NUMLU_EINVAL` | yes | status code | `capi-base` |
+| 4 | `create` | `void *(*create)(lua_State *L, int32_t dtype, int32_t ndim, const int64_t *shape)` – creates a column-major array, pushes it on the stack and returns the data pointer; the content is undefined (not zeroed), the caller fills it; may run the collector (threshold test and Lua's own step), so pointers fetched with `info` before it may be invalid afterwards (#205) | yes | Lua error | `capi-base` |
+| 5 | `fromForeign` | `void (*fromForeign)(lua_State *L, void *data, int32_t dtype, int32_t ndim, const int64_t *shape, const int64_t *strides, uint32_t flags, void (*release)(void *data, void *ctx), void *ctx)` – array from foreign memory, released at the last reference, the DLL of the callback is pinned, without a callback the module that contains `data`, if any (design section 4). numlu takes ownership on entry: if `fromForeign` raises (invalid dtype, no memory for the header), it calls `release` exactly once before. `data` points to the element with index 1 in all axes; `strides == NULL` means column-major contiguous; negative strides are allowed, stride 0 only together with `NUMLU_READONLY`; `release == NULL` is allowed (static memory); allocates a header and may run the collector (#205) | yes | Lua error | `capi-foreign` |
+| 6 | `lowMemory` | `int32_t (*lowMemory)(lua_State *L)` – emergency GC for foreign modules (#108); runs a full collection, so pointers fetched with `info` before it may be invalid afterwards and are fetched again (#205) | yes | returns 0 if the GC was not allowed to run | `capi-foreign` |
+| 7 | `retain` | `numlu_Buffer *(*retain)(lua_State *L, int idx)` – handle with its own copy of data pointer, dtype, shape, strides, flags (#106); may run the collector on a received array (#203) | yes | Lua error (also for a released array) | `capi-retain` |
+| 8 | `bufferInfo` | `int32_t (*bufferInfo)(const numlu_Buffer *h, numlu_Info *out)` – `out->size` as for `info` | no | status code | `capi-retain` |
+| 9 | `release` | `void (*release)(numlu_Buffer *h)` – allowed in any thread | no | – | `capi-retain` |
+
+Codes in `numlu.h` with fixed numbers, new ones only appended: dtypes `NUMLU_BOOL`, `NUMLU_INT8` … `NUMLU_UINT32`, `NUMLU_INT64`, `NUMLU_FLOAT32`, `NUMLU_FLOAT64`, `NUMLU_COMPLEX64`, `NUMLU_COMPLEX128`; returns `NUMLU_OK`, `NUMLU_EINVAL`, `NUMLU_ENOMEM`; flags `NUMLU_READONLY`. `capi-base` settles the exact numbers.
+
+## 19. After 1.0 (reserved names)
+
+These names and options are planned for later; `rel-1.0` checks against sections 1–18 and 21 and this list.
+
+| Area | Later | Log |
+|---|---|---|
+| Core | `logspace`, `roll`, `tile`, `repeat_`; `expm1`, `log1p`, `cbrt`, `gamma`, `lgamma`; float32/complex64 as computing types; string slices (`"2:5"`, reserved as an error) | #75, design section 8 |
+| `numlu.linalg` | `slogdet`, `expm`/`logm`/`sqrtm`, Schur/Hessenberg, band and sparse matrices, `kron`, `lu_factor`/`lu_solve`, `cho_factor`/`cho_solve`, `solve_triangular` (triangle through `{upper = true}` as for `cholesky`, #157); `solve(A, b, {rcond = true})`; `matmul` with a transposed view without a copy | #94, #113, #157, design section 10 |
+| `numlu.lapack` | `gesv(A, B, {refine = true})` (mixed precision), further routines when needed | design section 10 |
+| `numlu.stats` | `quantile(…, {method})` | #95 |
+| `numlu.random` | MT19937, `poisson`, `binomial` | #75 |
+| `numlu.io` | `.npz`, `io.h5read`/`io.h5write`, MAT v7.3, structs and cell arrays | #74, design section 11 |
+| `numlu.signal` | filters, further convolution variants, `welch` (periodic windows internally) | design section 12, #136 |
+| Module | `numlu.config{reproducible = true}` (`mkl_cbwr_set`) | #96 |
+| Candidates, not decided | descending `sort`, `round(A, digits)`, `unique` with counts, covariance of the `polyfit` coefficients; `unwrap` (phase after `angle`), `gradient` (derivative, also on a non-uniform grid), open axis in `reshape` | – |
+
+---
+
+## 20. Open points
+
+All points are decided (✓ with log number); the table stays as a record. Where the decision deviates from the proposal or extends it, the row in the catalog above applies: O4 with checks as in MATLAB, O5 as `eye(m [, n])` without diagonal offset, O8 additionally with `rng:seed()`, O9 also for rank deficiency, O10 in V1 already, as `{sigma = s}`, O12 with `x` positional (`trapz(y [, x], …)`).
+
+| No. | Question | Proposal | NumPy / MATLAB |
+|---|---|---|---|
+| O1 ✓ #122 | Names in `numlu.io` for `.npy`, CSV and writing raw binary | `io.load`/`io.save` (`.npy`), `io.loadtxt`/`io.savetxt` (CSV), `A:tofile(name, {byteorder})` to go with `io.fromfile` | NumPy: `np.load`/`np.save`, `np.loadtxt`/`np.savetxt`, `fromfile`/`tofile`; MATLAB: `readmatrix`/`writematrix` |
+| O2 ✓ #123 | Returns of `lstsq` | `x, residuals, rank, s` as multiple returns as in NumPy | NumPy: the same four; MATLAB `A\b`: only `x` |
+| O3 ✓ #124 | `split` | multiple returns (`local a, b, c = A:split(3)`; many parts as `{A:split(n)}`), like `lu`, `nonzero` | NumPy: list |
+| O4 ✓ #125 | Weighted mean | `stats.average(A, w [, axis])` | NumPy: `np.average(a, weights=w)`; MATLAB: `mean(A, Weights=W)` since R2024a |
+| O5 ✓ #126 | `eye(m, n)` | yes, `eye(n [, m])` | NumPy: `eye(N, M)`; MATLAB: `eye(m, n)` |
+| O6 ✓ #127 | MATLAB class for Lua numbers in `savemat` | Lua integer and Lua float → `double` 1×1; int64 arrays stay `int64` | MATLAB default is `double` |
+| O7 ✓ #128 | `rng:spawn()` versus `{stream = k}` | `spawn(n)` derives n new keys from (seed, stream, child number) through a hash function like NumPy's `SeedSequence`; `{stream = k}` uses the top counter word. Overlap is excluded only statistically, as in NumPy | NumPy: `SeedSequence.spawn` |
+| O8 ✓ #129 | Source of the random seed | portability header: `BCryptGenRandom` on Windows, `getrandom` on Linux | NumPy: OS entropy |
+| O9 ✓ #130 | `polyfit`: fewer points than coefficients (also after `{nan = "omit"}`) | `nil, errmsg` (`not enough points: 3 < 4`), because it depends on the data | NumPy: warning `RankWarning`, computes anyway |
+| O10 ✓ #131 | `polyfit`: weights | after 1.0 (`{w = …}` as in NumPy) | NumPy: `w`; MATLAB: none |
+| O11 ✓ #132 | `stack`: where the new axis is created | a new last axis: `stack({a, b})` of two 1-D signals of length n gives n×2 (every column one signal, fits the axis rule "time × channel"); with `axis` at another position | NumPy: a new first axis (2×n) |
+| O12 ✓ #133, #134 | `trapz`/`cumtrapz`: form; length of `cumtrapz` | `trapz(y, {x, dx, axis})`; `cumtrapz` gives length n with a leading 0 as MATLAB `cumtrapz` | NumPy `trapezoid(y, x, dx, axis)`; SciPy `cumulative_trapezoid` gives n − 1, with `initial=0` n |
+| O13 ✓ #135 | `integers(lo, hi)`: upper bound | inclusive, as everywhere in numlu (`seq`, slices), as Lua's `math.random(m, n)` and MATLAB `randi` | NumPy: `hi` excluded |
+| O14 ✓ #136 | Window functions: symmetric or periodic | symmetric by default (as NumPy and MATLAB), `{sym = false}` periodic for spectral analysis | NumPy: symmetric; SciPy: `sym=True`; MATLAB: `'symmetric'` |
+
+---
+
+## 21. Function × dtype class (draft)
+
+Result type per function and class of the input dtype, following the basic rule in design section 7; input of the kernel generator (`gen-math`). Drafted before phase 2 so that the review rounds check the table too (#170). Entries without (P) follow from the design and the catalog and are therefore decided; entries with (P) are a proposal, because neither the design nor the catalog settles the case.
+
+How to read: columns bool, int64, float64, complex128 and storage types (int8 … uint32, until after 1.0 also float32 and complex64). Entries: `=` the same dtype as the input; `I` int64; `F` float64; `Z` complex128 (letter as in LAPACK; `C` in sections 1–17 means copy); `B` bool; "index" 1-based indices (Lua integer or int64 array); `–` is an `error()` (for storage types with a hint to `astype`, for ordering functions on complex arrays with a hint to `abs`/`real`). Two array operands are first brought to one dtype by the promotion table (design section 7), Lua scalars weakly by kind; then the column of that dtype applies. Storage types as value operand never meet an array of another dtype, except in `astype`; index arrays and masks do not count as value operands (#179). Where the column complex128 has `–`, this applies to complex64 too (ordering functions, `savetxt` and others); the entry of the column storage types then applies only to the real ones.
+
+**Elementwise (section 5)**
+
+| Function | bool | int64 | float64 | complex128 | Storage types |
+|---|---|---|---|---|---|
+| `add`, `sub`, `mul` (`+ - *`) | I | I | F | Z | – |
+| `neg` (unary `-`) | I | I | F | Z | – |
+| `abs` | I | I | F | F | – |
+| `div`, `pow` (`/ ^`) | F | F | F | Z | – |
+| `floordiv`, `mod` (`// %`) | I | I | F | – (P, as in NumPy) | – |
+| `sqrt`, `exp`, `log`, `log10`, `log2`, trigonometric, hyperbolic functions | F | F | F | Z | – |
+| `erf`, `erfc` | F | F | F | – (P; VML has no complex error function) | – |
+| `hypot(A, B)`, `atan2(Y, X)` | F | F | F | – | – |
+| `floor`, `ceil`, `round`, `rint`, `trunc` | I | I | F | – (P) | – |
+| `sign` | I | I | F | Z, z divided by its absolute value, 0 for 0 (P, as in NumPy 2 and MATLAB) | – |
+| `clip`, `minimum`, `maximum` | I | I | F | – | – |
+| `conj` | = (P) | = (P) | = (P) | Z | – |
+| `angle` | F | F | F | F | – |
+| `real` (view) | = | = | = | F | = or complex64 → float32 |
+| `imag` (view) | – | – | – | F | complex64 → float32, otherwise – |
+| `logical_and`, `logical_or`, `logical_xor`, `logical_not` (`& \| ~`) | B | – | – | – | – |
+| `isnan`, `isinf`, `isfinite` | B | B | B | B | B (constant for integer types, #182) |
+| `eq`, `ne` | B | B | B | B | B (exact against a Lua scalar, float32/complex64 against the rounded scalar; arrays only of the same dtype) |
+| `lt`, `le`, `gt`, `ge` | B | B | B | – | B, only against a Lua scalar (exact or against the rounded scalar); between two arrays – |
+| `where(M, X, Y)` (`M` always bool) | promotion of `X`, `Y` | promotion | promotion | promotion | only with the same dtype of `X` and `Y` |
+| `equal`, `allclose`, `isclose` | Boolean or B | Boolean or B | Boolean or B | Boolean or B | `equal`, `allclose`: Boolean; `isclose` B (P); arrays only of the same dtype (#179) |
+
+**Reductions (section 7), sorting and selection (section 8)**
+
+| Function | bool | int64 | float64 | complex128 | Storage types |
+|---|---|---|---|---|---|
+| `sum`, `prod`, `cumsum`, `cumprod` | I | I | F | Z | – |
+| `mean` | F | F | F | Z | – |
+| `var`, `std` | F | F | F | F | – |
+| `min`, `max` | = (P; the reduction only selects, as for the storage types, unlike the elementwise `minimum`/`maximum` with I after #93) | = | = | – | = |
+| `minloc`, `maxloc` | index | index | index | – | index |
+| `all`, `any` | B | – | – | – | – |
+| `count` | I | I | I | I | I |
+| `sort`, `unique` | = (P) | = | = | – | = (P, pure reordering) |
+| `argsort` | index (P) | index | index | – | index (P) |
+| `searchsorted` | index (P, as `sort`) | index | index | – | index (P) |
+| `diff` | I (as bool − bool) | I | F | Z | – |
+| `take`, `put`, `pack`, `copy`, views, `concat`, `stack`, `split`, `flip`, `transpose` … | = | = | = | = | = |
+| `nonzero` | index | index | index | index | index |
+| `rng:choice(A)`, `rng:permutation(A)` | = | = | = | = | = |
+
+**Subject modules**
+
+| Function | bool | int64 | float64 | complex128 | Storage types |
+|---|---|---|---|---|---|
+| `numlu.linalg` (products, solvers, factorizations, `det`) | F | F | F | Z; real remain `s` from `svd` and `lstsq`, `res` from `lstsq`, the rank (I) | – |
+| `norm`, `cond` | F | F | F | F | – |
+| `rank` | I | I | I | I | – |
+| `eig` | Z | Z | Z | Z | – |
+| `eigh` | `w` F, `V` F | `w` F, `V` F | `w` F, `V` F | `w` F, `V` Z | – |
+| `numlu.blas`, `numlu.lapack` | – | – | F | Z | – |
+| `trapz`, `cumtrapz` | F | F | F | Z (P) | – |
+| `interp` (`x`, `xp`; `fp`) | F; F | F; F | F; F | –; Z (P) | – |
+| `polyfit` | F | F | F | – (P) | – |
+| `polyval` | F | F | F | Z (P) | – |
+| `stats.median`, `stats.quantile` | F (P) | F | F | – | – |
+| `stats.histogram` | – (P) | `counts` I, `edges` F | `counts` I, `edges` F | – | – |
+| `stats.cov`, `stats.corrcoef`, `stats.average` | F | F | F | Z | – |
+| `stats.skewness`, `stats.kurtosis` | F | F | F | – (P) | – |
+| `fft.fft`, `ifft`, `fft2`, `ifft2`, `fftn`, `ifftn` | Z | Z | Z | Z | – |
+| `fft.rfft` | Z | Z | Z | – | – |
+| `fft.irfft` | F | F | F | F | – |
+| `fft.fftshift`, `ifftshift` | = | = | = | = | = |
+| `signal.convolve` | F (P) | F (P, as the products in `numlu.linalg`; NumPy stays int) | F | Z | – |
+| `io.save`, `io.savemat`, `A:tofile`, `A:tobytes` | yes | yes | yes | yes | yes |
+| `io.savetxt` | – (P) | numbers as text | numbers as text | – | numbers as text (P) |
