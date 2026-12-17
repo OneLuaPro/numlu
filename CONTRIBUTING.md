@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository |
+| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository; build base (G53) |
 | Date | 2026-12-17 |
 | Related | [doc/DESIGN.md](doc/DESIGN.md) (architecture and decision log), [doc/API.md](doc/API.md) (API catalog), [PLAN.md](PLAN.md) (implementation plan) |
 
@@ -129,7 +129,7 @@ Every rule states its rationale and, where useful, the rejected alternative.
 ```
 numlu/
   CMakeLists.txt  LICENSE  README.md  PLAN.md  CONTRIBUTING.md
-  .dir-locals.el  .editorconfig  .gitattributes  .luacheckrc
+  .dir-locals.el  .editorconfig  .gitattributes  .gitignore  .luacheckrc
   include/numlu.h          public C API (the only installed header)
   src/port/                portability header (atomics, _wfopen, nl_alloc, overflow checks)
   src/core/                core, knows neither Lua nor MKL    (nl_*)
@@ -153,11 +153,11 @@ numlu/
 ```
 
 - **Portability header and strict C11:** on Linux with `-std=c11` glibc knows neither `fseeko`/`off_t` nor `M_PI`. On Linux CMake sets `_POSIX_C_SOURCE=200809L` for all targets through `target_compile_definitions` (a `#define` in the header has no effect if the `.c` file has already included a system header; measured with gcc and clang); the portability header provides `NL_PI`; `M_PI` is not used. Numbers ↔ text (CSV, output) only through the two functions of the portability header (task `port-text`): they call `strtod` or `snprintf` of the C runtime, on Linux wrapped in `uselocale` calls that switch to a "C" locale created once with `newlocale` and back. Forbidden: own decimal conversion of floating-point numbers (turning digits into numbers by hand; the exact integer parser of `loadtxt` with `{dtype = "int64"}` reads only sign and digits and is allowed, design #198), `strtod_l` (glibc declares it only with `_GNU_SOURCE`), `strtod`/`snprintf` for floating-point numbers anywhere else; integers in error messages may be written with `snprintf` (design #115, #174; G40, G41). `numlu.so` pins itself through `-Wl,-z,nodelete`. For `dladdr` (finding the module of a foreign callback or of foreign static data) glibc needs `_GNU_SOURCE`: it is set for exactly one `.c` file under `src/port/`, as a property of that source file (`set_source_files_properties(… COMPILE_DEFINITIONS _GNU_SOURCE)`), never in the header (careful: there `strerror_r` returns `char *` instead of `int`). (G34, G37)
-- **CMake:** `cmake_minimum_required(VERSION 3.31)` like the superbuild, only target-based commands (`target_*`).
+- **CMake:** `cmake_minimum_required(VERSION 3.31)` like the superbuild, only target-based commands (`target_*`). The compiler settings live on interface targets in the top-level `CMakeLists.txt` (task `build-base`): `numlu::options` (C11, warnings, `NUMLU_WERROR`, floating-point model, `_POSIX_C_SOURCE` and `-fvisibility=hidden` on Linux), `numlu::layer_port`, `numlu::layer_core`, `numlu::layer_backend` and `numlu::layer_binding` (the include paths of one layer, each with `numlu::options`), and `numlu::module` (link switches of the Lua module on Linux). Every target links exactly one layer target, or `numlu::options` if it belongs to no layer (validation programs); the module also links `numlu::module`. `build-mkl` adds MKL only to the backend layer, `build-tools` adds Lua only to the binding layer. Configuring stops on fast-math switches in the flags passed in. (G53)
 - **C tests:** a small own header `test/c/nltest.h` (macros such as `NL_CHECK`, an error counter, the program ends with a non-zero return value on an error), one test program per core file, registered as a CTest test; no third-party test library.
 - **Line endings:** `.gitattributes` with `* text=auto eol=lf` in the repository (fits `.editorconfig`; LF patches also apply with `core.autocrlf=true`, the file prevents mixed line endings). Plus `test/data/** -text`: test data stays byte-exact, otherwise a CSV test file with Windows line endings would silently become LF on check-in (measured).
 - **Include guards** `NUMLU_<DIRECTORY>_<FILE>_H` (e.g. `NUMLU_CORE_ITER_H`).
-- **Include order:** own header first, then the C standard, then MKL (backend only) or Lua (binding only). CMake gives each layer its own include paths, so a layer cannot include what the design says it must not know.
+- **Include order:** own header first, then the C standard, then MKL (backend only) or Lua (binding only). CMake gives each layer its own include paths, so a layer cannot include what the design says it must not know: the port layer sees `src/port/`, the core also `src/core/`, the backend also `src/backend/`, the binding also `src/binding/` and `include/`. Headers are therefore included by their bare name (`#include "iter.h"`, not `"core/iter.h"`), and a header name is unique across `src/` and `include/` and differs from the headers of Lua and MKL. (G53)
 
 ## 8. Git, versions, workflow
 
@@ -232,3 +232,4 @@ numlu/
 | G50 | 2026-12-14 | Check of review 11 | Exempt accesses test the flag "received, not yet charged" and then run the threshold test once (design #202) |
 | G51 | 2026-12-15 | Review 12 | The charging of received arrays is implemented in `bind-lanes`, in the helper of `bind-gc` (design #203) |
 | G52 | 2026-12-15 | Review 13 | The helper of `bind-gc` reads each operand header again after the result userdata and all buffers of the call exist, and takes the reference and the header copy only then; nothing reads the Lua header after the reference is taken; a view function reads the operand header after the view's userdata exists (design #205) |
+| G53 | 2026-12-17 | Build base | Interface targets `numlu::options`, `numlu::layer_*` and `numlu::module`, one layer target per target; headers included by bare name and unique across `src/` and `include/`; `.gitignore` (added by the maintainer with `repo-skeleton`) in the directory tree (task `build-base`) |

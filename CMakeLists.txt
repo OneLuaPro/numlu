@@ -6,13 +6,18 @@
 # ------------------------------------------------------------------------------
 # CMake for numlu
 # ------------------------------------------------------------------------------
-# Skeleton from the task repo-skeleton: only the project itself. Compiler
-# flags and options follow with build-base, MKL with build-mkl, Lua and the
-# tools with build-tools (see PLAN.md and doc/DESIGN.md, section 14).
+# Base from the task build-base: platform and compiler checks, options,
+# C runtime, C standard, floating-point model, warnings, and the interface
+# targets that carry them to every target of numlu. MKL follows with
+# build-mkl, Lua and the tools with build-tools (see PLAN.md and
+# doc/DESIGN.md, section 14).
 #
 # Out-of-source build:
 #   cmake -S . -B build -G Ninja
 #   cmake --build build
+#
+# Every numlu target links numlu::options (directly or through one of the
+# numlu::layer_* targets); the Lua module also links numlu::module.
 
 cmake_minimum_required(VERSION 3.31)
 
@@ -22,4 +27,266 @@ project(numlu
   HOMEPAGE_URL "https://github.com/OneLuaPro/numlu"
   LANGUAGES C)
 
-message(STATUS "numlu ${PROJECT_VERSION}: skeleton only, nothing to build yet")
+# ------------------------------------------------------------------------------
+# Platform and compiler
+# ------------------------------------------------------------------------------
+# Windows with Intel oneAPI (icx) is the official build; Linux with icx, gcc
+# or clang is the test stand (sanitizers, design section 15).
+if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+  message(FATAL_ERROR "numlu builds only on Windows and Linux.")
+endif()
+if(CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM")
+  set(NUMLU_ICX ON)
+elseif(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$"
+    AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(NUMLU_ICX OFF)
+else()
+  message(FATAL_ERROR "numlu needs Intel oneAPI (icx); gcc and clang only "
+    "on Linux. Found: ${CMAKE_C_COMPILER_ID} on ${CMAKE_SYSTEM_NAME}.")
+endif()
+# icx on Windows takes MSVC-style switches, everything else GNU-style ones
+if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  set(NUMLU_MSVC_SYNTAX ON)
+else()
+  set(NUMLU_MSVC_SYNTAX OFF)
+endif()
+
+get_property(NUMLU_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT NUMLU_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# ------------------------------------------------------------------------------
+# Options (design section 14, overview table)
+# ------------------------------------------------------------------------------
+# All options are declared here; the tasks named in the comments give them
+# their effect. In the development build the maintainer switches on tests,
+# NUMLU_WERROR and documentation; the superbuild switches on NUMLU_BUILD_DOC
+# and NUMLU_SMOKE_TEST.
+option(NUMLU_BUILD_TESTS
+  "Full test suite: busted, CTest core, luacheck (test-c, test-lua)" OFF)
+option(NUMLU_WERROR "Treat compiler warnings as errors" OFF)
+option(NUMLU_BUILD_DOC "Build the ldoc documentation (doc-base)" OFF)
+option(NUMLU_SMOKE_TEST "Smoke test after installation (test-smoke)" OFF)
+option(NUMLU_WITH_HDF5 "HDF5, io.h5read/h5write, MAT v7.3 (phase 6)" OFF)
+set(NUMLU_MKL_THREADING "sequential" CACHE STRING
+  "MKL threading layer: sequential | intel_thread (after 1.0)")
+set_property(CACHE NUMLU_MKL_THREADING
+  PROPERTY STRINGS sequential intel_thread)
+
+if(NUMLU_WITH_HDF5)
+  message(FATAL_ERROR "NUMLU_WITH_HDF5 comes with phase 6 (design #74); "
+    "switch it off.")
+endif()
+if(NOT NUMLU_MKL_THREADING STREQUAL "sequential")
+  message(FATAL_ERROR "NUMLU_MKL_THREADING: only \"sequential\" is "
+    "implemented; \"intel_thread\" is reserved for after 1.0 (design #111).")
+endif()
+
+# ------------------------------------------------------------------------------
+# C runtime and C standard
+# ------------------------------------------------------------------------------
+# Static C runtime (/MT) as everywhere in OneLuaPro (design section 2): every
+# module DLL has its own CRT heap. Used by icx on Windows, ignored elsewhere.
+if(CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL$")
+  message(FATAL_ERROR "numlu links the C runtime statically (/MT); "
+    "CMAKE_MSVC_RUNTIME_LIBRARY=${CMAKE_MSVC_RUNTIME_LIBRARY} is not allowed.")
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Strict C11 without compiler extensions (design section 2): -std=c11 with
+# gcc, clang and icx on Linux, -Qstd:c11 with icx on Windows. These variables
+# set the default of the C_STANDARD properties of every target created below.
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+# ------------------------------------------------------------------------------
+# Floating-point model (design section 14, #88, #109, #177, #184)
+# ------------------------------------------------------------------------------
+# numlu sets the model itself and does not trust the flags passed in: the
+# default of icx is fp:fast, and under fast-math NaN checks may be optimized
+# away. Contraction of a*b+c into an FMA is off for good, so that own kernels
+# give the same bits on every processor. These switches come after
+# CMAKE_C_FLAGS on the command line and therefore win.
+
+# 1. Refuse fast-math in the flags passed in (CMAKE_C_FLAGS also holds the
+#    environment variable CFLAGS and the flags of a toolchain file).
+set(NUMLU_FAST_MATH_PATTERNS
+  "[-/]fp:fast"                 # icx on Windows, also /fp:fast=2
+  "-fp-model[ =]fast"           # icx on Linux, old spelling
+  "-ffp-model=(fast|aggressive)"
+  "-ffast-math"
+  "-Ofast"
+  "-ffinite-math-only"
+  "-funsafe-math-optimizations"
+  "-fassociative-math"
+  "-freciprocal-math"
+  "-fno-honor-(nans|infinities)")
+set(NUMLU_CHECKED_FLAG_VARS CMAKE_C_FLAGS)
+foreach(cfg IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE
+    ITEMS Debug Release RelWithDebInfo MinSizeRel)
+  string(TOUPPER "${cfg}" cfg)
+  list(APPEND NUMLU_CHECKED_FLAG_VARS CMAKE_C_FLAGS_${cfg})
+endforeach()
+list(REMOVE_DUPLICATES NUMLU_CHECKED_FLAG_VARS)
+foreach(var IN LISTS NUMLU_CHECKED_FLAG_VARS)
+  foreach(pattern IN LISTS NUMLU_FAST_MATH_PATTERNS)
+    if("${${var}}" MATCHES "${pattern}")
+      message(FATAL_ERROR "${var} contains \"${CMAKE_MATCH_0}\". numlu sets "
+        "its own floating-point model and refuses fast-math (design "
+        "section 14); remove the switch.")
+    endif()
+  endforeach()
+endforeach()
+
+# 2. The own switches: precise model, no contraction. icx warns that the
+#    contraction switch overrides the one implied by the model; that is
+#    intended, so this one warning is switched off.
+if(NUMLU_ICX AND NUMLU_MSVC_SYNTAX)
+  set(NUMLU_FP_FLAGS /fp:precise /Qfma- -Wno-overriding-option)
+elseif(NUMLU_ICX)
+  set(NUMLU_FP_FLAGS -ffp-model=precise -ffp-contract=off
+    -Wno-overriding-option)
+else()
+  # gcc and clang: the default model is precise; gcc does not contract
+  # under -std=c11 anyway, clang would (-ffp-contract=on)
+  set(NUMLU_FP_FLAGS -ffp-contract=off)
+endif()
+
+# 3. Check the result: with the flags passed in plus the own switches the
+#    compiler must not define the fast-math macros (catches switches that
+#    the list above does not know). Runs on every configure, no cache.
+string(TOUPPER "${CMAKE_BUILD_TYPE}" NUMLU_BUILD_TYPE_UC)
+if(CMAKE_BUILD_TYPE)
+  set(CMAKE_TRY_COMPILE_CONFIGURATION ${CMAKE_BUILD_TYPE})
+endif()
+try_compile(NUMLU_FP_MODEL_OK
+  SOURCE_FROM_CONTENT numlu_fp_check.c [=[
+#if defined(__FAST_MATH__)
+#error "__FAST_MATH__ is defined"
+#endif
+#if defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__
+#error "__FINITE_MATH_ONLY__ is 1"
+#endif
+int main(void) { return 0; }
+]=]
+  COMPILE_DEFINITIONS ${NUMLU_FP_FLAGS}
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+  NO_CACHE
+  OUTPUT_VARIABLE NUMLU_FP_CHECK_OUTPUT)
+if(NOT NUMLU_FP_MODEL_OK)
+  message(FATAL_ERROR "The compiler runs in a fast-math mode with the flags "
+    "passed in (CMAKE_C_FLAGS: \"${CMAKE_C_FLAGS}\"); numlu refuses it "
+    "(design section 14). Compiler output:\n${NUMLU_FP_CHECK_OUTPUT}")
+endif()
+
+# ------------------------------------------------------------------------------
+# numlu::options - compile settings for every target
+# ------------------------------------------------------------------------------
+add_library(numlu_options INTERFACE)
+add_library(numlu::options ALIAS numlu_options)
+
+# Warnings (CONTRIBUTING.md, section 4; G5)
+if(NUMLU_MSVC_SYNTAX)
+  target_compile_options(numlu_options INTERFACE /W4)
+  if(NUMLU_WERROR)
+    target_compile_options(numlu_options INTERFACE /WX)
+  endif()
+else()
+  target_compile_options(numlu_options INTERFACE -Wall -Wextra -Wpedantic)
+  if(NUMLU_WERROR)
+    target_compile_options(numlu_options INTERFACE -Werror)
+  endif()
+endif()
+
+target_compile_options(numlu_options INTERFACE ${NUMLU_FP_FLAGS})
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # glibc declares fseeko, off_t and the like under strict C11 only with
+  # this; a #define in a header would come too late (CONTRIBUTING.md,
+  # section 7; G37)
+  target_compile_definitions(numlu_options INTERFACE
+    _POSIX_C_SOURCE=200809L)
+  # Export only what NL_EXPORT marks (the luaopen_* functions); on Windows
+  # nothing is exported without __declspec(dllexport) anyway (G34)
+  target_compile_options(numlu_options INTERFACE -fvisibility=hidden)
+endif()
+
+# ------------------------------------------------------------------------------
+# numlu::layer_* - separate include paths per layer
+# ------------------------------------------------------------------------------
+# Each layer sees only the directories the design allows it (CONTRIBUTING.md,
+# section 7; G12, G53): the core neither Lua nor MKL, the backend MKL
+# (build-mkl adds it there), the binding Lua (build-tools adds it there) but
+# not MKL. Headers are included by their bare name, so header names are
+# unique across src/ and include/. A target links exactly one layer.
+set(NUMLU_INC_PORT    ${PROJECT_SOURCE_DIR}/src/port)
+set(NUMLU_INC_CORE    ${PROJECT_SOURCE_DIR}/src/core)
+set(NUMLU_INC_BACKEND ${PROJECT_SOURCE_DIR}/src/backend)
+set(NUMLU_INC_BINDING ${PROJECT_SOURCE_DIR}/src/binding)
+set(NUMLU_INC_PUBLIC  ${PROJECT_SOURCE_DIR}/include)
+
+add_library(numlu_layer_port INTERFACE)
+add_library(numlu::layer_port ALIAS numlu_layer_port)
+target_include_directories(numlu_layer_port INTERFACE
+  ${NUMLU_INC_PORT})
+target_link_libraries(numlu_layer_port INTERFACE numlu::options)
+
+add_library(numlu_layer_core INTERFACE)
+add_library(numlu::layer_core ALIAS numlu_layer_core)
+target_include_directories(numlu_layer_core INTERFACE
+  ${NUMLU_INC_CORE} ${NUMLU_INC_PORT})
+target_link_libraries(numlu_layer_core INTERFACE numlu::options)
+
+add_library(numlu_layer_backend INTERFACE)
+add_library(numlu::layer_backend ALIAS numlu_layer_backend)
+target_include_directories(numlu_layer_backend INTERFACE
+  ${NUMLU_INC_BACKEND} ${NUMLU_INC_CORE} ${NUMLU_INC_PORT})
+target_link_libraries(numlu_layer_backend INTERFACE numlu::options)
+
+add_library(numlu_layer_binding INTERFACE)
+add_library(numlu::layer_binding ALIAS numlu_layer_binding)
+target_include_directories(numlu_layer_binding INTERFACE
+  ${NUMLU_INC_BINDING} ${NUMLU_INC_PUBLIC} ${NUMLU_INC_BACKEND}
+  ${NUMLU_INC_CORE} ${NUMLU_INC_PORT})
+target_link_libraries(numlu_layer_binding INTERFACE numlu::options)
+
+# ------------------------------------------------------------------------------
+# numlu::module - link settings for the Lua module (numlu.dll / numlu.so)
+# ------------------------------------------------------------------------------
+add_library(numlu_module INTERFACE)
+add_library(numlu::module ALIAS numlu_module)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # The objects from the static MKL archives keep their visibility; without
+  # --exclude-libs numlu.so would export more than 950 MKL symbols. nodelete
+  # pins numlu.so, as GetModuleHandleExW pins numlu.dll (G34, design #151)
+  target_link_options(numlu_module INTERFACE
+    LINKER:--exclude-libs,ALL
+    LINKER:-z,nodelete)
+endif()
+
+# ------------------------------------------------------------------------------
+# Summary
+# ------------------------------------------------------------------------------
+get_target_property(NUMLU_SUMMARY_OPTS numlu_options
+  INTERFACE_COMPILE_OPTIONS)
+list(JOIN NUMLU_SUMMARY_OPTS " " NUMLU_SUMMARY_OPTS)
+message(STATUS "numlu ${PROJECT_VERSION}")
+message(STATUS "  compiler       ${CMAKE_C_COMPILER_ID} "
+  "${CMAKE_C_COMPILER_VERSION} on ${CMAKE_SYSTEM_NAME}")
+if(NUMLU_MULTI_CONFIG)
+  message(STATUS "  configurations ${CMAKE_CONFIGURATION_TYPES}")
+else()
+  message(STATUS "  build type     ${CMAKE_BUILD_TYPE}")
+endif()
+string(STRIP "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${NUMLU_BUILD_TYPE_UC}}"
+  NUMLU_SUMMARY_PASSED)
+message(STATUS "  flags passed   ${NUMLU_SUMMARY_PASSED}")
+message(STATUS "  numlu flags    ${NUMLU_SUMMARY_OPTS}")
+foreach(opt IN ITEMS NUMLU_BUILD_TESTS NUMLU_WERROR NUMLU_BUILD_DOC
+    NUMLU_SMOKE_TEST NUMLU_WITH_HDF5 NUMLU_MKL_THREADING)
+  message(STATUS "  ${opt} = ${${opt}}")
+endforeach()
