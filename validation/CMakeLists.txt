@@ -13,7 +13,7 @@
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
-#   val-submodule)
+#   val-submodule, val-lcomplex, val-strides)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -133,3 +133,29 @@ add_custom_target(val-lcomplex
   USES_TERMINAL
   VERBATIM
   COMMENT "val-lcomplex: lcomplex with numlu's formulas")
+
+# strides: the val-strides program, MKL with negative and large
+# increments through the prototype of the backend's helper for 1-D views;
+# a plain program on the backend layer, no Lua module (design section 16:
+# a tool test). _DEFAULT_SOURCE for MAP_ANONYMOUS and MAP_NORESERVE of
+# glibc, only in this file.
+add_executable(strides templates/strides.c)
+target_link_libraries(strides PRIVATE numlu::layer_backend)
+set_target_properties(strides PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set_source_files_properties(templates/strides.c PROPERTIES
+    COMPILE_DEFINITIONS _DEFAULT_SOURCE)
+endif()
+
+# val-strides: BLAS and VML with negative and large increments (PLAN.md
+# val-strides; design section 10, #59, #225); about 1 min on Linux, where
+# four probes read 16 GB of zero pages (skipped on Windows)
+add_custom_target(val-strides
+  COMMAND "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_strides.lua"
+    "$<TARGET_FILE:strides>"
+  DEPENDS strides
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-strides: BLAS and VML with negative and large increments")
