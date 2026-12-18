@@ -13,7 +13,8 @@
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
-#   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter)
+#   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
+#   val-gen)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -226,3 +227,60 @@ add_custom_target(val-iter
   USES_TERMINAL
   VERBATIM
   COMMENT "val-iter: elementwise functions on strided views")
+
+# The prototype of the kernel generator: gen_kernels.lua writes the
+# kernels of kernels.lua into gen/ of this build directory through the
+# rule of gen_rule.cmake (stamp, byproducts, depfile, custom target). The
+# generated core files are a static library on the core layer (they must
+# compile without MKL), the generated VML file one on the backend layer;
+# genval checks the kernels against its own references.
+include(templates/gen_rule.cmake)
+numlu_gen_kernels(genval_kernels "${CMAKE_CURRENT_BINARY_DIR}/gen"
+  "${CMAKE_CURRENT_SOURCE_DIR}/templates/kernels.lua")
+add_library(genval_core STATIC ${genval_kernels_CORE})
+target_link_libraries(genval_core PRIVATE numlu::layer_core)
+target_include_directories(genval_core PUBLIC "${genval_kernels_DIR}")
+add_dependencies(genval_core genval_kernels)
+add_library(genval_backend STATIC ${genval_kernels_BACKEND})
+target_link_libraries(genval_backend PRIVATE numlu::layer_backend)
+target_include_directories(genval_backend PUBLIC "${genval_kernels_DIR}")
+add_dependencies(genval_backend genval_kernels)
+add_executable(genval templates/genval.c)
+target_link_libraries(genval PRIVATE
+  numlu::layer_backend genval_backend genval_core)
+add_dependencies(genval genval_kernels)
+set_target_properties(genval PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# What val_gen.lua needs for the scratch project of the build chain: the
+# compiler, generator and interpreters of this build, and mkl.h
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_BINARY_DIR}/gen chain" NUMLU_GEN_WORK)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/val_gen_config.lua"
+  CONTENT [==[
+-- Written by validation/CMakeLists.txt for val_gen.lua
+return {
+   cmake = [=[@CMAKE_COMMAND@]=],
+   generator = [=[@CMAKE_GENERATOR@]=],
+   make = [=[@CMAKE_MAKE_PROGRAM@]=],
+   cc = [=[@CMAKE_C_COMPILER@]=],
+   lua = [=[@LUA_EXECUTABLE@]=],
+   templates = [=[@CMAKE_CURRENT_SOURCE_DIR@/templates]=],
+   gendir = [=[@genval_kernels_DIR@]=],
+   work = [=[@NUMLU_GEN_WORK@]=],
+   mklinc = [=[@MKL_INCLUDE@]=],
+}
+]==] @ONLY)
+
+# val-gen: the generated kernels against references, the generator's
+# rules (errors, determinism, same bytes on every system) and the build
+# chain in a scratch project (PLAN.md val-gen; design section 14, #79,
+# #88); about 1 min
+add_custom_target(val-gen
+  COMMAND "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_gen.lua"
+    "${CMAKE_CURRENT_BINARY_DIR}/val_gen_config.lua"
+    "$<TARGET_FILE:genval>"
+  DEPENDS genval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-gen: kernel generator and its build chain")
