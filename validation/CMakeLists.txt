@@ -14,7 +14,7 @@
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
 #   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen)
+#   val-gen, val-mkl-threads)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -284,3 +284,31 @@ add_custom_target(val-gen
   USES_TERMINAL
   VERBATIM
   COMMENT "val-gen: kernel generator and its build chain")
+
+# mtval: the val-mkl-threads prototype, linked like mklval (the MKL calls
+# in a static library on the backend layer, the binding with the
+# process-memory probes, the native threads and the thread-exit hook on
+# the binding layer with numlu::module)
+add_library(mtval_backend STATIC templates/mtval_backend.c)
+target_link_libraries(mtval_backend PRIVATE numlu::layer_backend)
+set_target_properties(mtval_backend PROPERTIES
+  POSITION_INDEPENDENT_CODE ON)
+add_library(mtval MODULE templates/mtval.c)
+target_link_libraries(mtval PRIVATE
+  numlu::layer_binding numlu::module mtval_backend)
+set_target_properties(mtval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-mkl-threads: many lanes started one after another compute with MKL
+# and end; mkl_mem_stat and the memory of the process per lane, with the
+# remedies (PLAN.md val-mkl-threads; design sections 6 and 16, #88);
+# about 1 min
+add_custom_target(val-mkl-threads
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_mkl_threads.lua"
+  DEPENDS mtval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-mkl-threads: MKL in lanes started one after another")
