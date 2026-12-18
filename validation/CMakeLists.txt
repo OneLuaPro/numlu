@@ -112,3 +112,24 @@ add_custom_target(val-submodule
   USES_TERMINAL
   VERBATIM
   COMMENT "val-submodule: submodules from one module file")
+
+# cval: the val-lcomplex prototype, a complex128 array with numlu's struct
+# formulas (plain multiplication, Smith division, abs through hypot),
+# built like numlu, so that its kernels get numlu's floating-point switches
+add_library(cval MODULE templates/cval.c)
+target_link_libraries(cval PRIVATE numlu::layer_binding numlu::module)
+set_target_properties(cval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-lcomplex: lcomplex with numlu: delegation, elements, lanes, 10^6
+# random products, quotients and absolute values bit for bit (PLAN.md
+# val-lcomplex; design sections 2 and 9, #47, #177, #184); about 30 s
+add_custom_target(val-lcomplex
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lcomplex.lua"
+  DEPENDS cval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-lcomplex: lcomplex with numlu's formulas")
