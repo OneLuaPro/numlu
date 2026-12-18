@@ -220,7 +220,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # ------------------------------------------------------------------------------
-# oneMKL (design sections 2 and 14, #82, #111, #173)
+# oneMKL (design sections 2, 14 and 15, #82, #111, #173, #226)
 # ------------------------------------------------------------------------------
 # Static, ILP64, sequential, through MKLConfig.cmake of oneMKL (target
 # MKL::MKL). It is found through CMAKE_PREFIX_PATH, which the oneAPI
@@ -263,6 +263,19 @@ if(NOT MKL_FOUND)
     "sets CMAKE_PREFIX_PATH) or pass "
     "-DMKL_DIR=<oneAPI>/mkl/latest/lib/cmake/mkl; the environment variable "
     "MKLROOT alone is not enough.${NUMLU_MKL_REASON}")
+endif()
+
+# The oneMKL version the table of known defects (design section 15, #226)
+# was last checked with. oneMKL is not pinned, it comes from the oneAPI
+# installation; another version may have fixed a defect or brought a new
+# one, so configuring with it warns until val-strides has run with it and
+# the table and this value are updated.
+set(NUMLU_MKL_CHECKED "2026.1.0")
+if(NOT MKL_VERSION VERSION_EQUAL NUMLU_MKL_CHECKED)
+  message(WARNING "oneMKL ${MKL_VERSION} is not ${NUMLU_MKL_CHECKED}, the "
+    "version the known MKL defects were last checked with (design section "
+    "15). Configure with -DNUMLU_BUILD_VALIDATION=ON, run the target "
+    "val-strides, then update the table and NUMLU_MKL_CHECKED.")
 endif()
 
 # ------------------------------------------------------------------------------

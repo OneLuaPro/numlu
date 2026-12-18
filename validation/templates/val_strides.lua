@@ -133,9 +133,13 @@ for _, p in ipairs(probes) do
       local text = got or string.format("ended with exit code %s",
                                          tostring(code))
       local right = got == "right" and code == 0
-      check((want == "right") == right,
-            string.format("probe %s: %s (expected %s%s)", name, text,
-                          want, want == "wrong" and " or ended" or ""))
+      local ok = (want == "right") == right
+      check(ok, string.format("probe %s: %s (expected %s%s)", name, text,
+                              want, want == "wrong" and " or ended" or ""))
+      if not ok and right then
+         print("  this MKL may have fixed a known defect: see the table "
+                  .. "of known defects in doc/DESIGN.md, section 15")
+      end
    end
 end
 
