@@ -93,6 +93,17 @@
 #define RBUF_EXPORT __attribute__((visibility("default")))
 #endif
 
+/* The exported function only calls a static one that is not inlined:
+   icx with /Qax would export its processor-specific copies too
+   (luaopen_rbuf.A, .V, .a; G59, design #223) */
+#if defined(__GNUC__) || defined(__clang__)
+#define RBUF_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define RBUF_NOINLINE __declspec(noinline)
+#else
+#define RBUF_NOINLINE
+#endif
+
 #define RBUF_MT "rbuf.array"
 #define RBUF_RECEIVED 1u        /* received, not yet charged (#201) */
 #define RBUF_OBJCHARGE 128      /* bytes per array object (#200) */
@@ -533,7 +544,7 @@ static const luaL_Reg methods[] = {
   {NULL, NULL}
 };
 
-RBUF_EXPORT int luaopen_rbuf(lua_State *L) {
+static RBUF_NOINLINE int openModule(lua_State *L) {
   rbuf_State *s;
   initOnce();
   s = (rbuf_State *)lua_newuserdatauv(L, sizeof *s, 0);
@@ -563,4 +574,8 @@ RBUF_EXPORT int luaopen_rbuf(lua_State *L) {
   lua_setfield(L, -2, "__lanesclone");
   lua_setfield(L, -2, "__array_mt");
   return 1;
+}
+
+RBUF_EXPORT int luaopen_rbuf(lua_State *L) {
+  return openModule(L);
 }

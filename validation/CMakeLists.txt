@@ -12,7 +12,8 @@
 # interpreter of the install prefix, where lanes and lcomplex are installed
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
-#   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link)
+#   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
+#   val-submodule)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -89,3 +90,25 @@ add_custom_target(val-mkl-link
   USES_TERMINAL
   VERBATIM
   COMMENT "val-mkl-link: static MKL in a module")
+
+# subval: the val-submodule prototype, one module file with the core and
+# two submodules (luaopen_subval, luaopen_subval_linalg,
+# luaopen_subval_fft), built like numlu; the image reader of mklval lists
+# its exports
+add_library(subval MODULE templates/subval.c templates/mklval_image.c)
+target_link_libraries(subval PRIVATE numlu::layer_binding numlu::module)
+set_target_properties(subval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-submodule: submodules from the one module file through the
+# all-in-one searcher of require, also in lanes (PLAN.md val-submodule;
+# design section 4, #58, #87, #164); a few seconds
+add_custom_target(val-submodule
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_submodule.lua"
+  DEPENDS subval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-submodule: submodules from one module file")
