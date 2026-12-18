@@ -13,7 +13,7 @@
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
-#   val-submodule, val-lcomplex, val-strides)
+#   val-submodule, val-lcomplex, val-strides, val-foreign)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -159,3 +159,48 @@ add_custom_target(val-strides
   USES_TERMINAL
   VERBATIM
   COMMENT "val-strides: BLAS and VML with negative and large increments")
+
+# fval: the val-foreign prototype, numlu's foreign buffers with the C API
+# entries fromForeign, info and lowMemory (fval_capi.h), built like numlu
+# (pinned, Linux: -z nodelete). _GNU_SOURCE for dladdr of glibc, only in
+# this file; dlopen pins the owner module.
+add_library(fval MODULE templates/fval.c)
+target_link_libraries(fval PRIVATE
+  numlu::layer_binding numlu::module ${CMAKE_DL_LIBS})
+set_target_properties(fval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set_source_files_properties(templates/fval.c PROPERTIES
+    COMPILE_DEFINITIONS _GNU_SOURCE)
+endif()
+
+# fowner: a foreign module that hands its own memory to fval through the
+# C API. Deliberately not numlu::module: it must be unloaded when the
+# last state that loaded it closes, unless fval pinned it. On Linux the
+# rest of numlu::module without -z nodelete: icx's own libraries
+# statically, so that the module loads without icx's library path, and
+# --exclude-libs, so that it exports none of their functions.
+add_library(fowner MODULE templates/fowner.c)
+target_link_libraries(fowner PRIVATE numlu::layer_binding)
+set_target_properties(fowner PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(fowner PRIVATE LINKER:--exclude-libs,ALL)
+  if(NUMLU_ICX)
+    target_link_options(fowner PRIVATE -static-intel)
+  endif()
+endif()
+
+# val-foreign: foreign buffers with a release callback, the owner module
+# unloaded before the last reference (PLAN.md val-foreign; design
+# sections 4 and 6, #56, #108, #192, #195); about 10 s
+add_custom_target(val-foreign
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_foreign.lua"
+  DEPENDS fval fowner
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-foreign: foreign buffers and unloaded owner modules")
