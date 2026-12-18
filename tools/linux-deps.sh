@@ -36,7 +36,7 @@ set -eu
 # Fixed versions. OneLuaPro forks: commit (tag or branch in the comment).
 
 LUA_COMMIT=25d3a14a82fd7eeea6b57e4a8089f8edacdd98f9       # main, 5.5.1
-LCOMPLEX_COMMIT=79d50b31c40be40394f6577679d95eac853b9799  # v1.2.0
+LCOMPLEX_COMMIT=1415f95cc29c45116e499325e14121aa40f6fecf  # v1.2.1
 LANES_COMMIT=10970d4d80f87c1530de163ceab6d631bfe43ffe     # v4.0.0-50-g10970d4
 LFS_COMMIT=9fff3d6a1032511adc558bb5cc2885302e716b1c       # v1_9_0-17-g9fff3d6
 PENLIGHT_COMMIT=2bf88a84b562ac58a211c8bea504ca2b7b24fe8e  # 1.15.0-32-g2bf88a8

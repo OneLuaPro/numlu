@@ -8,7 +8,7 @@
 -- are compared:
 --   kernel   cval's loops over numlu's struct (A:mul(B), A:div(B),
 --            A:abs()), compiled with numlu's switches
---   lcomplex A[k] * B[k], A[k] / B[k], A[k]:abs() with lcomplex v1.2.0
+--   lcomplex A[k] * B[k], A[k] / B[k], A[k]:abs() with lcomplex v1.2.1
 --   formula  the same formula in Lua (each Lua operation is rounded on
 --            its own, so no FMA); for abs instead cval.hypot, one call of
 --            the C library's hypot per value outside any loop: a vector

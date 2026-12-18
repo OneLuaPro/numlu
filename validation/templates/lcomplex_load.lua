@@ -43,7 +43,7 @@ if case == "ok" then
             .. "field complex")
    print("INFO ok: " .. tostring(lcomplex._VERSION) .. ", "
             .. tostring(package.searchpath("lcomplex", package.cpath)))
-   check(lcomplex._VERSION == "lcomplex 1.2.0", "ok: lcomplex 1.2.0")
+   check(lcomplex._VERSION == "lcomplex 1.2.1", "ok: lcomplex 1.2.1")
 elseif case == "missing" then
    local dir = package.searchpath("cval", package.cpath):match("^(.*[/\\])")
    package.cpath = dir .. "?" .. package.searchpath("cval", package.cpath)

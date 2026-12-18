@@ -6,8 +6,8 @@
 -- val-lcomplex: reading and writing elements of a complex array (design
 -- sections 5, 7 and 8, #47, #91). A[k] returns an lcomplex value that cval
 -- makes itself (16 bytes, metatable "complex number"); A[k] = v takes an
--- lcomplex value or a Lua number. Also: how lcomplex.new and
--- lcomplex.cmplx build a value (INFO).
+-- lcomplex value or a Lua number. Also: lcomplex.new and lcomplex.cmplx
+-- build the same value.
 --
 -- Usage: lua lcomplex_elements.lua
 -- Prints one line per check (OK/FAIL) or measurement (INFO).
@@ -110,12 +110,13 @@ do
                           .. "differ", n, bad))
 end
 
--- How lcomplex builds a value: new(x, y) computes x + y * I, cmplx(x, y)
--- sets the parts (INFO; numlu reads and writes the parts directly)
-for _, xy in ipairs{{1, math.huge}, {-0.0, 0.0}, {math.huge, 1}} do
+-- new(x, y) sets the parts like cmplx(x, y) (lcomplex v1.2.1; up to
+-- v1.2.0 it computed x + y * I: new(1, inf) was NaN + inf i)
+for _, xy in ipairs{{1, math.huge}, {-0.0, 0.0}, {math.huge, 1},
+                    {1, 0.0 / 0.0}, {0.0, -0.0}} do
    local x, y = xy[1], xy[2]
    local a, b = lcomplex.new(x, y), cmplx(x, y)
-   print(fmt("INFO lcomplex.new(%g, %g) = %s %s, cmplx = %s %s", x, y,
-             fmt("%g", real(a)), fmt("%g", imag(a)), fmt("%g", real(b)),
-             fmt("%g", imag(b))))
+   check(pack("<dd", real(a), imag(a)) == pack("<dd", real(b), imag(b)),
+         fmt("lcomplex.new(%g, %g) = cmplx bit for bit: %s %s", x, y,
+             fmt("%g", real(a)), fmt("%g", imag(a))))
 end

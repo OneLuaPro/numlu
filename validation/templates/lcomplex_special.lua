@@ -17,8 +17,8 @@
 
 local cval = require("cval")
 local lcomplex = require("lcomplex")
--- cmplx, not new: new computes x + y * I, which turns new(1, math.huge)
--- into NaN + inf i and new(-0.0, 0) into +0 (lcomplex_elements.lua)
+-- cmplx: up to lcomplex v1.2.0 new computed x + y * I, which turned
+-- new(1, math.huge) into NaN + inf i and new(-0.0, 0) into +0
 local new, real, imag = lcomplex.cmplx, lcomplex.real, lcomplex.imag
 local fmt, pack = string.format, string.pack
 local inf, nan = math.huge, 0.0 / 0.0

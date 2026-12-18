@@ -83,7 +83,7 @@
 | `isarray` | `numlu.isarray(x)` – function only, never raises an error | Boolean (`true` for arrays and views) | 1 | #143 |
 | `nan` | `numlu.nan` – positive quiet NaN as Lua number (Inf: `math.huge`) | Lua number | 1 | #159 |
 | `features` | `numlu.features` | plain table with Booleans (`hdf5`) | 1 | #99, #103 |
-| `complex` | `numlu.complex` – the module of lcomplex, the value `require "lcomplex"` returned (its metatable "complex number" with `cmplx`, `real`, `imag`, `abs`, …); through it `lanes.require "numlu"` also registers lcomplex's functions, so lcomplex values pass between lanes (design section 6); `numlu.complex.cmplx(re, im)` makes a value (`new(re, im)` computes `re + im·I` and gives a NaN real part for an infinite imaginary part) | table | 1 | #47, #224 |
+| `complex` | `numlu.complex` – the module of lcomplex, the value `require "lcomplex"` returned (its metatable "complex number" with `cmplx`, `real`, `imag`, `abs`, …); through it `lanes.require "numlu"` also registers lcomplex's functions, so lcomplex values pass between lanes (design section 6); `numlu.complex.cmplx(re, im)` makes a value (so does `new(re, im)` from lcomplex `v1.2.1` on; up to `v1.2.0` it computed `re + im·I` and gave a NaN real part for an infinite imaginary part) | table | 1 | #47, #224 |
 | `_VERSION`, `_BACKEND` | fields; `_BACKEND` is name and version of the linked backend: `"MKL "` and "major.update" of the linked MKL from the compile-time macros of `mkl_version.h`, e.g. `"MKL 2026.2"` (no MKL call at load time, design section 14) | strings | 1 | #96, #103, #173, #186, #219 |
 
 ## 5. Core `numlu`: elementwise (phase 2)
