@@ -13,7 +13,7 @@
 # (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
-#   val-submodule, val-lcomplex, val-strides, val-foreign)
+#   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -204,3 +204,25 @@ add_custom_target(val-foreign
   USES_TERMINAL
   VERBATIM
   COMMENT "val-foreign: foreign buffers and unloaded owner modules")
+
+# iter: the val-iter program, elementwise functions on strided N-D views
+# through the prototype of the iterator (planMake, planEach, the buffered
+# walk): VML directly, through a buffer or after a copy, and the own
+# kernels; a plain program on the backend layer like strides (the
+# iterator belongs to the core, which is tested without Lua).
+add_executable(iter templates/iter.c)
+target_link_libraries(iter PRIVATE numlu::layer_backend)
+set_target_properties(iter PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-iter: strided views through the iterator, bits and run times of
+# the three ways to VML and of the own kernels (PLAN.md val-iter; design
+# sections 9 and 10, #80, #165, #225); about 2 min
+add_custom_target(val-iter
+  COMMAND "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_iter.lua"
+    "$<TARGET_FILE:iter>"
+  DEPENDS iter
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-iter: elementwise functions on strided views")
