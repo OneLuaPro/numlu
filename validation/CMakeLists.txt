@@ -14,7 +14,7 @@
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
 #   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen, val-mkl-threads)
+#   val-gen, val-mkl-threads, val-nan)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -312,3 +312,53 @@ add_custom_target(val-mkl-threads
   USES_TERMINAL
   VERBATIM
   COMMENT "val-mkl-threads: MKL in lanes started one after another")
+
+# nanmod: the Lua module of val-nan, built like numlu, so its arithmetic
+# gets numlu's floating-point switches; val_nan.lua uses it in the main
+# state and in lanes
+add_library(nanmod MODULE templates/nanmod.c)
+target_link_libraries(nanmod PRIVATE numlu::layer_binding numlu::module)
+set_target_properties(nanmod PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# What val_nan.lua needs to compile its programs itself with many sets of
+# switches: the compiler of this build, its syntax and numlu's own
+# floating-point switches (NUMLU_FP_FLAGS of the top-level CMakeLists.txt);
+# ccargs stays empty (on the test stand: a foreign target for a check)
+list(JOIN NUMLU_FP_FLAGS " " NUMLU_VAL_FP_FLAGS)
+if(NUMLU_MSVC_SYNTAX)
+  set(NUMLU_VAL_MSVC true)
+else()
+  set(NUMLU_VAL_MSVC false)
+endif()
+set(NUMLU_NAN_WORK "${CMAKE_CURRENT_BINARY_DIR}/val-nan")
+file(MAKE_DIRECTORY "${NUMLU_NAN_WORK}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/val_nan_config.lua"
+  CONTENT [==[
+-- Written by validation/CMakeLists.txt for val_nan.lua
+return {
+   cc = [=[@CMAKE_C_COMPILER@]=],
+   ccargs = "",
+   id = [=[@CMAKE_C_COMPILER_ID@]=],
+   msvc = @NUMLU_VAL_MSVC@,
+   fpflags = [=[@NUMLU_VAL_FP_FLAGS@]=],
+   templates = [=[@CMAKE_CURRENT_SOURCE_DIR@/templates]=],
+   work = [=[@NUMLU_NAN_WORK@]=],
+}
+]==] @ONLY)
+
+# val-nan: the floating-point model with the compiler of this build: NaN
+# checks per model, contraction to FMA and the spelling of the switch,
+# the pragma, the fast-math macros, subnormal numbers and FTZ/DAZ in the
+# main thread, in native threads and in lanes (PLAN.md val-nan; design
+# section 14, #88, #109, #177, #184); about 1 min
+add_custom_target(val-nan
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_nan.lua"
+    "${CMAKE_CURRENT_BINARY_DIR}/val_nan_config.lua"
+  DEPENDS nanmod
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-nan: floating-point model, NaN, FMA and subnormal numbers")
