@@ -166,6 +166,15 @@ set_property(TEST test_core_buffer APPEND PROPERTY ENVIRONMENT
   "ASAN_OPTIONS=allocator_may_return_null=1"
   "TSAN_OPTIONS=allocator_may_return_null=1")
 
+# Array headers (core-array): new arrays, views with offset and signed
+# byte strides, their checks against an enumeration of every element,
+# contiguity, clones, and threads that clone one array at the same time
+numlu_c_test(test_core_array SOURCES test_core_array.c
+  LIBS numlu::layer_core numlu::core Threads::Threads)
+set_property(TEST test_core_array APPEND PROPERTY ENVIRONMENT
+  "ASAN_OPTIONS=allocator_may_return_null=1"
+  "TSAN_OPTIONS=allocator_may_return_null=1")
+
 # The headers of the core stand alone under strict C11 with numlu's
 # warnings (each includes nlport.h first)
 if(NUMLU_MSVC_SYNTAX)

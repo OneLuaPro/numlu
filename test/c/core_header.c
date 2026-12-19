@@ -11,6 +11,7 @@
 ** stands alone, with nlport.h as its first include.
 */
 
+#include "nlarray.h"
 #include "nlbuffer.h"
 #include "nlcomplex.h"
 #include "nldtype.h"
@@ -21,7 +22,11 @@ int coreHeaderAlone(void);
 int coreHeaderAlone(void) {
   nl_Complex z = nl_cdiv(nl_complex(1.0, 2.0), nl_complex(3.0, 4.0));
   nl_ForeignStats f;
+  nl_ArrayStore s;
+  int64_t n = 3;
   nl_bufferForeignStats(&f);
+  if (nl_arrayNew(&s.a, NL_FLOAT64, 1, &n, 1, NULL) == NL_OK)
+    nl_arrayRelease(&s.a);
   return nl_dtypePromote(NL_INT64, NL_FLOAT64) == NL_FLOAT64 && z.re > 0
          && f.liveBuffers >= 0 && NL_OK == 0;
 }

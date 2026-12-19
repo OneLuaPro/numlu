@@ -14,7 +14,9 @@
 ** are fixed numbers and new ones are only appended. The first three have
 ** the order of the return codes of the C API (catalog section 18:
 ** NUMLU_OK, NUMLU_EINVAL, NUMLU_ENOMEM), so that capi-base can publish
-** the same numbers.
+** the same numbers. Later codes stay inside numlu: the binding and the
+** entries of the C API that take a lua_State turn them into Lua errors
+** (#240).
 */
 
 #ifndef NLSTATUS_H
@@ -26,5 +28,9 @@
 #define NL_EINVAL  1            /* an invalid argument */
 #define NL_ENOMEM  2            /* no memory, also for a size no block can
                                    have (nl_allocSize gives 0) */
+#define NL_ESHAPE  3            /* an invalid shape: ndim outside 1 ...
+                                   NL_MAXDIM, a negative length, or more
+                                   bytes than int64_t counts (core-array,
+                                   #240); not a code of the C API */
 
 #endif /* NLSTATUS_H */

@@ -12,9 +12,10 @@
 # the portability layer, whose test switch NL_TEST_HOOKS reaches it and
 # its tests. On Linux the C math library comes along for hypot in
 # nlcomplex.h; the C runtime of Windows has it built in. The buffers pin
-# modules through numlu::port, whose dl library comes along with it.
+# modules through numlu::port, whose dl library comes along with it. The
+# array headers (nlarray.h) are views on the buffers.
 add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
-  nlbuffer.c nlbuffer.h nlstatus.h)
+  nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h)
 add_library(numlu::core ALIAS numlu_core)
 target_link_libraries(numlu_core PRIVATE numlu::layer_core)
 target_link_libraries(numlu_core PUBLIC numlu::port)
