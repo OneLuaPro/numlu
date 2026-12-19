@@ -224,3 +224,69 @@ add_test(NAME test_core_header_alone
     "${CMAKE_CURRENT_SOURCE_DIR}/core_header.c")
 set_tests_properties(test_core_header_alone PROPERTIES LABELS c
   TIMEOUT 120)
+
+# ------------------------------------------------------------------------------
+# Backend (be-base)
+# ------------------------------------------------------------------------------
+# One program in six processes (MKL calls such as mkl_cbwr_set and
+# mkl_get_version cannot be undone): the base checks, with numlu's xerbla,
+# which prints nothing (MKL's message fails the test); threads one after
+# another whose MKL buffers are freed by the thread-exit hook; the
+# load-time step, after which mkl_cbwr_set still succeeds, and its
+# counter-check; numlu._BACKEND against mkl_get_version and the version
+# CMake found; and MKL's own xerbla without the step, which prints.
+numlu_c_test(test_backend SOURCES test_backend.c
+  LIBS numlu::layer_backend numlu::backend Threads::Threads)
+target_compile_definitions(test_backend PRIVATE
+  "NLT_MKL_VERSION=\"${MKL_VERSION}\"")
+set(NUMLU_MKL_XERBLA_RE "incorrect on entry to")
+set_tests_properties(test_backend PROPERTIES
+  FAIL_REGULAR_EXPRESSION "${NUMLU_MKL_XERBLA_RE}")
+foreach(part IN ITEMS threads cbwr cbwr-blocked version xerbla-default)
+  string(REPLACE "-" "_" name "test_backend_${part}")
+  add_test(NAME ${name} COMMAND test_backend ${part})
+  set_tests_properties(${name} PROPERTIES LABELS c TIMEOUT 120)
+endforeach()
+set_tests_properties(test_backend_threads test_backend_cbwr
+  test_backend_cbwr_blocked test_backend_version PROPERTIES
+  FAIL_REGULAR_EXPRESSION "${NUMLU_MKL_XERBLA_RE}")
+set_tests_properties(test_backend_xerbla_default PROPERTIES
+  PASS_REGULAR_EXPRESSION
+  "${NUMLU_MKL_XERBLA_RE} DGESV.*nltest: [0-9]+ checks passed")
+
+# The backend in a module built like numlu.so (G56): bemod.c on the
+# binding layer, which sees no MKL, the backend and the backend half
+# bemodbe.c as static libraries; one NL_EXPORT function, nothing of the
+# backend or of MKL visible (on Linux nm finds no other symbol)
+add_library(test_bemodbe STATIC bemodbe.c bemodbe.h)
+target_link_libraries(test_bemodbe PRIVATE numlu::layer_backend)
+target_link_libraries(test_bemodbe PUBLIC numlu::backend)
+set_target_properties(test_bemodbe PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(test_bemod MODULE bemod.c)
+target_link_libraries(test_bemod PRIVATE numlu::layer_binding test_bemodbe
+  numlu::module)
+numlu_c_test(test_backend_module SOURCES test_backend_module.c
+  LIBS numlu::layer_port ${CMAKE_DL_LIBS}
+  ARGS $<TARGET_FILE:test_bemod>)
+add_dependencies(test_backend_module test_bemod)
+if(NOT WIN32)
+  add_test(NAME test_backend_module_exports
+    COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+      "-DMODULE=$<TARGET_FILE:test_bemod>" -DEXPORTS=bemodRun
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/check_exports.cmake")
+  set_tests_properties(test_backend_module_exports PROPERTIES LABELS c
+    TIMEOUT 120)
+endif()
+
+# bebase.h stands alone without MKL's include path, as the binding sees it
+if(NUMLU_MSVC_SYNTAX)
+  set(NUMLU_SYNTAX_BACKEND "/I${NUMLU_INC_BACKEND}")
+else()
+  set(NUMLU_SYNTAX_BACKEND "-I${NUMLU_INC_BACKEND}")
+endif()
+add_test(NAME test_backend_header_alone
+  COMMAND "${CMAKE_C_COMPILER}" ${NUMLU_SYNTAX_ONLY} ${NUMLU_SYNTAX_CORE}
+    ${NUMLU_SYNTAX_BACKEND}
+    "${CMAKE_CURRENT_SOURCE_DIR}/backend_header.c")
+set_tests_properties(test_backend_header_alone PROPERTIES LABELS c
+  TIMEOUT 120)

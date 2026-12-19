@@ -37,5 +37,10 @@
                                    lengths that differ and are not 1
                                    (core-iter, #241); not a code of the C
                                    API */
+#define NL_EINFO   5            /* a LAPACK routine reported an illegal
+                                   argument through a negative info; the
+                                   backend names routine and argument in
+                                   the message (be-base, #245); not a code
+                                   of the C API */
 
 #endif /* NLSTATUS_H */

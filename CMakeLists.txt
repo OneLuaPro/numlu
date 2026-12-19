@@ -13,8 +13,8 @@
 # programs in validation/ from val-lanes on; the C tests in test/c/ from
 # test-c on; the portability layer in src/port/ from port-header on; the
 # kernel generator in tools/ from gen-base on; the sanitizers of the Linux
-# test stand from test-linux-core on (see PLAN.md and doc/DESIGN.md,
-# sections 14 and 15).
+# test stand from test-linux-core on; the backend in src/backend/ from
+# be-base on (see PLAN.md and doc/DESIGN.md, sections 14 and 15).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -547,15 +547,17 @@ endif()
 # ------------------------------------------------------------------------------
 # Sources of numlu
 # ------------------------------------------------------------------------------
-# The portability layer (port-header) and the core (from core-dtype on);
-# backend and binding follow. The kernel generator (gen-base) writes the
-# kernels from tools/kernels.lua into gen/ of the build directory; the
-# target numlu_gen runs it, and the core compiles numlu_gen_CORE.
+# The portability layer (port-header), the core (from core-dtype on) and
+# the backend (from be-base on); the binding follows. The kernel generator
+# (gen-base) writes the kernels from tools/kernels.lua into gen/ of the
+# build directory; the target numlu_gen runs it, and the core compiles
+# numlu_gen_CORE.
 include(tools/gen_kernels.cmake)
 numlu_gen_kernels(numlu_gen "${PROJECT_BINARY_DIR}/gen"
   "${PROJECT_SOURCE_DIR}/tools/kernels.lua")
 add_subdirectory(src/port)
 add_subdirectory(src/core)
+add_subdirectory(src/backend)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
