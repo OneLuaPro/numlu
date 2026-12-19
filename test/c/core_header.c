@@ -15,6 +15,7 @@
 #include "nlbuffer.h"
 #include "nlcomplex.h"
 #include "nldtype.h"
+#include "nliter.h"
 #include "nlstatus.h"
 
 int coreHeaderAlone(void);
@@ -28,5 +29,6 @@ int coreHeaderAlone(void) {
   if (nl_arrayNew(&s.a, NL_FLOAT64, 1, &n, 1, NULL) == NL_OK)
     nl_arrayRelease(&s.a);
   return nl_dtypePromote(NL_INT64, NL_FLOAT64) == NL_FLOAT64 && z.re > 0
-         && f.liveBuffers >= 0 && NL_OK == 0;
+         && f.liveBuffers >= 0 && NL_OK == 0
+         && sizeof(nl_Iter) > sizeof(nl_IterPlan) && NL_EBROADCAST == 4;
 }

@@ -32,5 +32,10 @@
                                    NL_MAXDIM, a negative length, or more
                                    bytes than int64_t counts (core-array,
                                    #240); not a code of the C API */
+#define NL_EBROADCAST 4         /* operands of an elementwise call that do
+                                   not broadcast: different ndim, or two
+                                   lengths that differ and are not 1
+                                   (core-iter, #241); not a code of the C
+                                   API */
 
 #endif /* NLSTATUS_H */

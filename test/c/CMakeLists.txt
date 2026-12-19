@@ -175,6 +175,16 @@ set_property(TEST test_core_array APPEND PROPERTY ENVIRONMENT
   "ASAN_OPTIONS=allocator_may_return_null=1"
   "TSAN_OPTIONS=allocator_may_return_null=1")
 
+# The iterator (core-iter): broadcasting, the overlap test against an
+# enumeration of the bytes of view pairs, temporary copies, the plan with
+# tiles, both walks against an enumeration of every element of random
+# views, failed allocations, and threads that walk at the same time
+numlu_c_test(test_core_iter SOURCES test_core_iter.c
+  LIBS numlu::layer_core numlu::core Threads::Threads)
+set_property(TEST test_core_iter APPEND PROPERTY ENVIRONMENT
+  "ASAN_OPTIONS=allocator_may_return_null=1"
+  "TSAN_OPTIONS=allocator_may_return_null=1")
+
 # The headers of the core stand alone under strict C11 with numlu's
 # warnings (each includes nlport.h first)
 if(NUMLU_MSVC_SYNTAX)

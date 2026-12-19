@@ -13,9 +13,10 @@
 # its tests. On Linux the C math library comes along for hypot in
 # nlcomplex.h; the C runtime of Windows has it built in. The buffers pin
 # modules through numlu::port, whose dl library comes along with it. The
-# array headers (nlarray.h) are views on the buffers.
+# array headers (nlarray.h) are views on the buffers, which the iterator
+# (nliter.h) walks for the elementwise functions.
 add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
-  nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h)
+  nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h nliter.c nliter.h)
 add_library(numlu::core ALIAS numlu_core)
 target_link_libraries(numlu_core PRIVATE numlu::layer_core)
 target_link_libraries(numlu_core PUBLIC numlu::port)
