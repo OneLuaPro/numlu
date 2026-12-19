@@ -10,8 +10,8 @@
 # C runtime, C standard, floating-point model, warnings, and the interface
 # targets that carry them to every target of numlu; oneMKL from the task
 # build-mkl; Lua and the tools from build-tools; the phase-0 validation
-# programs in validation/ from val-lanes on (see PLAN.md and
-# doc/DESIGN.md, section 14).
+# programs in validation/ from val-lanes on; the C tests in test/c/ from
+# test-c on (see PLAN.md and doc/DESIGN.md, section 14).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -479,6 +479,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(numlu_module INTERFACE
       -static-intel -no-intel-lib=libimf)
   endif()
+endif()
+
+# ------------------------------------------------------------------------------
+# Tests (design section 15, #40)
+# ------------------------------------------------------------------------------
+# NUMLU_BUILD_TESTS builds the C tests in test/c/ and registers them with
+# CTest (task test-c); the busted tests and luacheck follow with test-lua.
+#   ctest --test-dir <build> --output-on-failure
+if(NUMLU_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(test/c)
 endif()
 
 # ------------------------------------------------------------------------------
