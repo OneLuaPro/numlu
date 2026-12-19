@@ -12,8 +12,9 @@
 # build-mkl; Lua and the tools from build-tools; the phase-0 validation
 # programs in validation/ from val-lanes on; the C tests in test/c/ from
 # test-c on; the portability layer in src/port/ from port-header on; the
-# kernel generator in tools/ from gen-base on (see PLAN.md and
-# doc/DESIGN.md, section 14).
+# kernel generator in tools/ from gen-base on; the sanitizers of the Linux
+# test stand from test-linux-core on (see PLAN.md and doc/DESIGN.md,
+# sections 14 and 15).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -75,6 +76,8 @@ option(NUMLU_SMOKE_TEST "Smoke test after installation (test-smoke)" OFF)
 option(NUMLU_WITH_HDF5 "HDF5, io.h5read/h5write, MAT v7.3 (phase 6)" OFF)
 option(NUMLU_BUILD_VALIDATION
   "Phase-0 validation programs and their run targets (val-*)" OFF)
+set(NUMLU_SANITIZE "" CACHE STRING
+  "Sanitizers on Linux (gcc, clang): list of address, undefined, thread")
 set(NUMLU_MKL_THREADING "sequential" CACHE STRING
   "MKL threading layer: sequential | intel_thread (after 1.0)")
 set_property(CACHE NUMLU_MKL_THREADING
@@ -219,6 +222,64 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Export only what NL_EXPORT marks (the luaopen_* functions); on Windows
   # nothing is exported without __declspec(dllexport) anyway (G34)
   target_compile_options(numlu_options INTERFACE -fvisibility=hidden)
+endif()
+
+# ------------------------------------------------------------------------------
+# Sanitizers (design section 15, #69, #243)
+# ------------------------------------------------------------------------------
+# NUMLU_SANITIZE is a list of address, undefined and thread; the Linux test
+# stand runs the C tests with "address;undefined" and with "thread"
+# (tools/linux-test.sh). The switches go to numlu::options for compiling
+# and linking, so every target of numlu gets them, the test modules
+# included. -fno-sanitize-recover=all makes every finding of UBSan end the
+# program, so that its test fails (otherwise UBSan only prints and the
+# test passes); gcc's -fsanitize=undefined leaves out float-cast-overflow
+# (a float64 beyond the range of an integer type), so it is named.
+set(NUMLU_SANITIZE_FLAGS "")
+if(NUMLU_SANITIZE)
+  if(NUMLU_ICX OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "NUMLU_SANITIZE works only on Linux with gcc or "
+      "clang (design section 15); switch it off.")
+  endif()
+  set(NUMLU_SANITIZE_KNOWN address undefined thread)
+  foreach(san IN LISTS NUMLU_SANITIZE)
+    if(NOT san IN_LIST NUMLU_SANITIZE_KNOWN)
+      message(FATAL_ERROR "NUMLU_SANITIZE: unknown sanitizer \"${san}\"; "
+        "allowed is a list of address, undefined and thread.")
+    endif()
+  endforeach()
+  if("address" IN_LIST NUMLU_SANITIZE AND "thread" IN_LIST NUMLU_SANITIZE)
+    message(FATAL_ERROR "NUMLU_SANITIZE: address and thread cannot be "
+      "combined; build twice.")
+  endif()
+  set(NUMLU_SANITIZE_LIST ${NUMLU_SANITIZE})
+  list(REMOVE_DUPLICATES NUMLU_SANITIZE_LIST)
+  if("undefined" IN_LIST NUMLU_SANITIZE_LIST)
+    list(APPEND NUMLU_SANITIZE_LIST float-cast-overflow)
+  endif()
+  list(JOIN NUMLU_SANITIZE_LIST "," NUMLU_SANITIZE_JOINED)
+  set(NUMLU_SANITIZE_FLAGS -fsanitize=${NUMLU_SANITIZE_JOINED}
+    -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  # The runtime of the sanitizers is a separate package of the
+  # distribution (Ubuntu: libasan8, libubsan1, libtsan2 for gcc,
+  # libclang-rt-18-dev for clang); without it only linking fails
+  try_compile(NUMLU_SANITIZE_OK
+    SOURCE_FROM_CONTENT numlu_sanitize_check.c
+      "int main(void) { return 0; }\n"
+    COMPILE_DEFINITIONS ${NUMLU_SANITIZE_FLAGS}
+    LINK_OPTIONS ${NUMLU_SANITIZE_FLAGS}
+    NO_CACHE
+    OUTPUT_VARIABLE NUMLU_SANITIZE_CHECK_OUTPUT)
+  if(NOT NUMLU_SANITIZE_OK)
+    list(JOIN NUMLU_SANITIZE_FLAGS " " flags)
+    message(FATAL_ERROR "The compiler cannot build a program with "
+      "${flags}; the runtime of the sanitizers is probably "
+      "missing (Ubuntu: libasan8, libubsan1 and libtsan2 for gcc, "
+      "libclang-rt-<version>-dev for clang). Compiler output:\n"
+      "${NUMLU_SANITIZE_CHECK_OUTPUT}")
+  endif()
+  target_compile_options(numlu_options INTERFACE ${NUMLU_SANITIZE_FLAGS})
+  target_link_options(numlu_options INTERFACE ${NUMLU_SANITIZE_FLAGS})
 endif()
 
 # ------------------------------------------------------------------------------
@@ -542,6 +603,6 @@ foreach(var IN LISTS NUMLU_TOOLS_FOUND)
 endforeach()
 foreach(opt IN ITEMS NUMLU_BUILD_TESTS NUMLU_WERROR NUMLU_BUILD_DOC
     NUMLU_SMOKE_TEST NUMLU_BUILD_VALIDATION NUMLU_WITH_HDF5
-    NUMLU_MKL_THREADING)
+    NUMLU_MKL_THREADING NUMLU_SANITIZE)
   message(STATUS "  ${opt} = ${${opt}}")
 endforeach()

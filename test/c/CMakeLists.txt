@@ -192,6 +192,26 @@ set_property(TEST test_core_iter APPEND PROPERTY ENVIRONMENT
 numlu_c_test(test_core_kernel SOURCES test_core_kernel.c
   LIBS numlu::layer_core numlu::core)
 
+# The core as a whole in a module built like numlu.so (test-linux-core):
+# its one NL_EXPORT function walks the core, nothing of the core or of the
+# portability layer is visible; on Linux -z nodelete keeps it loaded, and
+# nm finds no other symbol in its dynamic symbol table
+add_library(test_coremod MODULE coremod.c)
+target_link_libraries(test_coremod PRIVATE numlu::layer_core numlu::core
+  numlu::module)
+numlu_c_test(test_core_module SOURCES test_core_module.c
+  LIBS numlu::layer_core numlu::core ${CMAKE_DL_LIBS}
+  ARGS $<TARGET_FILE:test_coremod>)
+add_dependencies(test_core_module test_coremod)
+if(NOT WIN32)
+  add_test(NAME test_core_module_exports
+    COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+      "-DMODULE=$<TARGET_FILE:test_coremod>" -DEXPORTS=coremodRun
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/check_exports.cmake")
+  set_tests_properties(test_core_module_exports PROPERTIES LABELS c
+    TIMEOUT 120)
+endif()
+
 # The headers of the core stand alone under strict C11 with numlu's
 # warnings (each includes nlport.h first)
 if(NUMLU_MSVC_SYNTAX)
