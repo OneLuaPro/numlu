@@ -133,3 +133,25 @@ foreach(name flag IN ZIP_LISTS NUMLU_FAST_MATH_NAMES NUMLU_FAST_MATH_FLAGS)
   set_tests_properties(test_port_header_${name} PROPERTIES LABELS c
     TIMEOUT 120 PASS_REGULAR_EXPRESSION "numlu refuses fast-math")
 endforeach()
+
+# ------------------------------------------------------------------------------
+# Core (core-dtype)
+# ------------------------------------------------------------------------------
+# dtypes: descriptors, names, the promotion table and same_kind over all
+# pairs and their laws over all triples; complex arithmetic against fixed
+# bits and against the formulas one rounded operation at a time
+numlu_c_test(test_core_dtype SOURCES test_core_dtype.c
+  LIBS numlu::layer_core numlu::core)
+
+# The headers of the core stand alone under strict C11 with numlu's
+# warnings (each includes nlport.h first)
+if(NUMLU_MSVC_SYNTAX)
+  set(NUMLU_SYNTAX_CORE "/I${NUMLU_INC_CORE}")
+else()
+  set(NUMLU_SYNTAX_CORE "-I${NUMLU_INC_CORE}")
+endif()
+add_test(NAME test_core_header_alone
+  COMMAND "${CMAKE_C_COMPILER}" ${NUMLU_SYNTAX_ONLY} ${NUMLU_SYNTAX_CORE}
+    "${CMAKE_CURRENT_SOURCE_DIR}/core_header.c")
+set_tests_properties(test_core_header_alone PROPERTIES LABELS c
+  TIMEOUT 120)

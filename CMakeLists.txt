@@ -485,8 +485,10 @@ endif()
 # ------------------------------------------------------------------------------
 # Sources of numlu
 # ------------------------------------------------------------------------------
-# The portability layer (port-header); core, backend and binding follow
+# The portability layer (port-header) and the core (from core-dtype on);
+# backend and binding follow
 add_subdirectory(src/port)
+add_subdirectory(src/core)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
