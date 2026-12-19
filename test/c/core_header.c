@@ -16,6 +16,7 @@
 #include "nlcomplex.h"
 #include "nldtype.h"
 #include "nliter.h"
+#include "nlkernel.h"
 #include "nlstatus.h"
 
 int coreHeaderAlone(void);
@@ -30,5 +31,7 @@ int coreHeaderAlone(void) {
     nl_arrayRelease(&s.a);
   return nl_dtypePromote(NL_INT64, NL_FLOAT64) == NL_FLOAT64 && z.re > 0
          && f.liveBuffers >= 0 && NL_OK == 0
-         && sizeof(nl_Iter) > sizeof(nl_IterPlan) && NL_EBROADCAST == 4;
+         && sizeof(nl_Iter) > sizeof(nl_IterPlan) && NL_EBROADCAST == 4
+         && NL_ITER_NOWRITE == 2 && sizeof(nl_ConvCtx) > 0
+         && nl_kernConvert[NL_BOOL][NL_BOOL] != NULL;
 }

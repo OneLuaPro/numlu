@@ -14,10 +14,14 @@
 # nlcomplex.h; the C runtime of Windows has it built in. The buffers pin
 # modules through numlu::port, whose dl library comes along with it. The
 # array headers (nlarray.h) are views on the buffers, which the iterator
-# (nliter.h) walks for the elementwise functions.
+# (nliter.h) walks for the elementwise functions, with the kernels that the
+# generator writes into the build directory (numlu_gen_CORE, tables in
+# nlkernel.h).
 add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
-  nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h nliter.c nliter.h)
+  nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h nliter.c nliter.h
+  nlkernel.h ${numlu_gen_CORE})
 add_library(numlu::core ALIAS numlu_core)
+add_dependencies(numlu_core numlu_gen)
 target_link_libraries(numlu_core PRIVATE numlu::layer_core)
 target_link_libraries(numlu_core PUBLIC numlu::port)
 if(NOT WIN32)

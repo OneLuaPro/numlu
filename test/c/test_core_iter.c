@@ -417,7 +417,10 @@ static void testInitErrors(void) {
   NL_CHECK_I64(nl_iterInit(&it, NULL, 1, in, 0, NULL), ==, NL_EINVAL);
   NL_CHECK_I64(nl_iterInit(&it, &so.a, -1, in, 0, NULL), ==, NL_EINVAL);
   NL_CHECK_I64(nl_iterInit(&it, &so.a, 4, in, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_iterInit(&it, &so.a, 1, in, 2, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_iterInit(&it, &so.a, 1, in, 4, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_iterInit(&it, &so.a, 1, in,
+                           NL_ITER_BLOCKS | NL_ITER_NOWRITE, NULL), ==,
+               NL_EINVAL);
   in[1] = NULL;
   NL_CHECK_I64(nl_iterInit(&it, &so.a, 2, in, 0, NULL), ==, NL_EINVAL);
   in[1] = &s1.a;                          /* ndim 1 against 2 */
@@ -1516,6 +1519,102 @@ static void worker(void *arg) {
 
 static Worker workers[NTHREADS];
 
+/* ---- Operand 0 only read (NL_ITER_NOWRITE) ------------------------------ */
+
+/* Compares the elements of operands 0 and 1 (float64) and counts them */
+typedef struct Pairs {
+  int64_t count, differ;
+} Pairs;
+
+static void pairRun(void *ctx, int64_t n, char *const p[],
+                    const int64_t s[]) {
+  Pairs *c = (Pairs *)ctx;
+  int64_t i;
+  for (i = 0; i < n; i++) {
+    double a, b;
+    memcpy(&a, p[0] + i * s[0], sizeof a);
+    memcpy(&b, p[1] + i * s[1], sizeof b);
+    c->count++;
+    if (a != b)
+      c->differ++;
+  }
+}
+
+/* One walk of a against b with NL_ITER_NOWRITE: status, copies, pairs */
+static void walkPairs(const nl_Array *a, const nl_Array *b, int64_t count,
+                      int64_t differ) {
+  nl_Iter it;
+  Pairs c = {0, 0};
+  const nl_Array *in[1];
+  in[0] = b;
+  NL_CHECK_I64(nl_iterInit(&it, a, 1, in, NL_ITER_NOWRITE, NULL), ==, NL_OK);
+  NL_CHECK_I64(it.copied, ==, 0);
+  nl_iterRuns(&it, pairRun, &c);
+  nl_iterFree(&it);
+  NL_CHECK_I64(c.count, ==, count);
+  NL_CHECK_I64(c.differ, ==, differ);
+}
+
+static void testNoWrite(void) {
+  nl_Buffer *b;
+  nl_ArrayStore sa, st, se, sc, sr, sv;
+  int64_t n34[2] = {3, 4}, n43[2] = {4, 3}, n31[2] = {3, 1};
+  int64_t tr[2] = {32, 8}, ex[2] = {8, 0}, rv[2] = {-8, -24}, i, j;
+  double *d;
+  Counts before = counts(), now;
+  if (nl_bufferNew(1024, 0, NULL, &b) != NL_OK) {
+    NL_CHECK_MSG(0, "no memory");
+    return;
+  }
+  d = (double *)(void *)b->data;
+  /* A: 3 x 4 at 0 with A(i, j) = i + 10 j; at 256 its transpose as 4 x 3
+     column-major, read as a 3 x 4 view with strides (32, 8); at 512 the
+     column 0 1 2, stretched to 3 x 4 by stride 0 */
+  for (i = 0; i < 3; i++)
+    for (j = 0; j < 4; j++) {
+      d[i + 3 * j] = (double)(i + 10 * j);
+      d[32 + j + 4 * i] = (double)(i + 10 * j);
+    }
+  for (i = 0; i < 3; i++)
+    d[64 + i] = (double)i;
+  NL_CHECK(view(&sa.a, b, 0, NL_FLOAT64, 2, n34, NULL));
+  NL_CHECK(view(&st.a, b, 256, NL_FLOAT64, 2, n34, tr));
+  NL_CHECK(nl_arrayView(&se.a, b, 512, NL_FLOAT64, 2, n34, ex, 0) == NL_OK);
+  NL_CHECK(nl_arrayReadOnly(&se.a));
+  NL_CHECK(view(&sc.a, b, 512, NL_FLOAT64, 2, n31, NULL));
+  /* A read across, either way round */
+  walkPairs(&sa.a, &st.a, 12, 0);
+  walkPairs(&st.a, &sa.a, 12, 0);
+  /* the same view, and a view sharing bytes: no copy, both read */
+  walkPairs(&sa.a, &sa.a, 12, 0);
+  /* A turned round on both axes: A(3 - i, 4 - j) never equals A(i, j) */
+  NL_CHECK(nl_arrayView(&sr.a, b, 88, NL_FLOAT64, 2, n34, rv, 0) == NL_OK);
+  walkPairs(&sa.a, &sr.a, 12, 12);
+  /* a read-only operand 0 with stride 0, against a stretched input; the
+     same pair without the flag is refused */
+  walkPairs(&se.a, &sc.a, 12, 0);
+  walkPairs(&se.a, &sa.a, 12, 9);
+  {
+    nl_Iter it;
+    const nl_Array *in[1];
+    in[0] = &sc.a;
+    NL_CHECK_I64(nl_iterInit(&it, &se.a, 1, in, 0, NULL), ==, NL_EINVAL);
+    NL_CHECK(view(&sv.a, b, 0, NL_FLOAT64, 2, n43, NULL));
+    in[0] = &sv.a;                      /* 4 x 3 against 3 x 4 */
+    NL_CHECK_I64(nl_iterInit(&it, &sa.a, 1, in, NL_ITER_NOWRITE, NULL), ==,
+                 NL_EBROADCAST);
+    nl_arrayRelease(&sv.a);
+  }
+  nl_arrayRelease(&sa.a);
+  nl_arrayRelease(&st.a);
+  nl_arrayRelease(&se.a);
+  nl_arrayRelease(&sc.a);
+  nl_arrayRelease(&sr.a);
+  nl_bufferRelease(b);
+  now = counts();
+  CHECK_SAME_COUNTS(now, before);
+}
+
 static void testThreads(void) {
   nl_Buffer *b;
   nl_ArrayStore ss, sr, sc;
@@ -1579,6 +1678,7 @@ int main(void) {
   NL_RUN(testAssign);
   NL_RUN(testWalkRandom);
   NL_RUN(testLowMemory);
+  NL_RUN(testNoWrite);
   NL_RUN(testThreads);
   end = counts();
   CHECK_SAME_COUNTS(end, start);

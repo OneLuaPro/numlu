@@ -15,7 +15,8 @@
 ** axis has the output's length or length 1, and an axis of length 1 is
 ** stretched through stride 0; Lua scalars do not reach the iterator (the
 ** caller passes them to the kernel through its context). The output is
-** never stretched and must be writable.
+** never stretched and must be writable (with NL_ITER_NOWRITE it is only
+** read, gen-base).
 **
 ** nl_iterInit makes the plan of the walk, as prototyped in val-iter
 ** (validation/templates/iter.c): axes of length 1 dropped, an axis turned
@@ -94,7 +95,12 @@
                                    as shared */
 
 /* Flags of nl_iterInit */
-#define NL_ITER_BLOCKS 0x1u     /* prepare nl_iterBlocks (its buffers) */
+#define NL_ITER_BLOCKS  0x1u    /* prepare nl_iterBlocks (its buffers) */
+#define NL_ITER_NOWRITE 0x2u    /* operand 0 is only read, not written
+                                   (equal compares two arrays, gen-base):
+                                   it may be read-only, and no input is
+                                   copied for sharing bytes with it; not
+                                   with NL_ITER_BLOCKS, which writes it */
 
 /* One inner run of an own kernel: n elements; p[op] the address of the
    run's first element of operand op (0 the output), s[op] its stride in
@@ -165,14 +171,18 @@ int nl_iterOverlap(const nl_Array *a, const nl_Array *b);
 
 /* Makes it the iterator of a call that writes out and reads in[0 ...
    nin-1] (0 <= nin <= NL_ITER_MAXIN). Checks: out and the inputs have a
-   buffer, out is writable, flags only NL_ITER_BLOCKS (NL_EINVAL); every
+   buffer, out is writable (unless NL_ITER_NOWRITE), flags only
+   NL_ITER_BLOCKS or NL_ITER_NOWRITE, not both (NL_EINVAL); every
    input has out's ndim and on every axis out's length or 1
    (NL_EBROADCAST). Then each input that shares bytes with out
    (nl_iterOverlap) and is not exactly the same view (same address of
    element 1, same element size, out's stride on every axis where out is
    longer than 1) is copied into a new column-major array, and with
    NL_ITER_BLOCKS the block buffers are allocated if the plan needs
-   them. Every allocation goes through nl_alloc with lowMemory
+   them. With NL_ITER_NOWRITE out is a second operand that is only read:
+   it may be read-only (stride 0 included), and no input is copied (both
+   are read, so shared bytes do no harm); the walk is nl_iterRuns.
+   Every allocation goes through nl_alloc with lowMemory
    (may be NULL) and happens before anything is written; out is not
    touched by this function. Returns NL_OK, NL_EINVAL, NL_EBROADCAST or
    NL_ENOMEM. On failure nothing is held, and nl_iterFree may still be

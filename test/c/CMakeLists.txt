@@ -185,6 +185,13 @@ set_property(TEST test_core_iter APPEND PROPERTY ENVIRONMENT
   "ASAN_OPTIONS=allocator_may_return_null=1"
   "TSAN_OPTIONS=allocator_may_return_null=1")
 
+# The kernels of the generator (gen-base): the tables against nldtype.h,
+# every kernel against a reference on edge values of every dtype, isclose
+# against NumPy, the exact results as two hashes, and walks through the
+# iterator
+numlu_c_test(test_core_kernel SOURCES test_core_kernel.c
+  LIBS numlu::layer_core numlu::core)
+
 # The headers of the core stand alone under strict C11 with numlu's
 # warnings (each includes nlport.h first)
 if(NUMLU_MSVC_SYNTAX)

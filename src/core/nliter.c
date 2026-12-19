@@ -665,8 +665,11 @@ int nl_iterInit(nl_Iter *it, const nl_Array *out, int nin,
   tmp[1] = &tmp1.a;
   tmp[2] = &tmp2.a;
   setEmpty(it);
-  if (out == NULL || out->buffer == NULL || nl_arrayReadOnly(out)
-      || nin < 0 || nin > NL_ITER_MAXIN || (flags & ~NL_ITER_BLOCKS) != 0)
+  if (out == NULL || out->buffer == NULL
+      || (nl_arrayReadOnly(out) && (flags & NL_ITER_NOWRITE) == 0)
+      || nin < 0 || nin > NL_ITER_MAXIN
+      || (flags & ~(NL_ITER_BLOCKS | NL_ITER_NOWRITE)) != 0
+      || flags == (NL_ITER_BLOCKS | NL_ITER_NOWRITE))
     return NL_EINVAL;
   for (i = 0; i < nin; i++)
     if (in[i] == NULL || in[i]->buffer == NULL)
@@ -688,7 +691,7 @@ int nl_iterInit(nl_Iter *it, const nl_Array *out, int nin,
     nl_Array *t = tmp[i];
     v[i + 1] = in[i];
     it->elsize[i + 1] = elsizeOf(in[i]);
-    if (sameView(out, in[i])
+    if ((flags & NL_ITER_NOWRITE) != 0 || sameView(out, in[i])
         || nl_iterOverlap(out, in[i]) == NL_OVERLAP_NO)
       continue;
     status = nl_arrayNew(t, in[i]->dtype, in[i]->ndim, nl_arrayShape(in[i]),
