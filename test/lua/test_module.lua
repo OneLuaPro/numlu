@@ -4,7 +4,8 @@
 -- See LICENSE for the full text.
 
 -- test_module.lua - the module table of numlu (tasks bind-module and
--- bind-lcomplex; design sections 2, 4, 6 and 8, #223, #233, #246, #247).
+-- bind-lcomplex; design sections 2, 4, 6 and 8, #223, #233, #246, #247;
+-- the part main also runs against the installed module, #248).
 -- A plain Lua script until
 -- test-lua brings busted; CTest runs every part in a fresh process
 -- (test/lua/CMakeLists.txt):
@@ -89,6 +90,10 @@ local subNames = {"linalg", "blas", "lapack", "fft", "random", "stats",
 local function partMain()
    local numlu = require "numlu"
    check(type(numlu) == "table", "require returns a table")
+   -- the module that require found is the one in <dir> (#248)
+   local want = (cpathEntry:gsub("%?", "numlu"))
+   local found = package.searchpath("numlu", package.cpath)
+   check(found == want, "numlu comes from <dir>", found)
    check(rawequal(package.loaded.numlu, numlu), "package.loaded.numlu")
    check(rawequal(require "numlu", numlu), "a second require")
 

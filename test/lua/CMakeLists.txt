@@ -55,13 +55,12 @@ if(NUMLU_SANITIZE)
   set(NUMLU_LUA_TEST_ENV "LD_PRELOAD=${rt_path}")
 endif()
 
-# numlu_lua_test(<name> <lua> <target> <part> [<arg>...]): the part
-# <part> of test_module.lua, run by the interpreter <lua>, against the
-# module of <target>
-function(numlu_lua_test name lua target part)
+# numlu_lua_test(<name> <lua> <dir> <part> [<arg>...]): the part <part>
+# of test_module.lua, run by the interpreter <lua>, against the module
+# numlu in the directory <dir>
+function(numlu_lua_test name lua dir part)
   add_test(NAME ${name}
-    COMMAND "${lua}" -E "${NUMLU_TEST_MODULE}"
-      "$<TARGET_FILE_DIR:${target}>" ${part} ${ARGN})
+    COMMAND "${lua}" -E "${NUMLU_TEST_MODULE}" "${dir}" ${part} ${ARGN})
   set_tests_properties(${name} PROPERTIES LABELS lua TIMEOUT 120
     PASS_REGULAR_EXPRESSION "test_module ${part}: [0-9]+ checks passed"
     SKIP_RETURN_CODE 77)
@@ -72,19 +71,49 @@ function(numlu_lua_test name lua target part)
 endfunction()
 
 set(lua "${LUA_INSTALLED_EXECUTABLE}")
-numlu_lua_test(test_module ${lua} numlu main "numlu ${PROJECT_VERSION}"
+set(dir "$<TARGET_FILE_DIR:numlu>")
+set(NUMLU_TEST_MAIN_ARGS "numlu ${PROJECT_VERSION}"
   "MKL ${NUMLU_MKL_MAJOR_UPDATE}")
-numlu_lua_test(test_module_subfirst ${lua} numlu subfirst)
-numlu_lua_test(test_module_foreign ${lua} numlu foreign)
-numlu_lua_test(test_module_failstep ${lua} test_numlu_failstep failstep)
-numlu_lua_test(test_module_lcomplex ${lua} numlu lcomplex)
+numlu_lua_test(test_module ${lua} ${dir} main ${NUMLU_TEST_MAIN_ARGS})
+numlu_lua_test(test_module_subfirst ${lua} ${dir} subfirst)
+numlu_lua_test(test_module_foreign ${lua} ${dir} foreign)
+numlu_lua_test(test_module_failstep ${lua}
+  "$<TARGET_FILE_DIR:test_numlu_failstep>" failstep)
+numlu_lua_test(test_module_lcomplex ${lua} ${dir} lcomplex)
 # The part lanes is skipped (exit code 77) where lanes is missing. Not
 # under ThreadSanitizer: it reports races inside Lua and lanes, which are
 # not instrumented (measured in val-require, design #233); the once
 # function is checked under TSan by test_port.
 if(NOT "thread" IN_LIST NUMLU_SANITIZE)
-  numlu_lua_test(test_module_lanes ${lua} numlu lanes)
+  numlu_lua_test(test_module_lanes ${lua} ${dir} lanes)
 endif()
+
+# The installation (build-install, design #248): test_install runs
+# cmake --install into a directory of the build tree and checks that
+# exactly the files of NUMLU_INSTALLED_FILES arrive there
+# (check_install.cmake); then test_module_installed runs the part main
+# against the installed module. Each task that installs a file adds its
+# path here (G78), written out rather than from the NUMLU_INSTALL_*
+# variables of the install rules, so that a wrong destination fails.
+# DESTDIR of the environment would move the files elsewhere, so the test
+# removes it.
+set(NUMLU_INSTALL_CHECK_DIR "${CMAKE_CURRENT_BINARY_DIR}/installed")
+set(NUMLU_INSTALLED_FILES
+  "lib/lua/5.5/$<TARGET_FILE_NAME:numlu>")
+list(JOIN NUMLU_INSTALLED_FILES "," NUMLU_INSTALLED_FILES)
+add_test(NAME test_install
+  COMMAND "${CMAKE_COMMAND}" "-DBUILD=${PROJECT_BINARY_DIR}"
+    "-DCONFIG=$<CONFIG>" "-DPREFIX=${NUMLU_INSTALL_CHECK_DIR}"
+    "-DFILES=${NUMLU_INSTALLED_FILES}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_install.cmake")
+set_tests_properties(test_install PROPERTIES LABELS install TIMEOUT 120
+  FIXTURES_SETUP numlu_installed
+  ENVIRONMENT_MODIFICATION "DESTDIR=unset:")
+numlu_lua_test(test_module_installed ${lua}
+  "${NUMLU_INSTALL_CHECK_DIR}/lib/lua/5.5" main
+  ${NUMLU_TEST_MAIN_ARGS})
+set_tests_properties(test_module_installed PROPERTIES LABELS "lua;install"
+  FIXTURES_REQUIRED numlu_installed)
 
 # numlu.so exports only the nine luaopen_* functions (G34, G59): nm on
 # its dynamic symbol table, as for the test modules of test/c

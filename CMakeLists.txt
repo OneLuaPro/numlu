@@ -14,12 +14,14 @@
 # test-c on; the portability layer in src/port/ from port-header on; the
 # kernel generator in tools/ from gen-base on; the sanitizers of the Linux
 # test stand from test-linux-core on; the backend in src/backend/ from
-# be-base on (see PLAN.md and doc/DESIGN.md, sections 14 and 15).
+# be-base on; the install rules from build-install on (see PLAN.md and
+# doc/DESIGN.md, sections 4, 14 and 15).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
 #   cmake -S . -B build -G Ninja -DLUA_HINTS=<prefix of Lua 5.5>
 #   cmake --build build
+#   cmake --install build
 #
 # Every numlu target links numlu::options (directly or through one of the
 # numlu::layer_* targets); the Lua module also links numlu::module.
@@ -566,11 +568,30 @@ add_subdirectory(src/backend)
 add_subdirectory(src/binding)
 
 # ------------------------------------------------------------------------------
+# Installation (design section 4, #87, #248)
+# ------------------------------------------------------------------------------
+# The layout of the OneLuaPro prefix, relative to CMAKE_INSTALL_PREFIX
+# (by default the Lua prefix, see "Lua and tools"): the module goes where
+# the interpreter's default package.cpath looks, <prefix>/lib/lua/5.5.
+# Only the module numlu is installed; the static libraries of the layers,
+# the test copy of the module and the validation programs are not. The
+# later tasks add their files here: share/lua/5.5/numlu/testing.lua
+# (test-lua), include/numlu.h (capi-base), share/doc/numlu/ (doc-base,
+# pkg-licenses), each with its path in the list of the test test_install
+# (test/lua/CMakeLists.txt, G78).
+#   cmake --install <build> [--prefix <prefix>]
+set(NUMLU_INSTALL_CMOD "lib/lua/5.5")
+# A MODULE library is installed as LIBRARY on every platform, numlu.dll
+# included; it has no import library
+install(TARGETS numlu LIBRARY DESTINATION ${NUMLU_INSTALL_CMOD})
+
+# ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
 # ------------------------------------------------------------------------------
 # NUMLU_BUILD_TESTS builds the C tests in test/c/ and registers them with
 # CTest (task test-c), and the checks of the module in test/lua/ (from
-# bind-module on); the busted tests and luacheck follow with test-lua.
+# bind-module on, the check of the installation from build-install on);
+# the busted tests and luacheck follow with test-lua.
 #   ctest --test-dir <build> --output-on-failure
 if(NUMLU_BUILD_TESTS)
   enable_testing()
