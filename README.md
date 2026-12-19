@@ -2,7 +2,7 @@
 
 N-D arrays for Lua 5.5: a lean, NumPy-like array package for the [OneLuaPro](https://github.com/OneLuaPro) distribution, built on Intel oneMKL (BLAS, LAPACK, VML, VSL, DFTI).
 
-> **Status:** under development, not usable yet. The design is complete and reviewed; the code starts with phase 0 (validation). [PLAN.md](PLAN.md) shows the current state task by task.
+> **Status:** under development, not usable yet. The design is complete and reviewed, and phase 0 (validation) is done, with its results in [doc/DESIGN.md](doc/DESIGN.md), section 16; the code of numlu itself starts with phase 1 (core). [PLAN.md](PLAN.md) shows the current state task by task.
 
 ## Goals
 
