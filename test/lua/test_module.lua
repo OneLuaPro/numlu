@@ -3,26 +3,32 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- test_module.lua - the module table of numlu (task bind-module; design
--- sections 4, 6 and 8, #223, #233, #246). A plain Lua script until
+-- test_module.lua - the module table of numlu (tasks bind-module and
+-- bind-lcomplex; design sections 2, 4, 6 and 8, #223, #233, #246, #247).
+-- A plain Lua script until
 -- test-lua brings busted; CTest runs every part in a fresh process
 -- (test/lua/CMakeLists.txt):
 --
 --   lua -E test_module.lua <dir> <part> [<version> <backend>]
 --
--- <dir> holds the module file numlu.so or numlu.dll; it is the only
--- entry of package.cpath (in the part lanes it comes before Lua's default
--- path, where lanes is installed). Parts:
+-- <dir> holds the module file numlu.so or numlu.dll; it is the first
+-- entry of package.cpath, followed by the interpreter's default path,
+-- where lcomplex and lanes are installed; package.path is empty except in
+-- the part lanes. Parts:
 --
---   main      fields, constants, isarray, submodules, the strict tables
---             and their hints; <version> and <backend> are the expected
---             numlu._VERSION and numlu._BACKEND
+--   main      fields, constants, isarray, submodules, numlu.complex, the
+--             strict tables and their hints; <version> and <backend> are
+--             the expected numlu._VERSION and numlu._BACKEND
 --   subfirst  require "numlu.linalg" before require "numlu"
 --   foreign   another table in package.loaded["numlu"]
 --   failstep  <dir> holds the test copy whose process-wide step fails
+--   lcomplex  the check of lcomplex at load time: lcomplex missing, a
+--             global require that is not a function, modules that do not
+--             fit, then the real lcomplex again
 --   lanes     lanes.require "numlu", lanes that load numlu at the same
---             time, numlu's functions as upvalues of a lane; exit code 77
---             (skipped) if lanes is not installed next to the interpreter
+--             time, numlu's functions as upvalues of a lane, lcomplex
+--             values to and from lanes; exit code 77 (skipped) if lanes
+--             is not installed next to the interpreter
 --
 -- Prints one line per failed check and "test_module <part>: <n> checks
 -- passed"; the exit code is 0 only if every check passed.
@@ -40,7 +46,7 @@ local suffix = dirSep == "\\" and ".dll" or ".so"
 local cpathEntry = dir:gsub("[/\\]", dirSep) .. dirSep .. "?" .. suffix
 local defaultPath, defaultCpath = package.path, package.cpath
 package.path = ""
-package.cpath = cpathEntry
+package.cpath = cpathEntry .. ";" .. defaultCpath
 
 local checks, failed = 0, 0
 
@@ -158,8 +164,25 @@ local function partMain()
    end
    table.sort(fields)
    check(table.concat(fields, " ") == "_BACKEND _VERSION __array_mt blas "
-            .. "features fft io isarray lapack linalg nan random signal "
-            .. "stats", "the fields of numlu", table.concat(fields, " "))
+            .. "complex features fft io isarray lapack linalg nan random "
+            .. "signal stats", "the fields of numlu",
+         table.concat(fields, " "))
+
+   -- numlu.complex: the module of lcomplex (#224, #247)
+   local lcomplex = numlu.complex
+   check(type(lcomplex) == "table", "numlu.complex is a table")
+   check(rawequal(package.loaded.lcomplex, lcomplex),
+         "numlu.complex is package.loaded.lcomplex")
+   check(rawequal(require "lcomplex", lcomplex),
+         "numlu.complex is what require 'lcomplex' returns")
+   check(rawequal(debug.getregistry()["complex number"], lcomplex),
+         "numlu.complex is the metatable \"complex number\"")
+   check(getmetatable(lcomplex) == nil and lcomplex.zzz == nil,
+         "numlu.complex is lcomplex's own table, not a strict one")
+   local z = lcomplex.cmplx(1.5, -0.0)
+   check(getmetatable(z) == lcomplex, "cmplx makes an lcomplex value")
+   check(z:real() == 1.5 and string.pack("<d", z:imag())
+            == string.pack("<d", -0.0), "the parts of cmplx(1.5, -0.0)")
 
    -- the strict tables (section 8, #25, #97, #159)
    local this = "test_module.lua:"
@@ -200,6 +223,13 @@ local function partMain()
           "numlu.io.signl does not exist; did you mean numlu.signal?")
    raises("numlu.linalg.zz", function() return numlu.linalg.zz end,
           "numlu.linalg.zz does not exist")
+   raises("numlu.complx", function() return numlu.complx end,
+          "numlu.complx does not exist; did you mean numlu.complex?")
+   -- the names of lcomplex are never proposed (#247)
+   m = raises("numlu.linalg.proj", function() return numlu.linalg.proj end,
+              "numlu.linalg.proj does not exist")
+   check(not m:find("did you mean", 1, true), "numlu.linalg.proj: no hint "
+            .. "from numlu.complex", m)
    -- the fixed hints on NumPy names (#159, #180) and numlu.testing (#164)
    local hints = {
       {"arange", "use numlu.seq (stop is inclusive)"},
@@ -302,6 +332,131 @@ local function partFailstep()
           text)
    check(package.loaded.numlu == nil and package.loaded["numlu.fft"] == nil,
          "nothing in package.loaded")
+   -- the process-wide step comes before lcomplex (#247)
+   check(package.loaded.lcomplex == nil, "lcomplex is not loaded")
+end
+
+-- ---------------------------------------------------------------------
+-- lcomplex: the check of lcomplex at load time (#91, #224, #247)
+
+local function partLcomplex()
+   local registry = debug.getregistry()
+   local function reset()
+      package.loaded.lcomplex = nil
+      package.preload.lcomplex = nil
+      registry["complex number"] = nil
+   end
+   -- require "numlu" must fail with the message, leave numlu out of
+   -- package.loaded and fail the same way a second time (nothing is
+   -- stored)
+   local function refused(what, text)
+      local first = raises(what, function() return require "numlu" end,
+                           "numlu: " .. text)
+      check(first:find("^numlu: ") ~= nil, what .. ": no position",
+            first)
+      check(package.loaded.numlu == nil, what .. ": numlu not loaded")
+      local second = raises(what .. " again",
+                            function() return require "numlu" end)
+      check(second == first, what .. ": the same error again", second)
+   end
+
+   -- lcomplex not on the path
+   package.cpath = cpathEntry
+   refused("without lcomplex", "require \"lcomplex\" failed: module "
+              .. "'lcomplex' not found")
+   check(package.loaded.lcomplex == nil, "without lcomplex: nothing "
+            .. "loaded")
+   package.cpath = cpathEntry .. ";" .. defaultCpath
+
+   -- the global require is not a function (luaopen_numlu called
+   -- directly)
+   local open = package.loadlib(package.searchpath("numlu", cpathEntry),
+                                "luaopen_numlu")
+   check(type(open) == "function", "package.loadlib finds luaopen_numlu")
+   local saved = require
+   require = nil -- luacheck: ignore 121
+   local ok, msg = pcall(open)
+   require = saved -- luacheck: ignore 121
+   check(not ok and tostring(msg):find("numlu: require \"lcomplex\" "
+                                          .. "failed: the global 'require' "
+                                          .. "is not a function", 1, true),
+         "require not a function", msg)
+   check(package.loaded.numlu == nil, "require not a function: numlu not "
+            .. "loaded")
+
+   -- an error of lcomplex that is not a string comes as it is
+   local errobj = {}
+   package.preload.lcomplex = function() error(errobj) end
+   ok, msg = pcall(require, "numlu")
+   check(not ok and rawequal(msg, errobj), "an error object of lcomplex "
+            .. "comes as it is", msg)
+   reset()
+
+   -- a module "lcomplex" that registers no metatable
+   package.preload.lcomplex = function() return {} end
+   refused("no metatable", "lcomplex check failed: no metatable "
+              .. "\"complex number\" in the registry")
+   reset()
+
+   -- a metatable without cmplx
+   package.preload.lcomplex = function()
+      local mt = {new = print, real = print, imag = print}
+      registry["complex number"] = mt
+      return mt
+   end
+   refused("no cmplx", "lcomplex check failed: no function 'cmplx' in "
+              .. "the metatable \"complex number\"")
+   reset()
+
+   -- new() that returns a number
+   package.preload.lcomplex = function()
+      local mt = {real = print, imag = print, cmplx = print}
+      mt.new = function(re) return re end
+      registry["complex number"] = mt
+      return mt
+   end
+   refused("new gives a number", "lcomplex check failed: new(1.5, -0.25) "
+              .. "did not return a value with the metatable")
+   reset()
+
+   -- new() that returns a foreign userdata of 16 bytes (a file handle,
+   -- luaL_Stream) with the metatable
+   package.preload.lcomplex = function()
+      local mt = {real = print, imag = print, cmplx = print}
+      mt.new = function()
+         local f = assert(io.open(arg[0], "r"))
+         f:close()
+         debug.setmetatable(f, mt)
+         return f
+      end
+      registry["complex number"] = mt
+      return mt
+   end
+   refused("a foreign userdata", "lcomplex check failed: the parts of "
+              .. "new(1.5, -0.25) are not where numlu expects them")
+   reset()
+
+   -- the real lcomplex, but it reads another part of numlu's value
+   local lcomplex = require "lcomplex"
+   local real, imag = lcomplex.real, lcomplex.imag
+   lcomplex.real = function(v) return real(v) + 1 end
+   refused("another real part", "lcomplex check failed: lcomplex reads "
+              .. "another real part")
+   lcomplex.real = function() return "x" end
+   refused("a real part that is not a number", "lcomplex check failed: "
+              .. "lcomplex reads another real part")
+   lcomplex.real = real
+   lcomplex.imag = function(v) return 2 * imag(v) end
+   refused("another imaginary part", "lcomplex check failed: lcomplex "
+              .. "reads another imaginary part")
+   lcomplex.imag = imag
+
+   -- then require "numlu" works in the same state
+   local numlu = require "numlu"
+   check(type(numlu) == "table" and rawequal(numlu.complex, lcomplex),
+         "require 'numlu' after the failures")
+   check(rawequal(require "numlu.fft", numlu.fft), "a submodule after the "
+            .. "failures")
 end
 
 -- ---------------------------------------------------------------------
@@ -350,11 +505,44 @@ local function partLanes()
    linda:send("f", isarray)
    local _, f = linda:receive(1, "f")
    check(rawequal(f, isarray), "numlu.isarray through a Linda")
+
+   -- lcomplex values to and from a lane with only the name numlu (#224,
+   -- #247): an argument, numlu.complex in the lane, a value made in the
+   -- lane, and a Linda
+   local cmplx = numlu.complex.cmplx
+   local function bits(v)
+      return string.pack("<dd", v:real(), v:imag())
+   end
+   local zin = cmplx(-0.0, math.huge)
+   local cgen = lanes.gen("*", {required = {"numlu"}}, function(v, l)
+      local nl = require "numlu"
+      local c = nl.complex
+      l:send("z", c.cmplx(0.5, -2.0))
+      return rawequal(c, require "lcomplex"), getmetatable(v) == c,
+         v:real(), v:imag(), c.cmplx(math.huge, -0.0)
+   end)
+   local h = cgen(zin, linda)
+   local r = table.pack(h:join())
+   check(r[1] == true and r[2] == true and r[3] == true,
+         "a lane with an lcomplex argument", tostring(r[2]))
+   check(r[4] ~= nil and string.pack("<dd", r[4], r[5]) == bits(zin),
+         "the lane reads the parts of the argument")
+   check(getmetatable(r[6]) == numlu.complex
+            and bits(r[6]) == bits(cmplx(math.huge, -0.0)),
+         "an lcomplex value returned by the lane")
+   local _, zl = linda:receive(1, "z")
+   check(getmetatable(zl) == numlu.complex
+            and bits(zl) == bits(cmplx(0.5, -2.0)),
+         "an lcomplex value from the lane through a Linda")
+   linda:send("w", zin)
+   local _, zw = linda:receive(1, "w")
+   check(getmetatable(zw) == numlu.complex and bits(zw) == bits(zin),
+         "an lcomplex value through a Linda")
 end
 
 local parts = {
    main = partMain, subfirst = partSubfirst, foreign = partForeign,
-   failstep = partFailstep, lanes = partLanes,
+   failstep = partFailstep, lcomplex = partLcomplex, lanes = partLanes,
 }
 if not parts[part] then
    io.stderr:write("test_module.lua: unknown part '" .. part .. "'\n")

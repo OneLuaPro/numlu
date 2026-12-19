@@ -348,9 +348,10 @@ endif()
 # Never programs from PATH. Lua 5.5 (headers, on Windows the import library
 # liblua.lib, and the interpreter for the kernel generator) comes from
 # LUA_HINTS; in the superbuild that is ONELUAPRO_BUILDROOT, where only Lua
-# lies. ldoc, luacheck, busted and the interpreter of the smoke test and of
-# the validation programs come from CMAKE_INSTALL_PREFIX/bin; in the
-# superbuild that is ONELUAPRO_PREFIX, where those packages are installed.
+# lies. ldoc, luacheck, busted and the interpreter of the checks of the
+# module, of the smoke test and of the validation programs come from
+# CMAKE_INSTALL_PREFIX/bin; in the superbuild that is ONELUAPRO_PREFIX,
+# where those packages are installed, lcomplex and lanes among them.
 # Every search looks only in that one directory and runs anew on each
 # configure, so a changed LUA_HINTS or CMAKE_INSTALL_PREFIX takes effect in
 # an existing build directory.
@@ -448,6 +449,9 @@ endif()
 if(NUMLU_BUILD_TESTS)
   numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_BUILD_TESTS)
   numlu_need_tool(LUACHECK_EXECUTABLE luacheck NUMLU_BUILD_TESTS)
+  # The checks of the module run where lcomplex and lanes are installed
+  # (test/lua/CMakeLists.txt, design #247)
+  numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_BUILD_TESTS)
 endif()
 if(NUMLU_SMOKE_TEST)
   numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SMOKE_TEST)

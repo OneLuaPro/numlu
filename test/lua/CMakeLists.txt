@@ -7,10 +7,13 @@
 # Checks of the Lua module (NUMLU_BUILD_TESTS; design section 15)
 # ------------------------------------------------------------------------------
 # Until test-lua brings busted, the module is checked by the plain Lua
-# script test_module.lua, run by the interpreter of LUA_HINTS (the one of
-# the kernel generator) with -E, so that LUA_PATH, LUA_CPATH and LUA_INIT
+# script test_module.lua with -E, so that LUA_PATH, LUA_CPATH and LUA_INIT
 # of the environment do not reach it. Each part runs in a fresh process
-# with the label "lua" (bind-module, design #246).
+# with the label "lua" (bind-module, design #246). The interpreter is that
+# of the install prefix (LUA_INSTALLED_EXECUTABLE, which NUMLU_BUILD_TESTS
+# needs like busted and luacheck): require "numlu" loads lcomplex, and the
+# part lanes needs lanes, which are installed there, while LUA_HINTS may
+# hold only Lua (superbuild: ONELUAPRO_BUILDROOT; bind-lcomplex, #247).
 
 set(NUMLU_TEST_MODULE "${CMAKE_CURRENT_SOURCE_DIR}/test_module.lua")
 
@@ -68,23 +71,17 @@ function(numlu_lua_test name lua target part)
   endif()
 endfunction()
 
-set(lua "${LUA_EXECUTABLE}")
+set(lua "${LUA_INSTALLED_EXECUTABLE}")
 numlu_lua_test(test_module ${lua} numlu main "numlu ${PROJECT_VERSION}"
   "MKL ${NUMLU_MKL_MAJOR_UPDATE}")
 numlu_lua_test(test_module_subfirst ${lua} numlu subfirst)
 numlu_lua_test(test_module_foreign ${lua} numlu foreign)
 numlu_lua_test(test_module_failstep ${lua} test_numlu_failstep failstep)
-# lanes is installed in the install prefix (superbuild: ONELUAPRO_PREFIX),
-# while LUA_HINTS may hold only Lua (ONELUAPRO_BUILDROOT): the part runs
-# with the interpreter of the install prefix where CMake looked for it
-# (NUMLU_BUILD_VALIDATION, NUMLU_SMOKE_TEST), else with that of
-# LUA_HINTS, and is skipped (exit code 77) where lanes is missing. Not
+numlu_lua_test(test_module_lcomplex ${lua} numlu lcomplex)
+# The part lanes is skipped (exit code 77) where lanes is missing. Not
 # under ThreadSanitizer: it reports races inside Lua and lanes, which are
 # not instrumented (measured in val-require, design #233); the once
 # function is checked under TSan by test_port.
-if(LUA_INSTALLED_EXECUTABLE)
-  set(lua "${LUA_INSTALLED_EXECUTABLE}")
-endif()
 if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   numlu_lua_test(test_module_lanes ${lua} numlu lanes)
 endif()

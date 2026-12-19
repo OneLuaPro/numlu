@@ -18,6 +18,8 @@ N-D arrays for Lua, part of OneLuaPro.
 `numlu.random`, `numlu.stats`, `numlu.io`, `numlu.signal`);
 `require "numlu.linalg"` and so on give the same tables. `numlu.testing`
 is a Lua file and is loaded only through `require "numlu.testing"`.
+`require "numlu"` also loads lcomplex, whose values are numlu's complex
+scalars (`numlu.complex`).
 
 The module tables are strict: reading a field that does not exist raises
 an error instead of returning `nil`, with a hint where numlu knows one
@@ -35,6 +37,7 @@ field without an error. Only `numlu.features` is a plain table.
 #include <string.h>
 
 #include "bebase.h"
+#include "lnlcomplex.h"
 #include "lnlhint.h"
 #include "nlstatus.h"
 
@@ -248,8 +251,10 @@ static int l_strictIndex(lua_State *L) {
       return lua_error(L);
     }
   /* 3. the name in another table, 4. a close name in any table: the
-     indexed table first, then the core, then the submodules. The scan
-     needs stack slots of its own, so the buffer is finished first and
+     indexed table first, then the core, then the submodules; never in
+     numlu.complex, the module of lcomplex, whose abs, sqrt, exp ... would
+     be proposed beside numlu's own functions (#247). The scan needs
+     stack slots of its own, so the buffer is finished first and
      continued afterwards. */
   luaL_pushresult(&b);
   msg = lua_gettop(L);                          /* the message so far */
@@ -359,6 +364,19 @@ NumPy: `np.nan` · Fortran: `ieee_value(x, ieee_quiet_nan)`
 */
 
 /***
+The module of lcomplex, the type of numlu's complex scalars: the value
+`require "lcomplex"` returned, its metatable "complex number" with
+`cmplx`, `real`, `imag`, `abs` and the other functions of lcomplex.
+`numlu.complex.cmplx(re, im)` makes a value (so does `new(re, im)` from
+lcomplex 1.2.1 on). Through this field `lanes.require "numlu"` registers
+lcomplex's functions too, so that lcomplex values pass between lanes.
+`require "numlu"` fails if lcomplex cannot be loaded or its values do not
+have the layout numlu expects.
+NumPy: `np.complex128` (the scalar type) · Fortran: `cmplx`
+@field complex
+*/
+
+/***
 Build options as Booleans: `if numlu.features.hdf5 then … end`. A plain
 table: a misspelled name gives `nil` here, not an error.
 NumPy: `np.show_config()` · Fortran: –
@@ -371,15 +389,23 @@ NumPy: `np.show_config()` · Fortran: –
 static NL_NOINLINE int openCore(lua_State *L) {
   uint64_t nanBits = UINT64_C(0x7FF8000000000000);
   double nan;
-  int core, loaded, i;
+  int lcx, core, loaded, i;
   nl_once(&stepOnce, processStep);
   if (stepFailed != NULL)
     return luaL_error(L, "numlu: loading failed in the process-wide step "
                       "(%s); it is not retried in this process",
                       stepFailed);
-  lua_createtable(L, 0, 16 + NSUBS);           /* numlu */
+  /* lcomplex, checked in every state before numlu touches
+     package.loaded (#91, #247) */
+  lnl_complexLoad(L);                           /* lcomplex */
+  lcx = lua_gettop(L);
+  lua_createtable(L, 0, 16 + NSUBS);           /* lcomplex numlu */
   core = lua_gettop(L);
   luaL_setfuncs(L, coreFuncs, 0);
+  /* numlu.complex, through which lanes.require "numlu" registers
+     lcomplex's functions too (design section 6, #224) */
+  lua_pushvalue(L, lcx);
+  lua_setfield(L, core, "complex");
   lua_pushstring(L, "numlu " LNL_VERSION);
   lua_setfield(L, core, "_VERSION");
   lua_pushstring(L, be_name());

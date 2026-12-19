@@ -8,12 +8,13 @@
 /*
 ** lnlmodule.h - the module table of numlu and its submodules (task
 ** bind-module; design sections 4, 6 and 8, #25, #58, #97, #143, #159,
-** #219, #223, #233, #246; G59)
+** #219, #223, #233, #246, #247; G59)
 **
 ** numlu.dll holds the core and every C submodule (numlu.linalg,
 ** numlu.blas, numlu.lapack, numlu.fft, numlu.random, numlu.stats,
 ** numlu.io, numlu.signal). luaopen_numlu (lnlmodule.c) runs the
-** process-wide step once per process, stores the core table in
+** process-wide step once per process, loads and checks lcomplex in every
+** state (lnlcomplex.h, #247), stores the core table in
 ** package.loaded["numlu"] and then builds every submodule table at once
 ** into package.loaded["numlu.<sub>"] and the field numlu.<sub>.
 ** luaopen_numlu_<sub> (in the file of the submodule, lnl<sub>.c) opens the

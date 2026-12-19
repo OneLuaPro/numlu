@@ -5,7 +5,7 @@
 
 # ------------------------------------------------------------------------------
 # numlu - the Lua module numlu.dll / numlu.so (design sections 4 and 14,
-# #58, #223, #246; CONTRIBUTING.md, section 7; G34, G56, G59)
+# #58, #223, #246, #247; CONTRIBUTING.md, section 7; G34, G56, G59)
 # ------------------------------------------------------------------------------
 # The binding on numlu::layer_binding (Lua, no MKL) with the backend as a
 # static library, which brings the core and the portability layer, and
@@ -16,7 +16,7 @@
 # generator expression keeps multi-config generators from adding a
 # per-configuration subdirectory, so the tests know the directory.
 set(NUMLU_BINDING_SOURCES
-  lnlmodule.c lnlmodule.h lnlhint.c lnlhint.h
+  lnlmodule.c lnlmodule.h lnlcomplex.c lnlcomplex.h lnlhint.c lnlhint.h
   lnllinalg.c lnlblas.c lnllapack.c lnlfft.c lnlrandom.c lnlstats.c
   lnlio.c lnlsignal.c)
 
