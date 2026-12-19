@@ -547,8 +547,9 @@ endif()
 # ------------------------------------------------------------------------------
 # Sources of numlu
 # ------------------------------------------------------------------------------
-# The portability layer (port-header), the core (from core-dtype on) and
-# the backend (from be-base on); the binding follows. The kernel generator
+# The portability layer (port-header), the core (from core-dtype on), the
+# backend (from be-base on) and the binding with the module numlu (from
+# bind-module on). The kernel generator
 # (gen-base) writes the kernels from tools/kernels.lua into gen/ of the
 # build directory; the target numlu_gen runs it, and the core compiles
 # numlu_gen_CORE.
@@ -558,16 +559,19 @@ numlu_gen_kernels(numlu_gen "${PROJECT_BINARY_DIR}/gen"
 add_subdirectory(src/port)
 add_subdirectory(src/core)
 add_subdirectory(src/backend)
+add_subdirectory(src/binding)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
 # ------------------------------------------------------------------------------
 # NUMLU_BUILD_TESTS builds the C tests in test/c/ and registers them with
-# CTest (task test-c); the busted tests and luacheck follow with test-lua.
+# CTest (task test-c), and the checks of the module in test/lua/ (from
+# bind-module on); the busted tests and luacheck follow with test-lua.
 #   ctest --test-dir <build> --output-on-failure
 if(NUMLU_BUILD_TESTS)
   enable_testing()
   add_subdirectory(test/c)
+  add_subdirectory(test/lua)
 endif()
 
 # ------------------------------------------------------------------------------

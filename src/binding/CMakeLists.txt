@@ -1,0 +1,48 @@
+# numlu - N-D arrays for Lua
+# Copyright (c) 2026 The OneLuaPro project authors
+# SPDX-License-Identifier: MIT
+# See LICENSE for the full text.
+
+# ------------------------------------------------------------------------------
+# numlu - the Lua module numlu.dll / numlu.so (design sections 4 and 14,
+# #58, #223, #246; CONTRIBUTING.md, section 7; G34, G56, G59)
+# ------------------------------------------------------------------------------
+# The binding on numlu::layer_binding (Lua, no MKL) with the backend as a
+# static library, which brings the core and the portability layer, and
+# MKL::MKL as a link-only dependency; numlu::module gives the link
+# switches of the module on Linux. One file per submodule (lnl<sub>.c),
+# each with its luaopen_numlu_<sub>. The module lands in this directory
+# of the build tree under its plain name (numlu.dll, numlu.so); the empty
+# generator expression keeps multi-config generators from adding a
+# per-configuration subdirectory, so the tests know the directory.
+set(NUMLU_BINDING_SOURCES
+  lnlmodule.c lnlmodule.h lnlhint.c lnlhint.h
+  lnllinalg.c lnlblas.c lnllapack.c lnlfft.c lnlrandom.c lnlstats.c
+  lnlio.c lnlsignal.c)
+
+# numlu_binding_module(<target> <directory>): the module from the sources
+# above, named numlu in <directory>
+function(numlu_binding_module target dir)
+  add_library(${target} MODULE ${NUMLU_BINDING_SOURCES})
+  target_link_libraries(${target} PRIVATE numlu::layer_binding
+    numlu::backend numlu::module)
+  # numlu._VERSION (#246)
+  target_compile_definitions(${target} PRIVATE
+    "LNL_VERSION=\"${PROJECT_VERSION}\"")
+  set_target_properties(${target} PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME numlu
+    LIBRARY_OUTPUT_DIRECTORY "${dir}$<0:>")
+endfunction()
+
+numlu_binding_module(numlu "${CMAKE_CURRENT_BINARY_DIR}")
+
+# A test copy whose process-wide step always fails after the real steps
+# (test/lua/CMakeLists.txt, design #233): built from the same sources with
+# LNL_TEST_FAIL_STEP, in a directory of its own, because require finds
+# luaopen_numlu only in a file named numlu
+if(NUMLU_BUILD_TESTS)
+  numlu_binding_module(test_numlu_failstep
+    "${CMAKE_CURRENT_BINARY_DIR}/failstep")
+  target_compile_definitions(test_numlu_failstep PRIVATE LNL_TEST_FAIL_STEP)
+endif()

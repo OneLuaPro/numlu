@@ -6,12 +6,14 @@
 # ------------------------------------------------------------------------------
 # check_exports.cmake - the dynamic symbol table of a module (Linux)
 # ------------------------------------------------------------------------------
-# The CTest tests test_core_module_exports (test-linux-core, design #243)
-# and test_backend_module_exports (be-base):
+# The CTest tests test_core_module_exports (test-linux-core, design #243),
+# test_backend_module_exports (be-base) and test_module_exports
+# (bind-module, numlu.so itself):
 #   cmake -DNM=<nm> -DMODULE=<module> -DEXPORTS=<names> -P check_exports.cmake
-# Lists the global and weak symbols that <module> defines in its dynamic
-# symbol table and fails unless they are exactly EXPORTS (with gcc, clang
-# and their sanitizers the table holds no other one). Local symbols are
+# <names> is separated by commas. Lists the global and weak symbols that
+# <module> defines in its dynamic symbol table and fails unless they are
+# exactly EXPORTS (with gcc, clang and their sanitizers the table holds no
+# other one). Local symbols are
 # not exports (dlsym does not find them) and are skipped: clang's ASan
 # puts the bounds of its section of instrumented globals,
 # __start_asan_globals and __stop_asan_globals, into the table as local
@@ -48,7 +50,7 @@ foreach(line IN LISTS lines)
 endforeach()
 
 list(SORT found)
-set(want ${EXPORTS})
+string(REPLACE "," ";" want "${EXPORTS}")
 list(SORT want)
 if(NOT found STREQUAL want)
   list(JOIN found " " found)

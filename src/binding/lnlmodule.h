@@ -1,0 +1,74 @@
+/*
+** numlu - N-D arrays for Lua
+** Copyright (c) 2026 The OneLuaPro project authors
+** SPDX-License-Identifier: MIT
+** See LICENSE for the full text.
+*/
+
+/*
+** lnlmodule.h - the module table of numlu and its submodules (task
+** bind-module; design sections 4, 6 and 8, #25, #58, #97, #143, #159,
+** #219, #223, #233, #246; G59)
+**
+** numlu.dll holds the core and every C submodule (numlu.linalg,
+** numlu.blas, numlu.lapack, numlu.fft, numlu.random, numlu.stats,
+** numlu.io, numlu.signal). luaopen_numlu (lnlmodule.c) runs the
+** process-wide step once per process, stores the core table in
+** package.loaded["numlu"] and then builds every submodule table at once
+** into package.loaded["numlu.<sub>"] and the field numlu.<sub>.
+** luaopen_numlu_<sub> (in the file of the submodule, lnl<sub>.c) opens the
+** core with luaL_requiref, which does nothing if it is loaded, and
+** returns the table the core built (#223). Every luaopen_* is a thin
+** wrapper around a static NL_NOINLINE function (G59).
+**
+** The tables are strict: reading a field that does not exist and adding
+** a new field raise an error with a hint where one is known (design
+** section 8).
+*/
+
+#ifndef LNLMODULE_H
+#define LNLMODULE_H
+
+#include "nlport.h"
+
+#include "lua.h"
+#include "lauxlib.h"
+
+/* The name of the metatable of the arrays in the registry
+   (luaL_newmetatable, luaL_testudata), also its __name; the same table
+   is the field numlu.__array_mt, through which lanes finds it (design
+   section 6) */
+#define LNL_ARRAY_MT "numlu.array"
+
+/* The functions of the submodules, each list in the file of its
+   submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the
+   submodule tables */
+extern const luaL_Reg lnl_linalgFuncs[];
+extern const luaL_Reg lnl_blasFuncs[];
+extern const luaL_Reg lnl_lapackFuncs[];
+extern const luaL_Reg lnl_fftFuncs[];
+extern const luaL_Reg lnl_randomFuncs[];
+extern const luaL_Reg lnl_statsFuncs[];
+extern const luaL_Reg lnl_ioFuncs[];
+extern const luaL_Reg lnl_signalFuncs[];
+
+/* The body of luaopen_numlu_<sub>: opens the core in L if it is not
+   loaded (luaL_requiref, which raises the error of a failed
+   process-wide step) and pushes the table numlu.<sub> the core built.
+   field is the name of the submodule ("linalg"). Raises if
+   package.loaded["numlu"] holds a table that is not numlu's. Returns
+   1. */
+int lnl_openSub(lua_State *L, const char *field);
+
+/* The exported functions, the only symbols of numlu.dll (G34) */
+NL_EXPORT int luaopen_numlu(lua_State *L);
+NL_EXPORT int luaopen_numlu_linalg(lua_State *L);
+NL_EXPORT int luaopen_numlu_blas(lua_State *L);
+NL_EXPORT int luaopen_numlu_lapack(lua_State *L);
+NL_EXPORT int luaopen_numlu_fft(lua_State *L);
+NL_EXPORT int luaopen_numlu_random(lua_State *L);
+NL_EXPORT int luaopen_numlu_stats(lua_State *L);
+NL_EXPORT int luaopen_numlu_io(lua_State *L);
+NL_EXPORT int luaopen_numlu_signal(lua_State *L);
+
+#endif /* LNLMODULE_H */
