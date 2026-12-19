@@ -14,7 +14,7 @@
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
 #   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen, val-mkl-threads, val-nan, val-vml-mode)
+#   val-gen, val-mkl-threads, val-nan, val-vml-mode, val-require)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -391,3 +391,31 @@ add_custom_target(val-vml-mode
   USES_TERMINAL
   VERBATIM
   COMMENT "val-vml-mode: VML modes per thread and per call")
+
+# reqval: the val-require prototype, linked like mklval (mkl_set_xerbla in
+# a static library on the backend layer, the binding with the once
+# function, native threads and the two modules reqval and reqval.tools
+# on the binding layer with numlu::module)
+add_library(reqval_backend STATIC templates/reqval_backend.c)
+target_link_libraries(reqval_backend PRIVATE numlu::layer_backend)
+set_target_properties(reqval_backend PROPERTIES
+  POSITION_INDEPENDENT_CODE ON)
+add_library(reqval MODULE templates/reqval.c)
+target_link_libraries(reqval PRIVATE
+  numlu::layer_binding numlu::module reqval_backend)
+set_target_properties(reqval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-require: simultaneous require "numlu" in many lanes and in native
+# threads with their own Lua state; the process-wide step runs once and
+# is complete for every caller (PLAN.md val-require; design section 6,
+# #88, #91, #164); a few seconds
+add_custom_target(val-require
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_require.lua"
+  DEPENDS reqval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-require: concurrent require and the once function")
