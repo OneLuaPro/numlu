@@ -81,6 +81,31 @@ numlu_c_test(test_port_pin SOURCES test_port_pin.c
   ARGS $<TARGET_FILE:test_pinmod_pinned> $<TARGET_FILE:test_pinmod_control>)
 add_dependencies(test_port_pin test_pinmod_pinned test_pinmod_control)
 
+# Numbers and text, error texts (port-text): fixed texts, the texts the
+# reader refuses, round trips, threads
+numlu_c_test(test_port_text SOURCES test_port_text.c
+  LIBS numlu::layer_port numlu::port Threads::Threads)
+
+# The same under a German process locale, through a module built like
+# numlu (on Windows with its own C runtime). A missing locale gives exit
+# code 77, shown by CTest as "Skipped".
+add_library(test_textmod MODULE textmod.c)
+target_link_libraries(test_textmod PRIVATE numlu::layer_port numlu::port)
+if(NUMLU_ICX AND NOT WIN32)
+  target_link_options(test_textmod PRIVATE
+    -static-intel -no-intel-lib=libimf)
+endif()
+if(WIN32)
+  set(NUMLU_GERMAN_LOCALE de-DE)
+else()
+  set(NUMLU_GERMAN_LOCALE de_DE.UTF-8)
+endif()
+numlu_c_test(test_port_text_locale SOURCES test_port_text_locale.c
+  LIBS numlu::layer_port ${CMAKE_DL_LIBS} Threads::Threads
+  ARGS $<TARGET_FILE:test_textmod> ${NUMLU_GERMAN_LOCALE})
+add_dependencies(test_port_text_locale test_textmod)
+set_tests_properties(test_port_text_locale PROPERTIES SKIP_RETURN_CODE 77)
+
 # The header stands alone under strict C11 with numlu's warnings, and its
 # #error stops a translation unit compiled with fast-math (design #184):
 # the compiler is run on port_header.c with syntax checking only

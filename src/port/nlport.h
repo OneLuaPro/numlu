@@ -13,10 +13,11 @@
 ** icx) sits behind this header: the floating-point pragmas, export
 ** macros, atomics, the aligned allocation with its accounting, the once
 ** function, the thread-exit hook, entropy for random seeds, pinning of
-** modules, and the checked integer arithmetic. Every layer may include
-** it; it knows neither Lua nor MKL. Every .c file of numlu includes it
-** first, so that its floating-point pragma covers the whole file.
-** Number/text conversion and error texts follow with the task port-text.
+** modules, the checked integer arithmetic, and the conversion of numbers
+** to and from text and the texts of error codes (nltext.c). Every layer
+** may include it; it knows neither Lua nor MKL. Every .c file of numlu
+** includes it first, so that its floating-point pragma covers the whole
+** file.
 **
 ** Return values: the functions that can fail return 1 on success and 0 on
 ** failure; the overflow checks (nl_*Overflow, nl_toSize, nl_toI64) return
@@ -309,5 +310,67 @@ int nl_entropy(void *buf, size_t size);
 int nl_pinModuleOf(const void *addr);
 int nl_pinModuleOfFunction(void (*fn)(void));
 int nl_pinSelf(void);
+
+
+/* ---- Numbers and text (design section 13, #174, #196, #237; G40) --------
+** The only place where numlu turns floating-point numbers into text and
+** back: snprintf and strtod of the C runtime, no own decimal conversion,
+** no strtod_l. On Linux every call runs between uselocale on a "C"
+** locale, created once with newlocale, and back to the thread's previous
+** locale, so os.setlocale in the process changes nothing; on Windows
+** numlu.dll has its own C runtime (/MT), whose locale stays "C" because
+** numlu never calls setlocale. All functions are thread-safe.
+**
+** nl_textInit creates the "C" locale once (through nl_once) and returns
+** 1, or 0 if newlocale failed; on Windows it only returns 1. The
+** process-wide step of luaopen_numlu calls it; the other functions call
+** it themselves and fail if it fails. */
+int nl_textInit(void);
+
+/* A buffer of NL_DOUBLE_TEXT_SIZE bytes holds every text that
+   nl_doubleToText writes (%.99f of -DBL_MAX has 410 characters) */
+#define NL_DOUBLE_TEXT_SIZE 512
+#define NL_TEXT_MAX_PRECISION 99
+
+/* Precision for the shortest form: %.15g, else %.16g, else %.17g, the
+   first that reads back to the same double (io.savetxt, design #151) */
+#define NL_SHORTEST (-1)
+
+/* Writes v into buf as snprintf(buf, size, "%.*<conv>", precision, v)
+   in the "C" locale, conv one of 'g', 'e', 'f', precision 0 to
+   NL_TEXT_MAX_PRECISION or NL_SHORTEST (only with 'g'). NaN is always
+   written as "nan" (without a sign, as in NumPy), the infinities as
+   "inf" and "-inf", whatever conv and precision are. Returns the length
+   of the text (without the terminating zero), or 0 if conv or precision
+   are invalid, size is too small or the "C" locale is missing; buf then
+   holds an empty string (if size > 0). */
+int nl_doubleToText(char *buf, size_t size, double v, char conv,
+                    int precision);
+
+/* Reads the text s[0], ..., s[len - 1] as a double. s[len] must be
+   readable and '\0' (a Lua string is; a field of a file is copied first),
+   else the text is refused. Blanks and tabs at both ends are skipped; the
+   rest must be one number in decimal notation (optional sign, digits with
+   an optional decimal point, at least one digit, an optional exponent
+   e or E with optional sign and digits) or nan, inf or infinity with an
+   optional sign, regardless of case. Everything else is refused before
+   strtod sees it, also what strtod would read (0x1A, 0x1p3, nan(0x7)), so
+   that Windows and Linux accept the same texts. A value too large for a
+   double reads as an infinity, a too small one as 0 or a subnormal (as
+   strtod rounds it). nan with any sign reads as the positive quiet NaN.
+   Returns 1 and stores the value in *v, or 0 and leaves *v unchanged. */
+int nl_textToDouble(const char *s, size_t len, double *v);
+
+/* ---- Error texts (G34) --------------------------------------------------
+** Writes the text of the C runtime for the error code errnum (errno) into
+** buf, cut to size - 1 characters: strerror_s on Windows, the POSIX
+** strerror_r on Linux, there in the "C" locale, so the texts are English
+** on both systems (on Windows they always are). An unknown code gives the
+** C runtime's text for it, or "error <errnum>" if it has none. Writes
+** nothing if size is 0. NL_ERROR_TEXT_SIZE bytes are enough for every
+** text of both C runtimes. */
+#define NL_ERROR_TEXT_SIZE 256
+
+void nl_errorText(int errnum, char *buf, size_t size);
 
 #endif
