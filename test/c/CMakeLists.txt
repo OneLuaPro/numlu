@@ -143,6 +143,29 @@ endforeach()
 numlu_c_test(test_core_dtype SOURCES test_core_dtype.c
   LIBS numlu::layer_core numlu::core)
 
+# Buffers (core-buffer): own and foreign memory, references, the counters,
+# failed allocations, threads that drop references at the same time, and
+# the pin of the module of a release callback and of static data: three
+# copies of the module bufmod, built like pinmod (the callback, the data,
+# a control that is unloaded)
+foreach(copy IN ITEMS callback data control)
+  add_library(test_bufmod_${copy} MODULE bufmod.c)
+  target_link_libraries(test_bufmod_${copy} PRIVATE numlu::layer_port)
+  if(NUMLU_ICX AND NOT WIN32)
+    target_link_options(test_bufmod_${copy} PRIVATE
+      -static-intel -no-intel-lib=libimf)
+  endif()
+endforeach()
+numlu_c_test(test_core_buffer SOURCES test_core_buffer.c
+  LIBS numlu::layer_core numlu::core ${CMAKE_DL_LIBS} Threads::Threads
+  ARGS $<TARGET_FILE:test_bufmod_callback> $<TARGET_FILE:test_bufmod_data>
+    $<TARGET_FILE:test_bufmod_control>)
+add_dependencies(test_core_buffer test_bufmod_callback test_bufmod_data
+  test_bufmod_control)
+set_property(TEST test_core_buffer APPEND PROPERTY ENVIRONMENT
+  "ASAN_OPTIONS=allocator_may_return_null=1"
+  "TSAN_OPTIONS=allocator_may_return_null=1")
+
 # The headers of the core stand alone under strict C11 with numlu's
 # warnings (each includes nlport.h first)
 if(NUMLU_MSVC_SYNTAX)

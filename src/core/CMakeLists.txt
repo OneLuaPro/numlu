@@ -11,8 +11,10 @@
 # the C tests; position-independent for numlu.so on Linux (G56). It links
 # the portability layer, whose test switch NL_TEST_HOOKS reaches it and
 # its tests. On Linux the C math library comes along for hypot in
-# nlcomplex.h; the C runtime of Windows has it built in.
-add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h)
+# nlcomplex.h; the C runtime of Windows has it built in. The buffers pin
+# modules through numlu::port, whose dl library comes along with it.
+add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
+  nlbuffer.c nlbuffer.h nlstatus.h)
 add_library(numlu::core ALIAS numlu_core)
 target_link_libraries(numlu_core PRIVATE numlu::layer_core)
 target_link_libraries(numlu_core PUBLIC numlu::port)
