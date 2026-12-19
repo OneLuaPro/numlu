@@ -14,7 +14,7 @@
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
 #   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen, val-mkl-threads, val-nan)
+#   val-gen, val-mkl-threads, val-nan, val-vml-mode)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -362,3 +362,32 @@ add_custom_target(val-nan
   USES_TERMINAL
   VERBATIM
   COMMENT "val-nan: floating-point model, NaN, FMA and subnormal numbers")
+
+# vmlval: the val-vml-mode prototype, linked like mklval (the VML calls in
+# a static library on the backend layer, the binding with native threads
+# that run a Lua state of their own on the binding layer with
+# numlu::module)
+add_library(vmlval_backend STATIC templates/vmlval_backend.c)
+target_link_libraries(vmlval_backend PRIVATE numlu::layer_backend)
+set_target_properties(vmlval_backend PROPERTIES
+  POSITION_INDEPENDENT_CODE ON)
+add_library(vmlval MODULE templates/vmlval.c)
+target_link_libraries(vmlval PRIVATE
+  numlu::layer_binding numlu::module vmlval_backend)
+set_target_properties(vmlval PROPERTIES
+  PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-vml-mode: VML's mode, error status and error callback per thread in
+# the main thread, a native thread and lanes; which bits of a mode per
+# call fall back to the thread's mode, errors with stderr and traps as
+# the thread's mode (PLAN.md val-vml-mode; design sections 10 and 16,
+# #88, #91, #164); a few seconds
+add_custom_target(val-vml-mode
+  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
+    "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_vml_mode.lua"
+  DEPENDS vmlval
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-vml-mode: VML modes per thread and per call")
