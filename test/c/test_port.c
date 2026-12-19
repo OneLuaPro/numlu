@@ -1,0 +1,604 @@
+/*
+** numlu - N-D arrays for Lua
+** Copyright (c) 2026 The OneLuaPro project authors
+** SPDX-License-Identifier: MIT
+** See LICENSE for the full text.
+*/
+
+/*
+** test_port.c - tests of the portability layer (port-header): checked
+** arithmetic, the 128-bit product, NL_PI, the floating-point pragma,
+** atomics, nl_alloc with accounting, low-memory callback and test switch,
+** the once function, the thread-exit hook and entropy. Pinning and
+** NL_EXPORT are tested in test_port_pin.c, the #error on fast-math by
+** the compile tests in CMakeLists.txt.
+*/
+
+#include "nlport.h"
+
+#include <math.h>
+
+#include "nltest.h"
+
+/* ---- A small deterministic generator for random operands ------------ */
+
+static uint64_t rngState = 0x9E3779B97F4A7C15u;
+
+static uint64_t rnd(void) {
+  /* xorshift64* */
+  rngState ^= rngState >> 12;
+  rngState ^= rngState << 25;
+  rngState ^= rngState >> 27;
+  return rngState * 0x2545F4914F6CDD1Du;
+}
+
+/* A random int64 of random magnitude: all bit lengths equally often */
+static int64_t rndI64(void) {
+  uint64_t v = rnd() >> (rnd() % 64);
+  return (rnd() & 1) ? (int64_t)v : (int64_t)(0 - v);
+}
+
+/* ---- Checked arithmetic ---------------------------------------------- */
+
+static const int64_t edges[] = {
+  INT64_MIN, INT64_MIN + 1, -4294967296, -3037000500, -3037000499,
+  -65536, -2, -1, 0, 1, 2, 65536, 3037000499, 3037000500, 4294967296,
+  INT64_MAX - 1, INT64_MAX
+};
+#define NEDGES ((int)(sizeof edges / sizeof edges[0]))
+
+/* Compares one pair with the builtins of gcc and clang (icx included) */
+static int64_t checkedPairs;
+
+static void checkPair(int64_t a, int64_t b) {
+  int64_t r = 12345, ref;
+  int ov, refOv;
+  checkedPairs++;
+  refOv = __builtin_add_overflow(a, b, &ref);
+  ov = nl_addOverflow(a, b, &r);
+  if (ov != refOv || (!ov && r != ref) || (ov && r != 12345))
+    NL_CHECK_MSG(0, "nl_addOverflow(%" PRId64 ", %" PRId64 ")", a, b);
+  r = 12345;
+  refOv = __builtin_sub_overflow(a, b, &ref);
+  ov = nl_subOverflow(a, b, &r);
+  if (ov != refOv || (!ov && r != ref) || (ov && r != 12345))
+    NL_CHECK_MSG(0, "nl_subOverflow(%" PRId64 ", %" PRId64 ")", a, b);
+  r = 12345;
+  refOv = __builtin_mul_overflow(a, b, &ref);
+  ov = nl_mulOverflow(a, b, &r);
+  if (ov != refOv || (!ov && r != ref) || (ov && r != 12345))
+    NL_CHECK_MSG(0, "nl_mulOverflow(%" PRId64 ", %" PRId64 ")", a, b);
+}
+
+static void testOverflow(void) {
+  int64_t r = 0;
+  size_t s = 0;
+  int i, j;
+  long k;
+  NL_CHECK(nl_mulOverflow(3037000499, 3037000499, &r) == 0);
+  NL_CHECK_I64(r, ==, 9223372030926249001);
+  NL_CHECK(nl_mulOverflow(3037000500, 3037000500, &r) == 1);
+  NL_CHECK(nl_mulOverflow(INT64_MIN, -1, &r) == 1);
+  NL_CHECK(nl_mulOverflow(INT64_MIN, 1, &r) == 0);
+  NL_CHECK(nl_mulOverflow(-4294967296, 2147483648, &r) == 0);
+  NL_CHECK_I64(r, ==, INT64_MIN);
+  NL_CHECK(nl_addOverflow(INT64_MAX, 1, &r) == 1);
+  NL_CHECK(nl_subOverflow(0, INT64_MIN, &r) == 1);
+  NL_CHECK(nl_subOverflow(-1, INT64_MIN, &r) == 0);
+  NL_CHECK_I64(r, ==, INT64_MAX);
+
+  /* every pair of edge values, then random pairs, against the builtins */
+  checkedPairs = 0;
+  for (i = 0; i < NEDGES; i++)
+    for (j = 0; j < NEDGES; j++)
+      checkPair(edges[i], edges[j]);
+  for (k = 0; k < 2000000; k++)
+    checkPair(rndI64(), rndI64());
+  NL_CHECK_I64(checkedPairs, ==, NEDGES * NEDGES + 2000000);
+
+  /* size_t */
+  NL_CHECK(nl_sizeAddOverflow(SIZE_MAX, 1, &s) == 1);
+  NL_CHECK(nl_sizeAddOverflow(SIZE_MAX - 1, 1, &s) == 0);
+  NL_CHECK_U64(s, ==, SIZE_MAX);
+  NL_CHECK(nl_sizeMulOverflow((size_t)1 << 32, (size_t)1 << 32, &s) == 1);
+  NL_CHECK(nl_sizeMulOverflow((size_t)1 << 31, (size_t)1 << 32, &s) == 0);
+  NL_CHECK_U64(s, ==, (uint64_t)1 << 63);
+  NL_CHECK(nl_sizeMulOverflow(0, SIZE_MAX, &s) == 0);
+  NL_CHECK_U64(s, ==, 0);
+  NL_CHECK(nl_sizeMulOverflow(SIZE_MAX, 0, &s) == 0);
+
+  /* conversions */
+  s = 7;
+  NL_CHECK(nl_toSize(-1, &s) == 1);
+  NL_CHECK_U64(s, ==, 7);
+  NL_CHECK(nl_toSize(INT64_MIN, &s) == 1);
+  NL_CHECK(nl_toSize(0, &s) == 0);
+  NL_CHECK_U64(s, ==, 0);
+  NL_CHECK(nl_toSize(INT64_MAX, &s) == 0);
+  NL_CHECK_U64(s, ==, (uint64_t)INT64_MAX);
+  r = 7;
+  NL_CHECK(nl_toI64((size_t)INT64_MAX + 1, &r) == 1);
+  NL_CHECK(nl_toI64(SIZE_MAX, &r) == 1);
+  NL_CHECK_I64(r, ==, 7);
+  NL_CHECK(nl_toI64((size_t)INT64_MAX, &r) == 0);
+  NL_CHECK_I64(r, ==, INT64_MAX);
+}
+
+/* ---- 128-bit product ------------------------------------------------- */
+
+/* Reference with 16-bit limbs, a different algorithm from nl_umul128 */
+static void refMul128(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo) {
+  uint32_t x[4], y[4], z[8] = {0};
+  int i, j;
+  for (i = 0; i < 4; i++) {
+    x[i] = (uint32_t)((a >> (16 * i)) & 0xFFFF);
+    y[i] = (uint32_t)((b >> (16 * i)) & 0xFFFF);
+  }
+  for (i = 0; i < 4; i++) {
+    uint32_t carry = 0;
+    for (j = 0; j < 4; j++) {
+      uint32_t t = x[i] * y[j] + z[i + j] + carry;  /* < 2^32 */
+      z[i + j] = t & 0xFFFF;
+      carry = t >> 16;
+    }
+    z[i + 4] = carry;
+  }
+  *lo = 0;
+  *hi = 0;
+  for (i = 3; i >= 0; i--) {
+    *lo = (*lo << 16) | z[i];
+    *hi = (*hi << 16) | z[i + 4];
+  }
+}
+
+static void testUmul128(void) {
+  static const uint64_t vals[] = {
+    0, 1, 2, 0xFFFFFFFFu, 0x100000000u, 0xFFFFFFFFFFFFFFFFu,
+    0x8000000000000000u, 0x7FFFFFFFFFFFFFFFu, 0xFFFFFFFF00000000u,
+    0x00000000FFFFFFFFu, 0x123456789ABCDEF0u
+  };
+  int n = (int)(sizeof vals / sizeof vals[0]), i, j;
+  long k, bad = 0;
+  uint64_t hi, lo, rh, rl;
+  nl_umul128(UINT64_MAX, UINT64_MAX, &hi, &lo);
+  NL_CHECK_U64(hi, ==, 0xFFFFFFFFFFFFFFFEu);
+  NL_CHECK_U64(lo, ==, 1);
+  nl_umul128(0x100000000u, 0x100000000u, &hi, &lo);
+  NL_CHECK_U64(hi, ==, 1);
+  NL_CHECK_U64(lo, ==, 0);
+  for (i = 0; i < n; i++)
+    for (j = 0; j < n; j++) {
+      nl_umul128(vals[i], vals[j], &hi, &lo);
+      refMul128(vals[i], vals[j], &rh, &rl);
+      if (hi != rh || lo != rl)
+        bad++;
+    }
+  for (k = 0; k < 1000000; k++) {
+    uint64_t a = rnd() >> (rnd() % 64), b = rnd() >> (rnd() % 64);
+    nl_umul128(a, b, &hi, &lo);
+    refMul128(a, b, &rh, &rl);
+    if (hi != rh || lo != rl)
+      bad++;
+#if defined(__SIZEOF_INT128__) && !defined(_MSC_VER)
+    {
+      /* a third opinion where the compiler has the type */
+      __extension__ typedef unsigned __int128 U128;
+      U128 p = (U128)a * b;
+      if (hi != (uint64_t)(p >> 64) || lo != (uint64_t)p)
+        bad++;
+    }
+#endif
+  }
+  NL_CHECK_I64(bad, ==, 0);
+}
+
+/* ---- Constants and floating-point model ------------------------------ */
+
+static void testFloat(void) {
+  double pi = NL_PI;
+  uint64_t bits;
+  volatile double x = 1.0 + 0x1p-27, y = 1.0 - 0x1p-27, z = 1.0;
+  double r;
+  memcpy(&bits, &pi, sizeof bits);
+  NL_CHECK_U64(bits, ==, 0x400921FB54442D18u);
+  /* x * y = 1 - 2^-54 rounds to 1.0, so the plain expression gives 0;
+     contracted to an FMA it would give -2^-54. Only meaningful where the
+     compiler may use FMA instructions; val-nan measured the pragma with
+     all switch sets (design #231). */
+  r = x * y - z;
+  NL_CHECK_F64(r, ==, 0.0);
+  /* NaN checks survive the floating-point model */
+  r = z * 0.0;
+  r = r / r;
+  NL_CHECK(isnan(r));
+  NL_CHECK(r != r);
+}
+
+/* ---- Atomics ---------------------------------------------------------- */
+
+static nl_AtomicI64 counter;
+
+static void addMany(void *arg) {
+  int i;
+  (void)arg;
+  for (i = 0; i < 100000; i++)
+    nl_atomicFetchAdd(&counter, 1);
+  for (i = 0; i < 50000; i++)
+    nl_atomicFetchAdd(&counter, -1);
+}
+
+static void testAtomics(void) {
+  nl_AtomicI64 a;
+  int64_t e;
+  nlt_Thread t[8];
+  int i, started = 0;
+  nl_atomicInit(&a, 5);
+  NL_CHECK_I64(nl_atomicFetchAdd(&a, 3), ==, 5);
+  NL_CHECK_I64(nl_atomicLoad(&a), ==, 8);
+  e = 7;
+  NL_CHECK(nl_atomicCompareExchange(&a, &e, 1) == 0);
+  NL_CHECK_I64(e, ==, 8);
+  NL_CHECK(nl_atomicCompareExchange(&a, &e, 1) == 1);
+  NL_CHECK_I64(nl_atomicLoad(&a), ==, 1);
+  nl_atomicStore(&a, INT64_MIN);
+  NL_CHECK_I64(nl_atomicLoad(&a), ==, INT64_MIN);
+
+  nl_atomicStore(&counter, 0);
+  for (i = 0; i < 8; i++)
+    started += nlt_threadStart(&t[i], addMany, NULL);
+  NL_CHECK_I64(started, ==, 8);
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(nl_atomicLoad(&counter), ==, 8 * 50000);
+}
+
+/* ---- Allocation ------------------------------------------------------- */
+
+static int lowCalls;
+static int lowRearm;
+static void *lowCache;          /* a block the callback can give back */
+
+static void lowMemory(void *ud) {
+  lowCalls++;
+  NL_CHECK(ud == &lowCalls);
+  if (lowCache != NULL) {
+    nl_free(lowCache, 1000);
+    lowCache = NULL;
+  }
+  if (lowRearm)
+    nl_testFailAlloc(1);
+}
+
+static void testAlloc(void) {
+  static const size_t sizes[] = {0, 1, 8, 63, 64, 65, 127, 128, 1000,
+                                 4096, 100000, 1 << 20};
+  int n = (int)(sizeof sizes / sizeof sizes[0]), i;
+  nl_MemStats s0, s1, s2;
+  nl_LowMemory lm;
+  void *p, *q;
+
+  NL_CHECK_U64(nl_allocSize(0), ==, 64);
+  NL_CHECK_U64(nl_allocSize(1), ==, 64);
+  NL_CHECK_U64(nl_allocSize(64), ==, 64);
+  NL_CHECK_U64(nl_allocSize(65), ==, 128);
+  NL_CHECK_U64(nl_allocSize((size_t)PTRDIFF_MAX - 63), ==,
+               (size_t)PTRDIFF_MAX - 63);
+  NL_CHECK_U64(nl_allocSize((size_t)PTRDIFF_MAX - 62), ==, 0);
+  NL_CHECK_U64(nl_allocSize(SIZE_MAX), ==, 0);
+
+  nl_memStats(&s0);
+  for (i = 0; i < n; i++) {
+    size_t bytes = nl_allocSize(sizes[i]);
+    p = nl_alloc(sizes[i], NULL);
+    NL_CHECK_MSG(p != NULL, "nl_alloc(%zu)", sizes[i]);
+    if (p == NULL)
+      continue;
+    NL_CHECK_U64((uintptr_t)p % NL_ALIGN, ==, 0);
+    memset(p, 0xA5, bytes);     /* the whole rounded block is usable */
+    nl_memStats(&s1);
+    NL_CHECK_I64(s1.liveBytes - s0.liveBytes, ==, (int64_t)bytes);
+    NL_CHECK_I64(s1.liveBuffers - s0.liveBuffers, ==, 1);
+    nl_free(p, sizes[i]);
+    nl_memStats(&s1);
+    NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+    NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+  }
+  nl_free(NULL, 100);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+
+  /* sizes no allocation can have: NULL, no callback, no count */
+  lm.fn = lowMemory;
+  lm.ud = &lowCalls;
+  lowCalls = 0;
+  NL_CHECK(nl_alloc(SIZE_MAX, &lm) == NULL);
+  NL_CHECK(nl_alloc((size_t)PTRDIFF_MAX, &lm) == NULL);
+  NL_CHECK_I64(lowCalls, ==, 0);
+  /* a valid size the system cannot give (2^62 bytes): one callback call,
+     one retry; under ASan this needs allocator_may_return_null=1 */
+  NL_CHECK(nl_alloc((size_t)1 << 62, &lm) == NULL);
+  NL_CHECK_I64(lowCalls, ==, 1);
+  NL_CHECK(nl_alloc((size_t)1 << 62, NULL) == NULL);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+
+  /* peaks */
+  nl_memResetPeaks();
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.peakBytes, ==, s1.liveBytes);
+  NL_CHECK_I64(s1.peakBuffers, ==, s1.liveBuffers);
+  p = nl_alloc(1000, NULL);
+  q = nl_alloc(1, NULL);
+  nl_free(p, 1000);
+  nl_free(q, 1);
+  nl_memStats(&s2);
+  NL_CHECK_I64(s2.liveBytes, ==, s1.liveBytes);
+  NL_CHECK_I64(s2.peakBytes, ==, s1.liveBytes + 1024 + 64);
+  NL_CHECK_I64(s2.peakBuffers, ==, s1.liveBuffers + 2);
+  nl_memResetPeaks();
+  nl_memStats(&s2);
+  NL_CHECK_I64(s2.peakBytes, ==, s1.liveBytes);
+}
+
+static void testFailSwitch(void) {
+#if defined(NL_TEST_HOOKS)
+  nl_MemStats s0, s1;
+  nl_LowMemory lm;
+  void *p[4];
+  int i;
+  lm.fn = lowMemory;
+  lm.ud = &lowCalls;
+  nl_memStats(&s0);
+
+  /* the next attempt fails, without a callback nl_alloc gives NULL */
+  nl_testFailAlloc(1);
+  NL_CHECK(nl_alloc(64, NULL) == NULL);
+  p[0] = nl_alloc(64, NULL);
+  NL_CHECK(p[0] != NULL);
+  nl_free(p[0], 64);
+
+  /* the third attempt from now */
+  nl_testFailAlloc(3);
+  for (i = 0; i < 4; i++)
+    p[i] = nl_alloc(8, NULL);
+  NL_CHECK(p[0] != NULL && p[1] != NULL && p[2] == NULL && p[3] != NULL);
+  for (i = 0; i < 4; i++)
+    nl_free(p[i], 8);
+
+  /* with a callback: the retry succeeds; the callback may free memory */
+  lowCalls = 0;
+  lowRearm = 0;
+  lowCache = nl_alloc(1000, NULL);
+  nl_testFailAlloc(1);
+  p[0] = nl_alloc(64, &lm);
+  NL_CHECK(p[0] != NULL);
+  NL_CHECK_I64(lowCalls, ==, 1);
+  NL_CHECK(lowCache == NULL);
+  nl_free(p[0], 64);
+
+  /* a callback that arms the switch again: the retry fails too */
+  lowCalls = 0;
+  lowRearm = 1;
+  nl_testFailAlloc(1);
+  NL_CHECK(nl_alloc(64, &lm) == NULL);
+  NL_CHECK_I64(lowCalls, ==, 1);
+  lowRearm = 0;
+
+  /* 0 switches it off */
+  nl_testFailAlloc(2);
+  nl_testFailAlloc(0);
+  p[0] = nl_alloc(8, NULL);
+  p[1] = nl_alloc(8, NULL);
+  NL_CHECK(p[0] != NULL && p[1] != NULL);
+  nl_free(p[0], 8);
+  nl_free(p[1], 8);
+
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+#else
+  NL_CHECK_MSG(0, "NL_TEST_HOOKS is not defined in a build with tests");
+#endif
+}
+
+/* Allocation from many threads: the counters stay exact */
+static void allocMany(void *arg) {
+  void *p[64];
+  int round, i;
+  (void)arg;
+  for (round = 0; round < 200; round++) {
+    for (i = 0; i < 64; i++)
+      p[i] = nl_alloc((size_t)(i * 37), NULL);
+    for (i = 0; i < 64; i++)
+      nl_free(p[i], (size_t)(i * 37));
+  }
+}
+
+static void testAllocThreads(void) {
+  nl_MemStats s0, s1;
+  nlt_Thread t[8];
+  int i, started = 0;
+  nl_memStats(&s0);
+  for (i = 0; i < 8; i++)
+    started += nlt_threadStart(&t[i], allocMany, NULL);
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(started, ==, 8);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+  NL_CHECK_I64(s1.peakBuffers, >=, s0.liveBuffers + 64);
+}
+
+/* ---- Once function ---------------------------------------------------- */
+
+#define ONCE_THREADS 16
+
+static nl_OnceFlag onceFlag = NL_ONCE_INIT;
+static atomic_int onceRuns, onceGo;
+static int onceValue;           /* plain: nl_once must publish it */
+static int onceSeen[ONCE_THREADS];
+
+static void onceStep(void) {
+  atomic_fetch_add(&onceRuns, 1);
+  nlt_sleepMs(50);              /* the others arrive while it runs */
+  onceValue = 42;
+}
+
+static void onceCaller(void *arg) {
+  int k = (int)(intptr_t)arg;
+  while (!atomic_load(&onceGo))
+    ;
+  nl_once(&onceFlag, onceStep);
+  onceSeen[k] = onceValue;
+}
+
+#define STRESS_FLAGS 2000
+static nl_OnceFlag stressFlags[STRESS_FLAGS];
+static atomic_int stressRuns, stressGo;
+
+static void stressStep(void) {
+  atomic_fetch_add(&stressRuns, 1);
+}
+
+static void stressCaller(void *arg) {
+  int i;
+  (void)arg;
+  while (!atomic_load(&stressGo))
+    ;
+  for (i = 0; i < STRESS_FLAGS; i++)
+    nl_once(&stressFlags[i], stressStep);
+}
+
+static void testOnce(void) {
+  nlt_Thread t[ONCE_THREADS];
+  int i, started = 0, seen = 0;
+  for (i = 0; i < ONCE_THREADS; i++)
+    started += nlt_threadStart(&t[i], onceCaller, (void *)(intptr_t)i);
+  atomic_store(&onceGo, 1);
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(started, ==, ONCE_THREADS);
+  for (i = 0; i < started; i++)
+    seen += onceSeen[i] == 42;
+  NL_CHECK_I64(atomic_load(&onceRuns), ==, 1);
+  NL_CHECK_I64(seen, ==, ONCE_THREADS);
+  nl_once(&onceFlag, onceStep);
+  NL_CHECK_I64(atomic_load(&onceRuns), ==, 1);
+
+  /* many fresh flags under contention: each step runs exactly once */
+  for (i = 0; i < STRESS_FLAGS; i++) {
+    nl_OnceFlag f = NL_ONCE_INIT;
+    stressFlags[i] = f;
+  }
+  started = 0;
+  for (i = 0; i < 8; i++)
+    started += nlt_threadStart(&t[i], stressCaller, NULL);
+  atomic_store(&stressGo, 1);
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(started, ==, 8);
+  NL_CHECK_I64(atomic_load(&stressRuns), ==, STRESS_FLAGS);
+}
+
+/* ---- Thread-exit hook ------------------------------------------------- */
+
+static atomic_int hookExits;
+
+static void onThreadExit(void) {
+  atomic_fetch_add(&hookExits, 1);
+}
+
+/* arg: 0 do not arm, 1 arm once, 2 arm twice */
+static void hookThread(void *arg) {
+  int k = (int)(intptr_t)arg, i;
+  for (i = 0; i < k; i++)
+    NL_CHECK(nl_threadHookArm() == 1);
+}
+
+static void testThreadHook(void) {
+  static const int arms[] = {1, 0, 2, 1, 0, 1, 2, 0, 1};
+  nlt_Thread t[9];
+  int i, started = 0, armed = 0;
+  /* not armed in the main thread: its hook would run at process end */
+  NL_CHECK(nl_threadHookArm() == 0);      /* before nl_threadHookInit */
+  NL_CHECK(nl_threadHookInit(onThreadExit) == 1);
+  NL_CHECK(nl_threadHookInit(onThreadExit) == 1);  /* a no-op */
+  for (i = 0; i < 9; i++) {
+    started += nlt_threadStart(&t[i], hookThread, (void *)(intptr_t)arms[i]);
+    armed += arms[i] > 0;
+  }
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(started, ==, 9);
+  NL_CHECK_I64(atomic_load(&hookExits), ==, armed);
+  /* threads started one after another, as lanes are */
+  atomic_store(&hookExits, 0);
+  for (i = 0; i < 50; i++) {
+    if (nlt_threadStart(&t[0], hookThread, (void *)(intptr_t)1))
+      nlt_threadJoin(t[0]);
+  }
+  NL_CHECK_I64(atomic_load(&hookExits), ==, 50);
+}
+
+/* ---- Entropy ---------------------------------------------------------- */
+
+static unsigned char threadBytes[8][64];
+
+static void entropyThread(void *arg) {
+  int k = (int)(intptr_t)arg;
+  NL_CHECK(nl_entropy(threadBytes[k], sizeof threadBytes[k]) == 1);
+}
+
+static void testEntropy(void) {
+  static unsigned char big[65536];
+  unsigned char a[32], b[32];
+  long counts[256] = {0}, ones = 0, missing = 0;
+  nlt_Thread t[8];
+  size_t i;
+  int j, k, started = 0, equal = 0;
+  NL_CHECK(nl_entropy(a, 0) == 1);
+  NL_CHECK(nl_entropy(a, sizeof a) == 1);
+  NL_CHECK(nl_entropy(b, sizeof b) == 1);
+  NL_CHECK(memcmp(a, b, sizeof a) != 0);
+  /* more than one chunk; every byte value appears, half of the bits set
+     (65536 bytes: the chance that one value is missing is about 1e-109;
+     the bit count lies within 14 standard deviations) */
+  memset(big, 0, sizeof big);
+  NL_CHECK(nl_entropy(big, sizeof big) == 1);
+  for (i = 0; i < sizeof big; i++) {
+    counts[big[i]]++;
+    for (j = 0; j < 8; j++)
+      ones += (big[i] >> j) & 1;
+  }
+  for (j = 0; j < 256; j++)
+    missing += counts[j] == 0;
+  NL_CHECK_I64(missing, ==, 0);
+  NL_CHECK_I64(ones, >, 262144 - 3600);
+  NL_CHECK_I64(ones, <, 262144 + 3600);
+  /* from several threads at once */
+  for (k = 0; k < 8; k++)
+    started += nlt_threadStart(&t[k], entropyThread, (void *)(intptr_t)k);
+  for (k = 0; k < started; k++)
+    nlt_threadJoin(t[k]);
+  NL_CHECK_I64(started, ==, 8);
+  for (k = 0; k < 8; k++)
+    for (j = k + 1; j < 8; j++)
+      equal += memcmp(threadBytes[k], threadBytes[j], 64) == 0;
+  NL_CHECK_I64(equal, ==, 0);
+}
+
+int main(void) {
+  NL_RUN(testOverflow);
+  NL_RUN(testUmul128);
+  NL_RUN(testFloat);
+  NL_RUN(testAtomics);
+  NL_RUN(testAlloc);
+  NL_RUN(testFailSwitch);
+  NL_RUN(testAllocThreads);
+  NL_RUN(testOnce);
+  NL_RUN(testThreadHook);
+  NL_RUN(testEntropy);
+  return nlt_finish();
+}

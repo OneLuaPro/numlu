@@ -11,7 +11,8 @@
 # targets that carry them to every target of numlu; oneMKL from the task
 # build-mkl; Lua and the tools from build-tools; the phase-0 validation
 # programs in validation/ from val-lanes on; the C tests in test/c/ from
-# test-c on (see PLAN.md and doc/DESIGN.md, section 14).
+# test-c on; the portability layer in src/port/ from port-header on (see
+# PLAN.md and doc/DESIGN.md, section 14).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -480,6 +481,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       -static-intel -no-intel-lib=libimf)
   endif()
 endif()
+
+# ------------------------------------------------------------------------------
+# Sources of numlu
+# ------------------------------------------------------------------------------
+# The portability layer (port-header); core, backend and binding follow
+add_subdirectory(src/port)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)

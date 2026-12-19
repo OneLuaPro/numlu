@@ -46,6 +46,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <process.h>              /* _beginthreadex */
+#else
+#include <pthread.h>
+#include <time.h>                 /* nanosleep */
+#endif
+
 static atomic_llong nltChecks;
 static atomic_llong nltFailures;
 
@@ -150,5 +159,76 @@ static int nlt_finish(void) {
                #a, #b, nltA_ ? nltA_ : "(null)",                        \
                nltB_ ? nltB_ : "(null)");                               \
   } while (0)
+
+/* ---- Threads for tests of thread-safe code (port-header) ---------------
+** nlt_threadStart(&t, fn, arg) runs fn(arg) in a new native thread and
+** returns 1, or 0 if no thread could be started; nlt_threadJoin(t) waits
+** for it to end. A test program that uses them links Threads::Threads. */
+#if defined(_WIN32)
+typedef HANDLE nlt_Thread;
+#else
+typedef pthread_t nlt_Thread;
+#endif
+
+typedef struct nlt_ThreadStart {
+  void (*fn)(void *arg);
+  void *arg;
+} nlt_ThreadStart;
+
+#if defined(_WIN32)
+static inline unsigned __stdcall nlt_threadMain(void *p) {
+#else
+static inline void *nlt_threadMain(void *p) {
+#endif
+  nlt_ThreadStart s = *(nlt_ThreadStart *)p;
+  free(p);
+  s.fn(s.arg);
+#if defined(_WIN32)
+  return 0;
+#else
+  return NULL;
+#endif
+}
+
+static inline int nlt_threadStart(nlt_Thread *t, void (*fn)(void *arg),
+                                  void *arg) {
+  nlt_ThreadStart *s = malloc(sizeof *s);
+  if (s == NULL)
+    return 0;
+  s->fn = fn;
+  s->arg = arg;
+#if defined(_WIN32)
+  /* _beginthreadex, not CreateThread: the thread uses the C runtime */
+  *t = (HANDLE)_beginthreadex(NULL, 0, nlt_threadMain, s, 0, NULL);
+  if (*t == NULL) {
+#else
+  if (pthread_create(t, NULL, nlt_threadMain, s) != 0) {
+#endif
+    free(s);
+    return 0;
+  }
+  return 1;
+}
+
+static inline void nlt_threadJoin(nlt_Thread t) {
+#if defined(_WIN32)
+  WaitForSingleObject(t, INFINITE);
+  CloseHandle(t);
+#else
+  pthread_join(t, NULL);
+#endif
+}
+
+/* Sleeps for about ms milliseconds */
+static inline void nlt_sleepMs(int ms) {
+#if defined(_WIN32)
+  Sleep((DWORD)ms);
+#else
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  nanosleep(&ts, NULL);
+#endif
+}
 
 #endif

@@ -49,3 +49,62 @@ set_tests_properties(test_nltest_fail_output PROPERTIES LABELS c
 add_test(NAME test_nltest_none COMMAND test_nltest none)
 set_tests_properties(test_nltest_none PROPERTIES LABELS c TIMEOUT 120
   WILL_FAIL TRUE)
+
+# ------------------------------------------------------------------------------
+# Portability layer (port-header)
+# ------------------------------------------------------------------------------
+find_package(Threads REQUIRED)
+
+# Checked arithmetic, 128-bit product, NL_PI, atomics, nl_alloc, the test
+# switch, once function, thread-exit hook, entropy. The allocation of
+# 2^62 bytes must give NULL under ASan too.
+numlu_c_test(test_port SOURCES test_port.c
+  LIBS numlu::layer_port numlu::port Threads::Threads)
+set_property(TEST test_port APPEND PROPERTY ENVIRONMENT
+  "ASAN_OPTIONS=allocator_may_return_null=1"
+  "TSAN_OPTIONS=allocator_may_return_null=1")
+
+# Pinning and NL_EXPORT: two copies of the module pinmod, built like numlu
+# but without numlu::module, whose -z nodelete would pin both on Linux;
+# with icx on Linux they take its switch for Intel's own libraries, which
+# are not on the library path (design #213)
+foreach(copy IN ITEMS pinned control)
+  add_library(test_pinmod_${copy} MODULE pinmod.c)
+  target_link_libraries(test_pinmod_${copy} PRIVATE numlu::layer_port)
+  if(NUMLU_ICX AND NOT WIN32)
+    target_link_options(test_pinmod_${copy} PRIVATE
+      -static-intel -no-intel-lib=libimf)
+  endif()
+endforeach()
+numlu_c_test(test_port_pin SOURCES test_port_pin.c
+  LIBS numlu::layer_port numlu::port ${CMAKE_DL_LIBS}
+  ARGS $<TARGET_FILE:test_pinmod_pinned> $<TARGET_FILE:test_pinmod_control>)
+add_dependencies(test_port_pin test_pinmod_pinned test_pinmod_control)
+
+# The header stands alone under strict C11 with numlu's warnings, and its
+# #error stops a translation unit compiled with fast-math (design #184):
+# the compiler is run on port_header.c with syntax checking only
+if(NUMLU_MSVC_SYNTAX)
+  set(NUMLU_SYNTAX_ONLY /Zs -Qstd:c11 /W4 /WX "/I${NUMLU_INC_PORT}")
+  # icx defines __FAST_MATH__ only with /fp:fast=2, not with /fp:fast
+  # (build-base); __FINITE_MATH_ONLY__ stays 0 there (val-nan)
+  set(NUMLU_FAST_MATH_NAMES fp_fast2)
+  set(NUMLU_FAST_MATH_FLAGS /fp:fast=2)
+else()
+  set(NUMLU_SYNTAX_ONLY -fsyntax-only -std=c11 -Wall -Wextra -Wpedantic
+    -Werror "-I${NUMLU_INC_PORT}")
+  set(NUMLU_FAST_MATH_NAMES fast_math finite_math_only)
+  set(NUMLU_FAST_MATH_FLAGS -ffast-math -ffinite-math-only)
+endif()
+add_test(NAME test_port_header_alone
+  COMMAND "${CMAKE_C_COMPILER}" ${NUMLU_SYNTAX_ONLY}
+    "${CMAKE_CURRENT_SOURCE_DIR}/port_header.c")
+set_tests_properties(test_port_header_alone PROPERTIES LABELS c
+  TIMEOUT 120)
+foreach(name flag IN ZIP_LISTS NUMLU_FAST_MATH_NAMES NUMLU_FAST_MATH_FLAGS)
+  add_test(NAME test_port_header_${name}
+    COMMAND "${CMAKE_C_COMPILER}" ${NUMLU_SYNTAX_ONLY} ${flag}
+      "${CMAKE_CURRENT_SOURCE_DIR}/port_header.c")
+  set_tests_properties(test_port_header_${name} PROPERTIES LABELS c
+    TIMEOUT 120 PASS_REGULAR_EXPRESSION "numlu refuses fast-math")
+endforeach()
