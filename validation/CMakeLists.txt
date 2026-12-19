@@ -14,7 +14,8 @@
 # results to the console:
 #   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
 #   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen, val-mkl-threads, val-nan, val-vml-mode, val-require)
+#   val-gen, val-mkl-threads, val-nan, val-vml-mode, val-require,
+#   val-lapack-nan)
 
 # rbuf: the minimal array userdata that stands in for numlu (see
 # templates/rbuf.c). It is built like the numlu module: binding layer
@@ -419,3 +420,24 @@ add_custom_target(val-require
   USES_TERMINAL
   VERBATIM
   COMMENT "val-require: concurrent require and the once function")
+
+# lapacknan: the val-lapack-nan program, the LAPACK drivers of
+# numlu.linalg with NaN and Inf (mkl_nan.c) and the cause of the geev
+# crash with the reach of the own xerbla (mkl_geev_xerbla.c); a plain
+# program on the backend layer like strides, one case per process.
+add_executable(lapacknan templates/mkl_nan.c templates/mkl_geev_xerbla.c)
+target_link_libraries(lapacknan PRIVATE numlu::layer_backend)
+set_target_properties(lapacknan PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# val-lapack-nan: does static MKL crash, hang or call xerbla on NaN and
+# Inf, n = 6, 50, 500, real and complex (PLAN.md val-lapack-nan; design
+# section 10, #104, #118); about a minute
+add_custom_target(val-lapack-nan
+  COMMAND "${LUA_INSTALLED_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lapack_nan.lua"
+    "$<TARGET_FILE:lapacknan>"
+  DEPENDS lapacknan
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "val-lapack-nan: LAPACK drivers with NaN and Inf")

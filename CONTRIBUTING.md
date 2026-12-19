@@ -178,7 +178,7 @@ numlu/
 - When a task is finished, Claude provides the commit message. Before that, Claude asks for the output of `git diff --cached --stat` to check that everything is staged correctly. The maintainer commits and reports when the commit is pushed.
 - Rejected: a branch and pull request per topic (tried by the maintainer, too cumbersome in practice).
 
-**Defects in dependencies:** a defect found in oneMKL, lanes or lcomplex gets a row in the table of design section 15 and a check that expects it, in the same patch. After a oneMKL update (CMake warns when `MKL_VERSION` is not `NUMLU_MKL_CHECKED`) `val-strides` runs on Windows and Linux, and the table and `NUMLU_MKL_CHECKED` follow in one commit. (G60)
+**Defects in dependencies:** a defect found in oneMKL, lanes or lcomplex gets a row in the table of design section 15 and a check that expects it, in the same patch. After a oneMKL update (CMake warns when `MKL_VERSION` is not `NUMLU_MKL_CHECKED`) `val-strides` and `val-lapack-nan` run on Windows and Linux, and the table and `NUMLU_MKL_CHECKED` follow in one commit. (G60)
 
 **Versions follow SemVer:** tags `vMAJOR.MINOR.PATCH`, `0.x` until the API promise with 1.0 (phase plan in the design). The version of the C API (major/minor in the function table) counts separately. What the promise covers, how a name is deprecated and when it may be removed is written in the design, section 16 (design #215). (G57)
 
