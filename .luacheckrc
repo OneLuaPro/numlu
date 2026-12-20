@@ -9,3 +9,4 @@ std = "lua55"
 
 -- the busted specs know busted's globals (describe, it, assert, ...)
 files["test/lua/**/*_spec.lua"] = {std = "+busted"}
+files["test/smoke/*_spec.lua"] = {std = "+busted"}

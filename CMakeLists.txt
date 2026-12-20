@@ -15,8 +15,8 @@
 # kernel generator in tools/ from gen-base on; the sanitizers of the Linux
 # test stand from test-linux-core on; the backend in src/backend/ from
 # be-base on; the install rules from build-install on; the busted tests
-# and luacheck from test-lua on (see PLAN.md and doc/DESIGN.md, sections
-# 4, 14 and 15).
+# and luacheck from test-lua on; the smoke tests from test-smoke on (see
+# PLAN.md and doc/DESIGN.md, sections 4, 14 and 15).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -638,10 +638,23 @@ endif()
 # specs, luacheck and the check of the reference data (test-lua), the
 # check of the installation (build-install).
 #   ctest --test-dir <build> --output-on-failure
-if(NUMLU_BUILD_TESTS)
+# NUMLU_SMOKE_TEST registers the smoke tests in test/smoke/ (label
+# smoke, test-smoke, design #83, #112): they check numlu where it was
+# installed, with the interpreter and the packages of the install
+# prefix, so they run after the installation; the superbuild switches
+# them on (pkg-superbuild).
+#   cmake --install <build>
+#   ctest --test-dir <build> -L smoke --output-on-failure
+if(NUMLU_BUILD_TESTS OR NUMLU_SMOKE_TEST)
   enable_testing()
+  include(test/busted.cmake)
+endif()
+if(NUMLU_BUILD_TESTS)
   add_subdirectory(test/c)
   add_subdirectory(test/lua)
+endif()
+if(NUMLU_SMOKE_TEST)
+  add_subdirectory(test/smoke)
 endif()
 
 # ------------------------------------------------------------------------------

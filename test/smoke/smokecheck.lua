@@ -1,0 +1,126 @@
+-- numlu - N-D arrays for Lua
+-- Copyright (c) 2026 The OneLuaPro project authors
+-- SPDX-License-Identifier: MIT
+-- See LICENSE for the full text.
+
+-- smokecheck.lua - the checks that the smoke tests test_smoke_lua
+-- (smoke.lua) and test_smoke_busted (smoke_spec.lua) share (task
+-- test-smoke, design #83, #112). The CTest test passes, through the
+-- environment:
+--
+--   NUMLU_SMOKE_PREFIX  the install prefix (CMAKE_INSTALL_PREFIX)
+--   NUMLU_TEST_VERSION  the expected numlu._VERSION ("numlu 0.0.0")
+--   NUMLU_TEST_BACKEND  the expected numlu._BACKEND ("MKL 2026.1")
+--
+-- Nothing here changes package.path or package.cpath: the interpreter
+-- must find numlu and numlu/testing.lua with its default paths in the
+-- install prefix, as a user's script does.
+
+local smokecheck = {}
+
+local windows = package.config:sub(1, 1) == "\\"
+local suffix = windows and ".dll" or ".so"
+
+-- the value of an environment variable that the CTest test sets
+function smokecheck.env(name)
+   local v = os.getenv(name)
+   if not v or v == "" then
+      error("smokecheck: the environment variable " .. name .. " is not "
+               .. "set; run the smoke tests through ctest", 2)
+   end
+   return v
+end
+
+local function fail(fmt, ...)
+   error("smokecheck: " .. fmt:format(...), 0)
+end
+
+-- A path in a form for comparing: "/" as separator, without "." and
+-- without a directory followed by ".." (the default paths of the
+-- interpreter go through <prefix>/bin/..), in lower case on Windows
+local function normal(path)
+   local out = {}
+   for part in (path:gsub("\\", "/") .. "/"):gmatch("(.-)/") do
+      local last = out[#out]
+      if part == ".." and last and last ~= ".." and last ~= ""
+         and not last:match(":$") then
+         out[#out] = nil
+      elseif part ~= "." and (part ~= "" or not last) then
+         -- "a/./b" and "a//b" are "a/b"
+         out[#out + 1] = part
+      end
+   end
+   local s = table.concat(out, "/")
+   return windows and s:lower() or s
+end
+
+-- name is found through path as the file want; returns the path found
+local function found(name, path, want)
+   local got, err = package.searchpath(name, path)
+   if not got then
+      fail("%s is not found in the default path of the interpreter:%s",
+           name, err)
+   end
+   if normal(got) ~= normal(want) then
+      fail("%s is found as %s, not as the installed %s", name, got, want)
+   end
+   return got
+end
+
+--- Checks that numlu and numlu/testing.lua are found in the install
+-- prefix, loads numlu with req (require, or lanes.require) and checks
+-- _VERSION, _BACKEND, numlu.complex and two small arrays.
+-- @return numlu
+-- @return the lines of a report: where numlu, numlu.testing and
+-- lcomplex were found, _VERSION and _BACKEND
+function smokecheck.load(req)
+   local prefix = smokecheck.env "NUMLU_SMOKE_PREFIX"
+   local version = smokecheck.env "NUMLU_TEST_VERSION"
+   local backend = smokecheck.env "NUMLU_TEST_BACKEND"
+   local cmod = found("numlu", package.cpath,
+                      prefix .. "/lib/lua/5.5/numlu" .. suffix)
+   local lmod = found("numlu.testing", package.path,
+                      prefix .. "/share/lua/5.5/numlu/testing.lua")
+
+   local numlu = req "numlu"
+   if numlu._VERSION ~= version then
+      fail("numlu._VERSION is %q, expected %q", tostring(numlu._VERSION),
+           version)
+   end
+   if numlu._BACKEND ~= backend then
+      fail("numlu._BACKEND is %q, expected %q (the oneMKL found when "
+              .. "configuring)", tostring(numlu._BACKEND), backend)
+   end
+
+   -- numlu loaded lcomplex (bind-lcomplex, #247)
+   local lcomplex = package.loaded.lcomplex
+   if type(lcomplex) ~= "table" or numlu.complex ~= lcomplex then
+      fail("numlu.complex is not the module lcomplex")
+   end
+   local lpath = package.searchpath("lcomplex", package.cpath)
+
+   -- a float64 array and a complex128 array with lcomplex values
+   local A = numlu.full(2, 3, 0.5)
+   if A.dtype ~= "float64" or #A ~= 6 or A[6] ~= 0.5 then
+      fail("numlu.full(2, 3, 0.5) is wrong")
+   end
+   local Z = numlu.array{lcomplex.cmplx(1.5, -2), 3}
+   local z1, z2 = Z[1], Z[2]
+   if Z.dtype ~= "complex128" or getmetatable(z1) ~= lcomplex
+      or z1:real() ~= 1.5 or z1:imag() ~= -2 or z2:real() ~= 3
+      or z2:imag() ~= 0 then
+      fail("numlu.array{cmplx(1.5, -2), 3} is wrong")
+   end
+   A:free()
+   Z:free()
+
+   return numlu, {
+      "numlu          " .. cmod,
+      "numlu.testing  " .. lmod,
+      "lcomplex       " .. tostring(lpath),
+      "_VERSION       " .. numlu._VERSION,
+      "_BACKEND       " .. numlu._BACKEND,
+   }
+end
+
+return smokecheck
