@@ -120,7 +120,10 @@ views; a view costs only its small header.
 as it is received. An array that `linda:set` overwrites, and one that stays
 in the Linda after `linda:get`, is freed only by the collector of the
 Linda's keeper state; with many large arrays there use
-`lanes.configure{keepers_gc_threshold = 0}`.
+`lanes.configure{keepers_gc_threshold = 0}`. That runs a step of the
+keeper's collector after every Linda operation, so the copy that the last
+`set` dropped may wait for a few more operations; `linda:collectgarbage()`
+frees it at once.
 
 MKL's work memory of a thread is freed when the thread of a lane ends; a
 script has nothing to do for it.

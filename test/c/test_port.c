@@ -9,7 +9,8 @@
 ** test_port.c - tests of the portability layer (port-header): checked
 ** arithmetic, the 128-bit product, NL_PI, the floating-point pragma,
 ** atomics, nl_alloc with accounting, low-memory callback and test switch,
-** the once function, the thread-exit hook and entropy. Pinning and
+** the once function, the thread-exit hook, entropy and the memory of the
+** process (test only). Pinning and
 ** NL_EXPORT are tested in test_port_pin.c, the #error on fast-math by
 ** the compile tests in CMakeLists.txt.
 */
@@ -589,6 +590,32 @@ static void testEntropy(void) {
   NL_CHECK_I64(equal, ==, 0);
 }
 
+/* nl_testProcessMemory (test-lanes, #255): positive values, and 64 MB
+   that are written grow both by at least 48 MB */
+static void testProcessMemory(void) {
+#if defined(NL_TEST_HOOKS)
+  enum { SIZE = 64 << 20 };
+  int64_t res0, priv0, res1, priv1;
+  unsigned char *p;
+  NL_CHECK(nl_testProcessMemory(&res0, &priv0) == 1);
+  NL_CHECK_I64(res0, >, 0);
+  NL_CHECK_I64(priv0, >, 0);
+  NL_CHECK_I64(priv0, <=, res0);
+  p = nl_alloc(SIZE, NULL);
+  NL_CHECK(p != NULL);
+  if (p == NULL)
+    return;
+  memset(p, 1, SIZE);
+  NL_CHECK(nl_testProcessMemory(&res1, &priv1) == 1);
+  NL_CHECK_I64(res1 - res0, >=, 48 << 20);
+  NL_CHECK_I64(priv1 - priv0, >=, 48 << 20);
+  NL_CHECK_I64(p[SIZE - 1], ==, 1);
+  nl_free(p, SIZE);
+#else
+  NL_CHECK_MSG(0, "NL_TEST_HOOKS is not defined in a build with tests");
+#endif
+}
+
 int main(void) {
   NL_RUN(testOverflow);
   NL_RUN(testUmul128);
@@ -600,5 +627,6 @@ int main(void) {
   NL_RUN(testOnce);
   NL_RUN(testThreadHook);
   NL_RUN(testEntropy);
+  NL_RUN(testProcessMemory);
   return nlt_finish();
 }

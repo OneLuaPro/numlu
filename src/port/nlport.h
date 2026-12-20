@@ -253,6 +253,15 @@ void nl_memResetPeaks(void);
    after the low-memory callback is an attempt of its own, so a callback
    that calls nl_testFailAlloc(1) makes the whole nl_alloc fail. */
 void nl_testFailAlloc(int64_t n);
+
+/* Test-only, compiled only with NUMLU_BUILD_TESTS (task test-lanes,
+   design #255): the memory of the whole process in bytes, *resident the
+   physical memory it uses (VmRSS of /proc/self/status, WorkingSetSize on
+   Windows) and *privateBytes the memory only it can use (RssAnon,
+   PrivateUsage), for the tests that check that a long loop does not
+   make the process grow. Returns 1, or 0 if the system does not tell;
+   then both are -1. */
+int nl_testProcessMemory(int64_t *resident, int64_t *privateBytes);
 #endif
 
 /* ---- Once function (design section 6, #233; G65) ------------------------

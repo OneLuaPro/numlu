@@ -145,6 +145,19 @@ if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   # whose numlu.__testuse holds an operand as a reduction will
   numlu_busted_test(test_busted_received "${proc}/received_spec.lua"
     "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+  # Long loops through lanes and Lindas (test-lanes, design #255) against
+  # the test copy, whose numlu.__testprocess reads the memory of the
+  # process; label "long" (ctest -LE long leaves it out). Under ASan the
+  # spec only prints the memory of the process and leaves out the test
+  # that leaks on purpose, so it gets the list of sanitizers, with commas,
+  # because ENVIRONMENT is a list.
+  numlu_busted_test(test_busted_lanes_long "${proc}/lanes_long_spec.lua"
+    "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+  list(JOIN NUMLU_SANITIZE "," sanitizers)
+  set_tests_properties(test_busted_lanes_long PROPERTIES LABELS "lua;long"
+    TIMEOUT 900)
+  set_property(TEST test_busted_lanes_long APPEND PROPERTY ENVIRONMENT
+    "NUMLU_TEST_SANITIZE=${sanitizers}")
 endif()
 
 # luacheck over the Lua files of the repository (G29, design #164,

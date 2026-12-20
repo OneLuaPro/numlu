@@ -357,6 +357,21 @@ static int l_testinternal(lua_State *L) {
   return 1;
 }
 
+/* numlu.__testprocess(), only in the test copy: the memory of the
+   process, {resident = bytes, private = bytes} (nl_testProcessMemory),
+   for the long loops of test/lua/process/lanes_long_spec.lua (task
+   test-lanes, #255); raises if the system does not tell */
+static int l_testprocess(lua_State *L) {
+  int64_t resident, priv;
+  if (!nl_testProcessMemory(&resident, &priv))
+    return luaL_error(L, "numlu.__testprocess: the system does not tell "
+                      "the memory of the process");
+  lua_createtable(L, 0, 2);
+  setInteger(L, "resident", resident);
+  setInteger(L, "private", priv);
+  return 1;
+}
+
 /* numlu.__testfailalloc(n), only in the test copy of the module
    (src/binding/CMakeLists.txt): the n-th allocation attempt of nl_alloc
    from now on fails once (nl_testFailAlloc, design #199); 0 switches it
@@ -373,6 +388,7 @@ const luaL_Reg lnl_callFuncs[] = {
 #if defined(LNL_TEST_HOOKS)
   {"__testfailalloc", l_testfailalloc},
   {"__testinternal", l_testinternal},
+  {"__testprocess", l_testprocess},
   {"__testuse", l_testuse},
 #endif
   {NULL, NULL}

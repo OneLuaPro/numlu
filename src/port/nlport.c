@@ -7,19 +7,28 @@
 
 /*
 ** nlport.c - the portability layer: allocation, once function,
-** thread-exit hook, entropy (see nlport.h). Pinning is in nlpin.c, the
-** one file that needs _GNU_SOURCE on Linux.
+** thread-exit hook, entropy and, in a build with tests, the memory of
+** the process (see nlport.h). Pinning is in nlpin.c, the one file that
+** needs _GNU_SOURCE on Linux.
 */
 
 #include "nlport.h"
 
 #include <stdlib.h>
+#if defined(NL_TEST_HOOKS)
+#include <stdio.h>                /* /proc/self/status */
+#include <string.h>
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>               /* BCryptGenRandom: bcrypt.lib */
 #include <malloc.h>               /* _aligned_malloc */
+#if defined(NL_TEST_HOOKS)
+#define PSAPI_VERSION 2           /* K32GetProcessMemoryInfo: kernel32 */
+#include <psapi.h>
+#endif
 #else
 #include <errno.h>
 #include <sys/random.h>           /* getrandom: glibc 2.25 */
@@ -250,3 +259,51 @@ int nl_entropy(void *buf, size_t size) {
   }
   return 1;
 }
+
+/* ---- Memory of the process (test only) --------------------------------- */
+
+#if defined(NL_TEST_HOOKS)
+#if !defined(_WIN32)
+/* The value of the line "<key>:" of /proc/self/status (kB) in bytes, or
+   -1 */
+static int64_t statusBytes(const char *text, const char *key) {
+  size_t len = strlen(key);
+  const char *p = text;
+  while ((p = strstr(p, key)) != NULL) {
+    if ((p == text || p[-1] == '\n') && p[len] == ':')
+      return (int64_t)strtoll(p + len + 1, NULL, 10) * 1024;
+    p += len;
+  }
+  return -1;
+}
+#endif
+
+int nl_testProcessMemory(int64_t *resident, int64_t *privateBytes) {
+#if defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS_EX pmc;
+  memset(&pmc, 0, sizeof pmc);
+  pmc.cb = sizeof pmc;
+  if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+                              (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof pmc)) {
+    *resident = (int64_t)pmc.WorkingSetSize;
+    *privateBytes = (int64_t)pmc.PrivateUsage;
+    return 1;
+  }
+#else
+  char text[8192];
+  FILE *f = fopen("/proc/self/status", "r");
+  if (f != NULL) {
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    *resident = statusBytes(text, "VmRSS");
+    *privateBytes = statusBytes(text, "RssAnon");
+    if (*resident >= 0 && *privateBytes >= 0)
+      return 1;
+  }
+#endif
+  *resident = -1;
+  *privateBytes = -1;
+  return 0;
+}
+#endif
