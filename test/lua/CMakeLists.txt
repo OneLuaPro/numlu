@@ -188,4 +188,25 @@ if(NOT WIN32)
       -P "${PROJECT_SOURCE_DIR}/test/c/check_exports.cmake")
   set_tests_properties(test_module_exports PROPERTIES LABELS lua
     TIMEOUT 120)
+
+  # numlu.so needs only the C library (test-linux, design #257): oneMKL
+  # and icx's own libraries are linked statically (#213), Lua's functions
+  # come from the interpreter, no search path is built in, and -z nodelete
+  # is set (G34). With NUMLU_SANITIZE gcc adds its runtimes (clang links
+  # them into the executable, which the Lua tests preload).
+  string(REPLACE "_" "-" loader "ld-linux-${CMAKE_SYSTEM_PROCESSOR}")
+  set(NUMLU_MODULE_NEEDED libc libm libdl libpthread librt ${loader})
+  set(rt_address libasan)
+  set(rt_undefined libubsan)
+  set(rt_thread libtsan)
+  foreach(san IN LISTS NUMLU_SANITIZE)
+    list(APPEND NUMLU_MODULE_NEEDED ${rt_${san}})
+  endforeach()
+  list(JOIN NUMLU_MODULE_NEEDED "," NUMLU_MODULE_NEEDED)
+  add_test(NAME test_module_needed
+    COMMAND "${CMAKE_COMMAND}" "-DREADELF=${CMAKE_READELF}"
+      "-DMODULE=$<TARGET_FILE:numlu>" "-DALLOWED=${NUMLU_MODULE_NEEDED}"
+      -P "${PROJECT_SOURCE_DIR}/test/c/check_needed.cmake")
+  set_tests_properties(test_module_needed PROPERTIES LABELS lua
+    TIMEOUT 120)
 endif()

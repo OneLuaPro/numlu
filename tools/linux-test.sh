@@ -4,24 +4,30 @@
 # SPDX-License-Identifier: MIT
 # See LICENSE for the full text.
 #
-# The C tests on the Linux test stand under the sanitizers (PLAN.md task
-# test-linux-core; design section 15, #69, #168, #243).
+# The whole library on the Linux test stand under the sanitizers: C tests,
+# busted suite, installation and smoke tests (PLAN.md tasks
+# test-linux-core and test-linux; design section 15, #69, #168, #243,
+# #257).
 #
 # Usage: sh tools/linux-test.sh [-j <jobs>] [-r <n>] <root> <work> [<build>...]
 #
 # <root> is the root of tools/linux-deps.sh (Lua, oneMKL, CMake, Ninja);
-# <work> receives one build directory and one log per build and must lie
-# outside the repository. The builds, all with NUMLU_BUILD_TESTS,
-# NUMLU_WERROR and NUMLU_BUILD_DOC (design #250):
+# <work> receives per build a build directory, a log and a copy of
+# <root>/prefix as install prefix, and must lie outside the repository.
+# The builds, all with NUMLU_BUILD_TESTS, NUMLU_SMOKE_TEST, NUMLU_WERROR
+# and NUMLU_BUILD_DOC (design #250, #257):
 #
 #   gcc, clang               Release, as on Windows
 #   gcc-asan, clang-asan     Debug (assertions on),
 #                            NUMLU_SANITIZE=address;undefined
 #   gcc-tsan, clang-tsan     RelWithDebInfo, NUMLU_SANITIZE=thread
 #
-# Without <build> all six run, one after another: configure, build,
-# ctest. An existing build directory is built again incrementally; remove
-# <work> for fresh builds. -j sets the number of tests that ctest runs at
+# Without <build> all six run, one after another: copy the prefix,
+# configure, build, install into the copy, ctest (all tests, the smoke
+# tests against the installation in the copy included). The copy is made
+# afresh in every run, so <root>/prefix stays as linux-deps.sh left it;
+# an existing build directory is built again incrementally; remove <work>
+# for fresh builds. -j sets the number of tests that ctest runs at
 # the same time (default: the number of processors), -r <n> runs every
 # test up to n times until it fails (races under TSan). Prints one line
 # per build and exits with 0 only if every build passed every test; a
@@ -120,15 +126,25 @@ for b in $BUILDS; do
     esac
     dir=$WORK/$b
     log=$WORK/$b.log
+    prefix=$WORK/$b.prefix
     start=$(date +%s)
     step=
-    if ! cmake -C "$ROOT/numlu-linux.cmake" -S "$REPO" -B "$dir" \
+    # the smoke tests need numlu installed next to the interpreter, lanes
+    # and busted; the copy keeps the test stand free of numlu
+    if ! { rm -rf "$prefix" && cp -R "$ROOT/prefix" "$prefix"; } \
+            >"$log" 2>&1; then
+        step="copy of the prefix"
+    elif ! cmake -C "$ROOT/numlu-linux.cmake" -S "$REPO" -B "$dir" \
             -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE="$type" \
+            -DCMAKE_INSTALL_PREFIX="$prefix" \
             -DNUMLU_SANITIZE="$san" -DNUMLU_BUILD_TESTS=ON \
-            -DNUMLU_WERROR=ON -DNUMLU_BUILD_DOC=ON >"$log" 2>&1; then
+            -DNUMLU_SMOKE_TEST=ON -DNUMLU_WERROR=ON \
+            -DNUMLU_BUILD_DOC=ON >>"$log" 2>&1; then
         step=configure
     elif ! cmake --build "$dir" >>"$log" 2>&1; then
         step=build
+    elif ! cmake --install "$dir" >>"$log" 2>&1; then
+        step=install
     elif ! ctest --test-dir "$dir" --output-on-failure \
             --parallel "$JOBS" --repeat "until-fail:$REPEAT" \
             >>"$log" 2>&1; then
