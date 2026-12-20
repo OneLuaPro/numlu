@@ -1,0 +1,213 @@
+# numlu - N-D arrays for Lua
+# Copyright (c) 2026 The OneLuaPro project authors
+# SPDX-License-Identifier: MIT
+# See LICENSE for the full text.
+
+"""Reference data of numlu's tests (task test-lua; design section 15,
+#40, #175, #249).
+
+Writes the .npy files under test/data with NumPy and SciPy in the
+versions of test/data/requirements.txt, and test/data/manifest.txt with
+those versions and the SHA-256 and size of every file it wrote; the CTest
+test test_reference_data compares the files with the manifest, so a file
+that was changed by hand or by line-ending conversion fails there. Runs
+on the Linux test stand (Python venv of tools/linux-deps.sh); Windows
+needs no Python, the files are in the repository.
+
+    python test/data/gen_reference.py           write the files
+    python test/data/gen_reference.py --check   write them into a
+        temporary directory and compare with the repository
+
+Each group of files is one function below, registered in GROUPS; a
+later task adds its group in the same patch as its tests. Values that
+the tests also write out (in Lua) are noted in the docstrings.
+"""
+
+import argparse
+import filecmp
+import hashlib
+import os
+import sys
+import tempfile
+
+import numpy as np
+import scipy
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REQUIREMENTS = os.path.join(HERE, "requirements.txt")
+
+
+WRITTEN = []
+
+
+def save(path, a, version=None):
+    """np.save, or a given format version of the .npy file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    WRITTEN.append(path)
+    if version is None:
+        np.save(path, a, allow_pickle=False)
+    else:
+        with open(path, "wb") as f:
+            np.lib.format.write_array(f, a, version=version,
+                                      allow_pickle=False)
+
+
+# ----------------------------------------------------------------------
+# npy/: the files of the reader test/lua/npy.lua (npy_spec.lua)
+
+NAN = float("nan")
+INF = float("inf")
+
+# 1-D files with the edge values of every dtype; npy_spec.lua writes the
+# same values out
+EDGE_VALUES = {
+    "bool": [True, False, True, True],
+    "int8": [-128, -1, 0, 1, 127],
+    "uint8": [0, 1, 128, 255],
+    "int16": [-32768, -1, 0, 1, 32767],
+    "uint16": [0, 1, 32768, 65535],
+    "int32": [-2**31, -1, 0, 1, 2**31 - 1],
+    "uint32": [0, 1, 2**31, 2**32 - 1],
+    "int64": [-2**63, -1, 0, 1, 2**63 - 1],
+    "uint64": [0, 1, 2**63 - 1],
+    "float32": [0.0, -0.0, 1.5, -2.25, 0.1, INF, -INF, NAN, 2.0**-149,
+                (2 - 2.0**-23) * 2.0**127],
+    "float64": [0.0, -0.0, 1.5, -2.25, 0.1, INF, -INF, NAN, 2.0**-1074,
+                1.7976931348623157e308],
+    "complex64": [complex(1.5, -2.25), complex(-0.0, INF),
+                  complex(NAN, 0.5)],
+    "complex128": [complex(1.5, -2.25), complex(-0.0, INF),
+                   complex(NAN, 0.1), complex(0.0, -0.0)],
+}
+
+
+def grid(shape):
+    """a[i, j, ...] = sum of (index + 1) * 10^(ndim - 1 - axis), so
+    a[1, 2, 3] (1-based) of a 2x3x4 array is 123."""
+    a = np.zeros(shape)
+    for idx in np.ndindex(*shape):
+        a[idx] = sum((i + 1) * 10**(len(shape) - 1 - k)
+                     for k, i in enumerate(idx))
+    return a
+
+
+def npy_files(out):
+    """The reader's test files: every dtype in both byte orders, C and
+    Fortran order, 0-D and empty, format versions 2.0 and 3.0, and the
+    files it must refuse."""
+    d = os.path.join(out, "npy")
+    for name, values in EDGE_VALUES.items():
+        a = np.array(values, dtype=name)
+        save(os.path.join(d, name + "_le.npy"),
+             a.astype(a.dtype.newbyteorder("<")))
+        if a.dtype.itemsize > 1:
+            save(os.path.join(d, name + "_be.npy"),
+                 a.astype(a.dtype.newbyteorder(">")))
+    # uint64 above the largest int64: refused at element 2
+    save(os.path.join(d, "uint64_big.npy"),
+         np.array([0, 2**63], dtype="<u8"))
+
+    # orders: float64 2x3x4 in C and Fortran order, int16 2x3 in Fortran
+    # order, complex128 3x2 in C order and big-endian (value
+    # (i + 1) + (j + 1)i)
+    g = grid((2, 3, 4))
+    save(os.path.join(d, "float64_c_2x3x4.npy"), np.ascontiguousarray(g))
+    save(os.path.join(d, "float64_f_2x3x4.npy"), np.asfortranarray(g))
+    save(os.path.join(d, "int16_f_2x3.npy"),
+         np.asfortranarray(grid((2, 3)).astype("<i2")))
+    z = np.array([[complex(i + 1, j + 1) for j in range(2)]
+                  for i in range(3)], dtype=">c16")
+    save(os.path.join(d, "complex128_c_3x2_be.npy"), z)
+
+    # 0-D (np.save of a scalar), empty, format versions 2.0 and 3.0
+    save(os.path.join(d, "float64_0d.npy"), np.float64(2.5))
+    save(os.path.join(d, "float64_0x3.npy"), np.zeros((0, 3)))
+    save(os.path.join(d, "float64_v2.npy"), np.array([1.0, 2.0]),
+         version=(2, 0))
+    save(os.path.join(d, "float64_v3.npy"), np.array([1.0, 2.0]),
+         version=(3, 0))
+
+    # refused: float16, a structured dtype, a string dtype
+    save(os.path.join(d, "float16.npy"), np.array([1.0], dtype="<f2"))
+    save(os.path.join(d, "structured.npy"),
+         np.zeros(2, dtype=[("x", "<f8"), ("y", "<i4")]))
+    save(os.path.join(d, "unicode.npy"), np.array(["abc"], dtype="<U3"))
+
+
+GROUPS = [npy_files]
+
+
+# ----------------------------------------------------------------------
+
+def pinned_versions():
+    """The versions of requirements.txt as {name: version}."""
+    pins = {}
+    with open(REQUIREMENTS) as f:
+        for line in f:
+            line = line.split("#")[0].strip()
+            if line:
+                name, version = line.split("==")
+                pins[name.strip().lower()] = version.strip()
+    return pins
+
+
+def generate(out):
+    """Write every group and the manifest into out; returns the list of
+    files relative to out."""
+    del WRITTEN[:]
+    for group in GROUPS:
+        group(out)
+    files = sorted(os.path.relpath(f, out).replace(os.sep, "/")
+                   for f in WRITTEN)
+    if len(set(files)) != len(files):
+        sys.exit("gen_reference.py: a file is written twice")
+    lines = [
+        "# Written by test/data/gen_reference.py - do not edit.",
+        "# The versions the reference data were generated with:",
+        "numpy " + np.__version__,
+        "scipy " + scipy.__version__,
+        "# SHA-256, size in bytes and path (relative to test/data) of",
+        "# every generated file:",
+    ]
+    for rel in files:
+        with open(os.path.join(out, rel), "rb") as f:
+            data = f.read()
+        lines.append("%s %d %s" % (hashlib.sha256(data).hexdigest(),
+                                   len(data), rel))
+    with open(os.path.join(out, "manifest.txt"), "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return files + ["manifest.txt"]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--check", action="store_true",
+                   help="compare with the files in the repository")
+    args = p.parse_args()
+
+    pins = pinned_versions()
+    used = {"numpy": np.__version__, "scipy": scipy.__version__}
+    for name, version in used.items():
+        if pins.get(name) != version:
+            sys.exit("gen_reference.py: %s %s, but requirements.txt pins "
+                     "%s; use the venv of tools/linux-deps.sh"
+                     % (name, version, pins.get(name)))
+
+    if not args.check:
+        files = generate(HERE)
+        print("gen_reference.py: %d files written" % len(files))
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        files = generate(tmp)
+        bad = [f for f in files
+               if not os.path.exists(os.path.join(HERE, f))
+               or not filecmp.cmp(os.path.join(tmp, f),
+                                  os.path.join(HERE, f), shallow=False)]
+    if bad:
+        sys.exit("gen_reference.py: differs from the repository:\n  "
+                 + "\n  ".join(bad))
+    print("gen_reference.py: %d files as in the repository" % len(files))
+
+
+if __name__ == "__main__":
+    main()

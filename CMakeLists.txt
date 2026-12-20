@@ -14,8 +14,9 @@
 # test-c on; the portability layer in src/port/ from port-header on; the
 # kernel generator in tools/ from gen-base on; the sanitizers of the Linux
 # test stand from test-linux-core on; the backend in src/backend/ from
-# be-base on; the install rules from build-install on (see PLAN.md and
-# doc/DESIGN.md, sections 4, 14 and 15).
+# be-base on; the install rules from build-install on; the busted tests
+# and luacheck from test-lua on (see PLAN.md and doc/DESIGN.md, sections
+# 4, 14 and 15).
 #
 # Out-of-source build (oneMKL through the oneAPI environment or MKL_DIR,
 # Lua and the tools as in the section "Lua and tools" below):
@@ -350,10 +351,10 @@ endif()
 # Never programs from PATH. Lua 5.5 (headers, on Windows the import library
 # liblua.lib, and the interpreter for the kernel generator) comes from
 # LUA_HINTS; in the superbuild that is ONELUAPRO_BUILDROOT, where only Lua
-# lies. ldoc, luacheck, busted and the interpreter of the checks of the
-# module, of the smoke test and of the validation programs come from
-# CMAKE_INSTALL_PREFIX/bin; in the superbuild that is ONELUAPRO_PREFIX,
-# where those packages are installed, lcomplex and lanes among them.
+# lies. ldoc, luacheck, busted and the interpreter of the smoke test and
+# of the validation programs come from CMAKE_INSTALL_PREFIX/bin; in the
+# superbuild that is ONELUAPRO_PREFIX, where those packages are
+# installed, lcomplex and lanes among them.
 # Every search looks only in that one directory and runs anew on each
 # configure, so a changed LUA_HINTS or CMAKE_INSTALL_PREFIX takes effect in
 # an existing build directory.
@@ -450,10 +451,14 @@ if(NUMLU_BUILD_DOC)
 endif()
 if(NUMLU_BUILD_TESTS)
   numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_BUILD_TESTS)
+  # busted runs the specs with the Lua of the install prefix, where
+  # lcomplex and lanes are installed (test/lua/CMakeLists.txt, design
+  # #247, #249)
   numlu_need_tool(LUACHECK_EXECUTABLE luacheck NUMLU_BUILD_TESTS)
-  # The checks of the module run where lcomplex and lanes are installed
-  # (test/lua/CMakeLists.txt, design #247)
-  numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_BUILD_TESTS)
+  # under the sanitizers that Lua runs busted's launcher itself
+  if(NUMLU_SANITIZE)
+    numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SANITIZE)
+  endif()
 endif()
 if(NUMLU_SMOKE_TEST)
   numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SMOKE_TEST)
@@ -572,26 +577,30 @@ add_subdirectory(src/binding)
 # ------------------------------------------------------------------------------
 # The layout of the OneLuaPro prefix, relative to CMAKE_INSTALL_PREFIX
 # (by default the Lua prefix, see "Lua and tools"): the module goes where
-# the interpreter's default package.cpath looks, <prefix>/lib/lua/5.5.
-# Only the module numlu is installed; the static libraries of the layers,
-# the test copy of the module and the validation programs are not. The
-# later tasks add their files here: share/lua/5.5/numlu/testing.lua
-# (test-lua), include/numlu.h (capi-base), share/doc/numlu/ (doc-base,
+# the interpreter's default package.cpath looks, <prefix>/lib/lua/5.5,
+# and numlu/testing.lua, the only Lua file, where its package.path looks,
+# <prefix>/share/lua/5.5 (test-lua, #249). Only these are installed; the
+# static libraries of the layers, the test copy of the module and the
+# validation programs are not. The later tasks add their files here:
+# include/numlu.h (capi-base), share/doc/numlu/ (doc-base,
 # pkg-licenses), each with its path in the list of the test test_install
 # (test/lua/CMakeLists.txt, G78).
 #   cmake --install <build> [--prefix <prefix>]
 set(NUMLU_INSTALL_CMOD "lib/lua/5.5")
+set(NUMLU_INSTALL_LMOD "share/lua/5.5")
 # A MODULE library is installed as LIBRARY on every platform, numlu.dll
 # included; it has no import library
 install(TARGETS numlu LIBRARY DESTINATION ${NUMLU_INSTALL_CMOD})
+install(FILES lua/numlu/testing.lua
+  DESTINATION ${NUMLU_INSTALL_LMOD}/numlu)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
 # ------------------------------------------------------------------------------
 # NUMLU_BUILD_TESTS builds the C tests in test/c/ and registers them with
-# CTest (task test-c), and the checks of the module in test/lua/ (from
-# bind-module on, the check of the installation from build-install on);
-# the busted tests and luacheck follow with test-lua.
+# CTest (task test-c), and the Lua-side tests in test/lua/: the busted
+# specs, luacheck and the check of the reference data (test-lua), the
+# check of the installation (build-install).
 #   ctest --test-dir <build> --output-on-failure
 if(NUMLU_BUILD_TESTS)
   enable_testing()

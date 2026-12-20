@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository; build base (G53); Linux test stand (G54); validation programs (G55); backend as a static library (G56); API promise and example scripts (G57); data of the example scripts (G58); exported functions as thin wrappers (G59); defects in dependencies (G60); the kernel generator (G61); MKL buffers of ended threads (G62); the floating-point switches and MXCSR (G63); the VML mode constant (G64); the once function (G65); the C test framework (G66); the portability layer (G67); numbers and text (G68); dtypes and complex arithmetic (G69); buffers and status codes (G70); array headers (G71); the strided iterator (G72); the generated kernels (G73); C tests under the sanitizers (G74); the base of the backend (G75); the module table (G76); lcomplex values (G77); install rules (G78) |
+| Status | Interview, reviews 1 to 7 and their checks worked in (G1–G41); translated from the German working draft (G42); review 8 (G43); language polish (G44); review 9 (G45, G46); review 10 (G47, G48); review 11 (G49, G50); review 12 (G51); review 13 (G52). The review phase is closed (design section 17); from `repo-skeleton` on these guidelines live in the repository; build base (G53); Linux test stand (G54); validation programs (G55); backend as a static library (G56); API promise and example scripts (G57); data of the example scripts (G58); exported functions as thin wrappers (G59); defects in dependencies (G60); the kernel generator (G61); MKL buffers of ended threads (G62); the floating-point switches and MXCSR (G63); the VML mode constant (G64); the once function (G65); the C test framework (G66); the portability layer (G67); numbers and text (G68); dtypes and complex arithmetic (G69); buffers and status codes (G70); array headers (G71); the strided iterator (G72); the generated kernels (G73); C tests under the sanitizers (G74); the base of the backend (G75); the module table (G76); lcomplex values (G77); install rules (G78); busted specs and reference data (G79) |
 | Date | 2026-12-19 |
 | Related | [doc/DESIGN.md](doc/DESIGN.md) (architecture and decision log), [doc/API.md](doc/API.md) (API catalog), [PLAN.md](PLAN.md) (implementation plan) |
 
@@ -98,6 +98,7 @@ Every rule states its rationale and, where useful, the rejected alternative.
 - **luacheck** with `.luacheckrc` in the repository checks `numlu/testing.lua`, tests and generator (there is no Lua layer, design #87). numlu finds luacheck under `${CMAKE_INSTALL_PREFIX}/bin` (not through `LUA_HINTS`, which in the superbuild holds only Lua; design #88) and runs it as a CTest test only with `NUMLU_BUILD_TESTS`, not in the smoke test of the superbuild (design #112). A clean run is mandatory before every tag.
 - **Kernel generator** (G61, design #229): the output depends only on the table, so that it has the same bytes on every system and in every run: no `pairs()` where order reaches the output (Lua seeds its hash order per process), numbers only as decimal integers (`%a` prints differently in the C runtimes), files opened with `"wb"`, no paths, dates or versions in the text. Every file is computed in memory first and written only when its content changed, the stamp last; helper modules are loaded by path with `loadfile` and named in the depfile; errors in `kernels.lua` are reported as `<path>:<line>: <message>` with the whole path (Emacs' compilation mode jumps there; Lua cuts chunk names to 60 characters, so the generator loads the table under the chunk name `kernels.lua` and puts the path back in front of Lua's messages), and every generated kernel carries a comment `/* kernels.lua:<line>: … */`; the generator refuses a generated line over 80 columns, with a tab or with a trailing blank (design #242). `kernels.lua` runs in an environment that holds only its declarations; it names them for luacheck with `-- luacheck: read globals …`.
 - **luacheck and Lua 5.5:** luacheck 1.2.0 from luarocks crashes at start under Lua 5.5; the fork OneLuaPro/luacheck is used (on Linux through `tools/linux-deps.sh`). Its parser does not know the new syntax yet, so Lua sources in the repository use no `global` declarations and no named varargs (`...args`) until luacheck reads them. `.luacheckrc` sets `std = "lua55"`. (G37)
+- **busted specs** (design #249): a Lua-side test is a spec `test/lua/<topic>_spec.lua` of the main suite, which runs in one busted process and again against the installation; a spec that needs a process in which numlu was never loaded, the test copy of the module or stand-ins for lcomplex goes into `test/lua/process/` and gets its own line `numlu_busted_test(...)` in `test/lua/CMakeLists.txt`. Every spec starts with `require "nlspec"`, which puts the module under test and `numlu/testing.lua` first on the paths; nothing else chooses paths. A function that runs in a lane is made with `load(code, name, "t", _G)`: a function of a spec file has busted's environment as `_ENV`, which lanes cannot copy into the lane. luacheck knows busted's globals only in files named `*_spec.lua` under `test/lua/` (`.luacheckrc`), and the CTest test runs it in the source directory, because with `--config` the patterns of `files[...]` count from the current directory. Reference data come only from `test/data/gen_reference.py` (one function per group of files, added in the patch of the tests that read them) together with `test/data/manifest.txt`, never by hand; `test_reference_data` fails on any other byte. (G79)
 
 ## 6. Comments and documentation
 
@@ -153,15 +154,19 @@ numlu/
   tools/gen_kernels.lua    generator + kernels.lua (table), gen_dtypes.lua (dtypes),
                            gen_kernels.cmake (the CMake rule)
   tools/linux-deps.sh      dependencies of the Linux build (task build-linux)
-  tools/linux-test.sh      C tests on Linux under the sanitizers (test-linux-core)
-  test/lua/*_spec.lua      busted
-  test/lua/test_module.lua checks of the module table and of lcomplex until test-lua
-                           (bind-module, bind-lcomplex)
+  tools/linux-test.sh      the tests on Linux under the sanitizers (test-linux-core)
+  test/lua/*_spec.lua      busted, the main suite: one process, also against the
+                           installation (test-lua)
+  test/lua/process/        busted specs that need a process of their own
+  test/lua/nlspec.lua      the module under test for the specs (environment of CTest)
+  test/lua/npy.lua         reader of .npy files in plain Lua
   test/lua/check_install.cmake
                            check of the installation (build-install)
+  test/lua/check_data.cmake
+                           check of test/data against its manifest (test-lua)
   test/c/                  CTest for the core (framework nltest.h)
   test/data/               NumPy reference data (.npy) + gen_reference.py,
-                           requirements.txt, manifest of the versions
+                           requirements.txt, manifest.txt (versions, SHA-256)
   test/data/mat/           MAT test files from SciPy + LICENSE-scipy.txt
   validation/              phase-0 test programs (regression tests from val-port on),
                            built with NUMLU_BUILD_VALIDATION, run targets val-*
@@ -283,3 +288,4 @@ numlu/
 | G76 | 2026-12-19 | The module table | Functions of the core in `coreFuncs` of `lnlmodule.c`, of a submodule in `lnl_<sub>Funcs` of `lnl<sub>.c` with its `luaopen_numlu_<sub>`; the module tables are strict, so C code adds fields after `luaopen_numlu` only with `lua_rawset` and reads fields that may be missing with `lua_rawget`; every "did you mean" through `lnlhint.h` (task `bind-module`, design #246) |
 | G77 | 2026-12-19 | lcomplex values | The binding makes and reads lcomplex values only through `lnl_pushComplex` and `lnl_toComplex` of `lnlcomplex.h`; no other file names the metatable `"complex number"`, tests it or casts the memory of a value (task `bind-lcomplex`, design #247) |
 | G78 | 2026-12-19 | Install rules | Every installed file has its `install()` rule in the section "Installation" of the top-level `CMakeLists.txt` and its path in `NUMLU_INSTALLED_FILES` of `test/lua/CMakeLists.txt` (test `test_install`), both in the same patch; only the module and the files of design section 4 are installed (task `build-install`, design #248) |
+| G79 | 2026-12-19 | busted specs and reference data | Main suite `test/lua/*_spec.lua` in one busted process (also against the installation), `test/lua/process/` one spec per process; every spec starts with `require "nlspec"`; lane functions through `load` with `_G`; reference data only from `gen_reference.py` with `manifest.txt`, checked by `test_reference_data` (task `test-lua`, design #249) |

@@ -6,3 +6,6 @@
 -- luacheck configuration (CONTRIBUTING.md, section 5). Needs the fork
 -- OneLuaPro/luacheck: luacheck 1.2.0 does not start under Lua 5.5.
 std = "lua55"
+
+-- the busted specs know busted's globals (describe, it, assert, ...)
+files["test/lua/**/*_spec.lua"] = {std = "+busted"}
