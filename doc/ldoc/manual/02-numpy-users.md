@@ -165,6 +165,16 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   operand is a row on the left and a column on the right.
 - **There are no 0-D arrays**: a reduction over all elements returns a Lua
   value (`A:sum()` is a number, `M:any()` a Boolean).
+- **A Lua table is not an array**: where NumPy takes a list, numlu wants
+  `numlu.array{...}`. A table of numbers where an array or the options
+  table may stand is an error that ends with `use numlu.array{...}`. Lua
+  tables are taken only as indices of `take` and
+  `put`, as the list of `concat` and `stack`, as a shape and as the
+  quantiles of `stats.quantile`.
+- **`dtype` is a name**: `{dtype = "float64"}`, not `np.float64` or
+  `float`; `"double"`, `"float"`, `"single"`, `"int"` and `"complex"` are
+  an error that names the dtype of numlu (`float64`, `float32`, `int64`,
+  `complex128`).
 
 ### Names and attributes
 

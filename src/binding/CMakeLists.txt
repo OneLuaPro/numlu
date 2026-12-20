@@ -5,7 +5,7 @@
 
 # ------------------------------------------------------------------------------
 # numlu - the Lua module numlu.dll / numlu.so (design sections 4 and 14,
-# #58, #223, #246, #247; CONTRIBUTING.md, section 7; G34, G56, G59)
+# #58, #223, #246, #247, #251; CONTRIBUTING.md, section 7; G34, G56, G59)
 # ------------------------------------------------------------------------------
 # The binding on numlu::layer_binding (Lua, no MKL) with the backend as a
 # static library, which brings the core and the portability layer, and
@@ -17,8 +17,8 @@
 # per-configuration subdirectory, so the tests know the directory.
 set(NUMLU_BINDING_SOURCES
   lnlmodule.c lnlmodule.h lnlcomplex.c lnlcomplex.h lnlhint.c lnlhint.h
-  lnllinalg.c lnlblas.c lnllapack.c lnlfft.c lnlrandom.c lnlstats.c
-  lnlio.c lnlsignal.c)
+  lnloptions.c lnloptions.h lnllinalg.c lnlblas.c lnllapack.c lnlfft.c
+  lnlrandom.c lnlstats.c lnlio.c lnlsignal.c)
 
 # numlu_binding_module(<target> <directory>): the module from the sources
 # above, named numlu in <directory>
@@ -29,10 +29,15 @@ function(numlu_binding_module target dir)
   # numlu._VERSION (#246)
   target_compile_definitions(${target} PRIVATE
     "LNL_VERSION=\"${PROJECT_VERSION}\"")
+  # On Windows the linker also writes numlu.lib and numlu.exp for the
+  # exports; they go next to the module, because the real module and the
+  # test copy below would otherwise write the same two files in this
+  # directory, and two links at the same time collide (LNK1104, #251)
   set_target_properties(${target} PROPERTIES
     PREFIX ""
     OUTPUT_NAME numlu
-    LIBRARY_OUTPUT_DIRECTORY "${dir}$<0:>")
+    LIBRARY_OUTPUT_DIRECTORY "${dir}$<0:>"
+    ARCHIVE_OUTPUT_DIRECTORY "${dir}$<0:>")
 endfunction()
 
 numlu_binding_module(numlu "${CMAKE_CURRENT_BINARY_DIR}")

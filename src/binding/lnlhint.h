@@ -7,12 +7,13 @@
 
 /*
 ** lnlhint.h - "did you mean" for misspelled names (task bind-module;
-** design section 8, #25, #246)
+** design section 8, #25, #246, #251)
 **
 ** The strict module table proposes the names closest to a misspelled
-** field (numlu.zeross -> numlu.zeros); bind-options uses the same rule
-** for option names and dtype names (unknown dtype 'flot32' (did you mean
-** 'float32'?)).
+** field (numlu.zeross -> numlu.zeros); lnl_checkDtype (bind-options) uses
+** the same rule for dtype names (unknown dtype 'flot32' (did you mean
+** 'float32'?)). An unknown option name lists the allowed ones instead,
+** which are few (#251).
 */
 
 #ifndef LNLHINT_H

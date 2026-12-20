@@ -98,7 +98,9 @@ print(A[2])                           -- 2.0, the second element in column order
 - **Optional arguments in one table.** Required arguments come first and
   positionally; everything optional goes into one options table at the end:
   `numlu.zeros(3, 4, {dtype = "int64"})`, `A:sum(1, {keepdims = true})`. An
-  unknown option is an error that lists the allowed ones.
+  unknown option is an error that lists the allowed ones
+  (`numlu.zeros: unknown option 'dtyp' (allowed: dtype)`), and so is a
+  value of the wrong type.
 - **Every function is also a method** where it takes an array first:
   `numlu.add(A, B)` and `A:add(B)` are the same function.
 - **Views and copies follow a fixed rule.** Slicing, `transpose`,

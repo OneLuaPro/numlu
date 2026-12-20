@@ -9,7 +9,8 @@
 # busted specs (test-lua, design #249). The main suite, every
 # test/lua/*_spec.lua, runs in one busted process; the specs in
 # test/lua/process/ need a process in which numlu was never loaded, or
-# the test copy of the module, and run one per process. Each test tells
+# the test copy of the module or the test module optmod, and run one per
+# process. Each test tells
 # the specs through environment variables which module and which
 # numlu/testing.lua to load and what _VERSION and _BACKEND they must
 # report (test/lua/nlspec.lua); LUA_PATH, LUA_CPATH and LUA_INIT of the
@@ -111,6 +112,24 @@ numlu_busted_test(test_busted_foreign "${proc}/foreign_spec.lua" ${dir}
 numlu_busted_test(test_busted_failstep "${proc}/failstep_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_failstep>" ${lmod})
 numlu_busted_test(test_busted_lcomplex "${proc}/lcomplex_spec.lua" ${dir}
+  ${lmod})
+# The helpers of options tables, dtype names and axis numbers
+# (bind-options, design #251), which no function of numlu uses yet: the
+# test module optmod, built from optmod.c and the binding's own
+# lnloptions.c, lnlhint.c and lnlcomplex.c with the settings of numlu,
+# lies next to numlu in the build tree, where nlspec.lua puts the cpath;
+# it is never installed.
+set(NUMLU_SRC_BINDING "${PROJECT_SOURCE_DIR}/src/binding")
+add_library(test_optmod MODULE optmod.c
+  "${NUMLU_SRC_BINDING}/lnloptions.c" "${NUMLU_SRC_BINDING}/lnlhint.c"
+  "${NUMLU_SRC_BINDING}/lnlcomplex.c")
+target_link_libraries(test_optmod PRIVATE numlu::layer_binding numlu::core
+  numlu::module)
+set_target_properties(test_optmod PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME optmod
+  LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:numlu>")
+numlu_busted_test(test_busted_options "${proc}/options_spec.lua" ${dir}
   ${lmod})
 # Not under ThreadSanitizer: it reports races inside Lua and lanes, which
 # are not instrumented (measured in val-require, design #233); the once
