@@ -1,0 +1,244 @@
+# numlu for NumPy users
+
+numlu is familiar to NumPy users, but it is not NumPy-compatible: it counts
+from 1, stores arrays in column order and is stricter than NumPy. NumPy
+code therefore does not carry over line by line. Where numlu deviates, it
+raises an error wherever it can, with a hint to the numlu way, instead of
+silently computing something else. This page lists every deviation: first
+those that carried-over code does not notice, then those that end in an
+error.
+
+**Status:** numlu is under development. This page describes numlu as it is
+designed; the reference lists the functions that exist today. Every function
+that deviates from NumPy gets its line here when it is added.
+
+## Silent differences
+
+Carried-over code runs, but computes something else. Check every line of
+carried-over code against this list.
+
+### Indexing and order
+
+- **`A[k]` is the k-th element in column order**, for every shape, not the
+  k-th row. `A[1]` of a matrix is its top left element; a row is
+  `A(1, ":")`. `#A` is the number of elements; NumPy's `len(a)` is the
+  length of the first axis, `A:size(1)` in numlu.
+- **Axis numbers are shifted by one.** `a.sum(0)` in NumPy is `A:sum(1)` in
+  numlu. `a.sum(1)` carried over unchanged silently sums along the first
+  axis; `0` and negative axis numbers are an error (below). The last axis is
+  `A.ndim`.
+- **`reshape` and `ravel` count in column order.**
+  `numlu.seq(1, 6):reshape(2, 3)` has the rows `1 3 5` and `2 4 6`; in
+  NumPy `np.arange(1, 7).reshape(2, 3)` has the rows `1 2 3` and `4 5 6`.
+  `A:totable()` and `print(A)` show the rows as they are read
+  mathematically, whatever the memory order.
+- **A pair of slice bounds can be swapped unnoticed.** `A({4, 2})` is an
+  empty range (Fortran's `4:2`), as `a[3:1]` is in NumPy; numlu cannot tell
+  it from a deliberately empty range.
+
+### Arithmetic and dtypes
+
+- **`floordiv` (`//`) on floats is `floor(a / b)`**, like Lua's `//`.
+  NumPy's `floor_divide` differs when `a / b` rounds to an integer while the
+  exact quotient lies just below it, typically with decimal step sizes:
+  `1.0 // 0.1` is 10 in numlu and 9 in NumPy. How often it happens depends
+  entirely on the data.
+- **`mod` (`%`) computes exactly like Lua's `%`.** It has the sign of the
+  divisor like NumPy's `mod`; the two differ only in the sign of a zero
+  result: `-2.0 % 1.0` is `-0.0` in Lua and numlu, `0.0` in NumPy. Fortran's
+  `MOD`, MATLAB's `rem` and C's `fmod` take the sign of the dividend.
+- **`round` rounds halves away from zero** (as C, MATLAB and Fortran's
+  `ANINT`); NumPy's `round` rounds halves to even, which numlu's `rint`
+  does.
+- **`^` on int64 gives float64**, as Lua's `^` does; NumPy keeps int64.
+- **`bool + bool` gives int64** (NumPy: logical or). `diff` on a bool array
+  gives int64 (NumPy: XOR, bool). `conj` on bool stays bool (NumPy: int8).
+- **`matmul` on int64 gives float64**: numlu's linear algebra computes in
+  float64 (NumPy keeps int64).
+- **A complex power differs from repeated multiplication** in the last
+  digits, also for whole-number exponents, and `(0 + 0i) ^ 0` is NaN
+  (NumPy: 1).
+- **Complex special values follow the written-out formulas** of the basic
+  operations, as lcomplex computes them: `(1 + 0i) / (0 + 0i)` gives
+  `nan + nan·i` (NumPy: `inf + nan·i`), and a real scalar acts as `s + 0i`
+  (`A * math.huge` gives `inf + nan·i` for an element `1 + 0i`).
+
+### Linear algebra and statistics
+
+- **`svd` returns `V`, not NumPy's `Vh`**: `A = U·diag(s)·Vᴴ`. Carried-over
+  `U * s @ Vh` silently computes a wrong result.
+- **`eig` of a real matrix always returns complex128 eigenvalues**, also
+  when all are real; NumPy's result type depends on the values.
+- **`pinv` cuts singular values below eps · max(m, n) times the largest**
+  (NumPy: 1e-15 times the largest).
+- **`var` and `std` divide by N − 1** (`{ddof = 1}`); NumPy divides by N.
+- **`cov` and `corrcoef` expect the variables in columns**, as MATLAB does:
+  100 measurements of 3 channels are a 100 × 3 array and give a 3 × 3
+  result. NumPy expects variables in rows and returns 100 × 100 without an
+  error.
+
+### Creating, joining, random numbers, files
+
+- **`seq` instead of `arange`, with the stop included**:
+  `numlu.seq(1, 5)` is `1 2 3 4 5`, like MATLAB's `1:5`.
+- **`rng:integers(lo, hi)` includes `hi`**, as `math.random` and MATLAB's
+  `randi` do (a die is `rng:integers(1, 6, 100)`); NumPy excludes it.
+- **`stack` without an axis appends the new axis at the end**: two 1-D
+  arrays of length n give n × 2 (NumPy: 2 × n).
+- **`io.loadtxt` of one column gives an n × 1 array** (NumPy: 1-D).
+- **`fft2` and `ifft2` transform axes 1 and 2** (NumPy: the last two). For
+  an array with more than two axes carried over from NumPy write
+  `{axes = {A.ndim - 1, A.ndim}}`.
+
+### Comparisons and conditions
+
+- **`A == 0` is silently `false`**, and `A == A` is `true`: Lua compares a
+  userdata with a number without asking numlu. Compare with `A:eq(0)`.
+- **`and`, `or` and `not` have no metamethods**: `M1 and M2` silently gives
+  `M2`. Use `M1 & M2`, `M1 | M2`, `~M` on bool arrays.
+- **Every array is true in `if`**: `if A:gt(0) then` always runs. Write
+  `if A:gt(0):all() then` or `:any()`.
+
+## Differences that raise an error
+
+Carried-over code stops with a message, which names the numlu way.
+
+### Indices, slices, axes
+
+<table>
+<tr><th>NumPy</th><th>numlu</th><th>Note</th></tr>
+<tr><td><code>a[i, j]</code></td><td><code>A(i + 1, j + 1)</code></td>
+<td>1-based; with numbers only it returns a Lua value</td></tr>
+<tr><td><code>a[1:3, :]</code></td><td><code>A({2, 3}, ":")</code></td>
+<td>slices are tables <code>{start, stop}</code> or
+<code>{start, stop, step}</code>, the stop included; the whole axis is the
+string <code>":"</code></td></tr>
+<tr><td><code>a[2:]</code></td><td><code>x({3, #x})</code></td>
+<td><code>{3}</code> alone is an error with a hint that names the length</td></tr>
+<tr><td><code>a[-1]</code>, <code>a[-k:]</code></td>
+<td><code>A[#A]</code>, <code>A({#A - k + 1, #A})</code></td>
+<td>nothing counts from the end: a negative index or bound is an error</td></tr>
+<tr><td><code>a[1]</code> (a row)</td><td><code>A(2, ":")</code></td>
+<td><code>A(...)</code> needs one index or slice per axis</td></tr>
+<tr><td><code>a[0:1000]</code> on 800 values</td><td>an error</td>
+<td>bounds outside the axis are an error; NumPy cuts them silently</td></tr>
+<tr><td><code>axis=-1</code></td><td><code>A.ndim</code></td>
+<td>axes are <code>1 … ndim</code>; 0 and negative numbers are an
+error</td></tr>
+<tr><td><code>a.sort()</code>, <code>np.cumsum(a)</code>,
+<code>np.flip(a)</code>, <code>np.fft.fft(a)</code> on 2-D</td>
+<td><code>A:sort(1)</code>, <code>A:cumsum(1)</code>, <code>A:flip(1)</code>,
+<code>fft.fft(A, {axis = 1})</code></td>
+<td>with two or more axes the functions along one axis need the axis
+(<code>fft</code>, <code>ifft</code>, <code>rfft</code>, <code>irfft</code>,
+<code>sort</code>, <code>argsort</code>, <code>diff</code>,
+<code>cumsum</code>, <code>cumprod</code>, <code>trapz</code>,
+<code>cumtrapz</code>, <code>flip</code>, <code>fftshift</code>); NumPy
+takes the last axis, flattens or works on all axes. For data with one
+signal per column it is axis 1</td></tr>
+<tr><td><code>np.fft.fftshift(F)</code> after <code>fft2</code></td>
+<td><code>fft.fftshift(F, {axes = {1, 2}})</code></td>
+<td>the axes of <code>fft</code> and <code>fftshift</code> go into the
+options table</td></tr>
+<tr><td><code>for v in a.flat:</code></td>
+<td><code>for k = 1, #A do … A[k] … end</code> or
+<code>for k, v in pairs(A) do … end</code></td>
+<td>linear index and value in column order; <code>ipairs(A)</code> is not
+supported and ends with the error of <code>A[#A + 1]</code></td></tr>
+</table>
+
+### Shapes and broadcasting
+
+- **Broadcasting is strict**: the arrays of an elementwise operation must
+  have the same number of axes; only axes of length 1 are stretched. NumPy
+  aligns a 1-D array with the last axis. Make the axis explicit:
+  `A - v:expand(1)` subtracts `v` from every row, `A - v:expand(2)` from
+  every column, and `A - A:mean(1, {keepdims = true})` subtracts the mean of
+  every column.
+- **`reshape` returns a view or raises an error**: a view when
+  `A:isfortran()` holds, otherwise an error with the hint
+  `A:copy():reshape(...)`. NumPy silently copies when it must. There is no
+  open axis (`-1`); write the length out.
+- **`transpose` of a 1-D array is an error**: a 1-D array is neither row nor
+  column. `v:expand(1)` is a 1 × n row, `v:expand(2)` an n × 1 column.
+- **`matmul` of two 1-D arrays is an error** with a hint to `dot`. One 1-D
+  operand is a row on the left and a column on the right.
+- **There are no 0-D arrays**: a reduction over all elements returns a Lua
+  value (`A:sum()` is a number, `M:any()` a Boolean).
+
+### Names and attributes
+
+<table>
+<tr><th>NumPy</th><th>numlu</th></tr>
+<tr><td><code>np.arange(a, b)</code></td>
+<td><code>numlu.seq(a, b - 1)</code> (the stop is included)</td></tr>
+<tr><td><code>np.argmax</code>, <code>np.argmin</code></td>
+<td><code>A:maxloc()</code>, <code>A:minloc()</code> (1-based, Fortran's
+<code>MAXLOC</code>)</td></tr>
+<tr><td><code>np.concatenate</code></td><td><code>numlu.concat</code></td></tr>
+<tr><td><code>np.frombuffer</code></td><td><code>numlu.io.frombytes</code></td></tr>
+<tr><td><code>np.linalg.matrix_rank</code></td><td><code>numlu.linalg.rank</code></td></tr>
+<tr><td><code>np.trapezoid</code></td>
+<td><code>numlu.trapz</code> (MATLAB's name)</td></tr>
+<tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
+<tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
+<tr><td><code>a.real</code>, <code>a.imag</code></td>
+<td><code>A:real()</code>, <code>A:imag()</code> (views)</td></tr>
+<tr><td><code>a.size</code></td><td><code>#A</code> or <code>A:size()</code></td></tr>
+<tr><td><code>a.shape = (2, 3)</code></td><td><code>A:reshape(2, 3)</code></td></tr>
+<tr><td><code>a.dtype = …</code>, <code>a.astype(…)</code></td>
+<td><code>A:astype("…")</code></td></tr>
+<tr><td><code>np.zeros((3, 4), dtype=np.int16)</code></td>
+<td><code>numlu.zeros(3, 4, {dtype = "int16"})</code></td></tr>
+</table>
+
+The strict module table names the replacement when one of the NumPy names
+`arange`, `argmax`, `concatenate`, `frombuffer`, `matrix_rank` or
+`trapezoid` is used:
+`numlu.arange does not exist; use numlu.seq (stop is inclusive)`.
+An unknown field of an array, such as `A.T`, is an error too,
+and so is assigning `A.shape` or `A.dtype`, with a hint to `reshape` or
+`astype`. `A.real` and `A.size`, however, are the methods themselves: the
+error comes later, from Lua, about a function value. Every name exists
+once: numlu has no aliases.
+
+### Comparisons, dtypes, values
+
+- **`==`, `<` and `<=` between two arrays are an error** with a hint to
+  `A:eq(B)`, `A:lt(B)`, `A:le(B)` (elementwise, a bool array) or
+  `A:equal(B)` (one Boolean). numlu reserves them, in case Lua gets rich
+  comparisons.
+- **The storage types do not compute**: int8, uint8, int16, uint16, int32,
+  uint32, float32 and complex64 store, copy, slice, read and compare, and an
+  arithmetic function on them is an error with a hint to `astype`. There is
+  no uint64.
+- **`astype` checks the values**: NaN, Inf and values outside the range of
+  an integer target are an error (NumPy wraps or gives undefined values),
+  and complex to real is an error with a hint to `real()` or `abs()` (NumPy
+  drops the imaginary part with a warning).
+- **Integer division by 0** (`//` and `%` on int64) is an error, as in Lua;
+  NumPy warns and returns 0.
+- **An elementwise function needs an array**: `numlu.sqrt(2)` is an error
+  with a hint to `math.sqrt`. `isnan`, `isinf` and `isfinite` also take a
+  Lua number.
+- **`print("A = " .. A)` is an error** with a hint to `tostring(A)`.
+
+### Errors and files
+
+- **Numerical failure is a return value, not an exception**:
+  `linalg.solve` on a singular matrix returns `nil, errmsg, info`, where
+  NumPy raises `LinAlgError`. `assert(linalg.solve(A, b))` stops there.
+  Reading a file that is missing or damaged returns `nil, errmsg`, as
+  `io.open` does.
+- **`io.fromfile` with NumPy's `count = -1`** is written without `count`;
+  NumPy's `usecols = -1` in `loadtxt` is the number of the last column.
+
+## Still the same
+
+numlu follows NumPy where nothing speaks against it: the names of most
+functions, the promotion of dtypes (except `bool + bool`), Lua numbers as
+weak scalars that do not widen an array of their own kind (as Python
+scalars in NumPy 2), NaN at the end of `sort`, `{keepdims = true}`, the
+defaults of `allclose` (`rtol = 1e-5`, `atol = 1e-8`) and the conventions of
+`cholesky`, `lu`, `eigh` and `qr` in `numlu.linalg`, which follow NumPy and
+SciPy (the lower triangle, `A = P·L·U`, the economy form).

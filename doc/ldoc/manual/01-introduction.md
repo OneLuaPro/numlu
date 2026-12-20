@@ -1,0 +1,141 @@
+# Introduction
+
+numlu is a package of N-D arrays for Lua 5.5, part of the
+[OneLuaPro](https://github.com/OneLuaPro) distribution. It is familiar to
+NumPy users, but it counts like Fortran and MATLAB: indices and axes start
+at 1, and arrays are stored in column order. Linear algebra, FFT, random
+numbers and the elementwise functions run on Intel oneMKL, which is linked
+into the module. numlu is developed at
+[github.com/OneLuaPro/numlu](https://github.com/OneLuaPro/numlu) and
+released under the MIT license.
+
+**Status:** numlu is under development and not usable yet. The manual
+describes numlu as it is designed; the functions arrive one by one, and the
+reference (the modules in the index) lists only what exists today. The
+file `PLAN.md` in the repository shows the state task by task.
+
+## Loading
+
+```lua
+local numlu = require "numlu"
+```
+
+`require "numlu"` loads the core and every C submodule at once:
+
+<table>
+<tr><th>Module</th><th>Content</th></tr>
+<tr><td><code>numlu</code></td>
+<td>the core: creating arrays, shape, indexing and selection, elementwise
+mathematics, comparisons, reductions, sorting and searching, joining and
+splitting</td></tr>
+<tr><td><code>numlu.linalg</code></td>
+<td>convenient linear algebra: <code>solve</code>, <code>eig</code>,
+<code>svd</code>, <code>lstsq</code>, <code>inv</code>, <code>det</code>,
+<code>matmul</code></td></tr>
+<tr><td><code>numlu.blas</code>, <code>numlu.lapack</code></td>
+<td>thin, almost one-to-one access to the BLAS and LAPACK routines</td></tr>
+<tr><td><code>numlu.fft</code></td><td>fast Fourier transforms</td></tr>
+<tr><td><code>numlu.random</code></td><td>random numbers</td></tr>
+<tr><td><code>numlu.stats</code></td>
+<td>statistics of measurement data: quantiles, histograms, moments</td></tr>
+<tr><td><code>numlu.io</code></td>
+<td><code>.npy</code>, CSV, raw binary data and MATLAB <code>.mat</code>
+files</td></tr>
+<tr><td><code>numlu.signal</code></td>
+<td>window functions and <code>convolve</code></td></tr>
+<tr><td><code>numlu.testing</code></td>
+<td>assertions for busted tests; a Lua file, loaded only with
+<code>require "numlu.testing"</code></td></tr>
+</table>
+
+`require "numlu.linalg"` and the other submodule names give the same tables
+as the fields `numlu.linalg` and so on, also without `require "numlu"`
+first. `require "numlu"` also loads
+[lcomplex](https://github.com/OneLuaPro/lcomplex), whose values are numlu's
+complex scalars (`numlu.complex`).
+
+The module tables are strict: a field that does not exist is an error, not
+`nil`, with a hint where numlu knows one:
+
+```lua
+numlu.zeross(3)
+-- error: numlu.zeross does not exist; did you mean numlu.zeros?
+numlu.arange(1, 5)
+-- error: numlu.arange does not exist; use numlu.seq (stop is inclusive)
+```
+
+`rawget(numlu, name)` tests for a field without an error. Only
+`numlu.features` is a plain table.
+
+## A first look
+
+```lua
+local numlu = require "numlu"
+local linalg = numlu.linalg
+
+local A = numlu.array{{4, 1}, {2, 3}} -- the inner tables are rows: 2 x 2
+local b = numlu.array{1, 2}           -- a 1-D array of length 2
+local x = assert(linalg.solve(A, b))  -- A x = b
+print(x)
+print(A:matmul(x))                    -- the matrix product is a method
+print(A * A)                          -- * is elementwise
+print(A(1, ":"))                      -- the first row, a view
+print(A[2])                           -- 2.0, the second element in column order
+```
+
+## Conventions
+
+- **1-based and in column order.** `A(i, j)` is row `i`, column `j`; axis
+  1 is the first axis; `A[k]` is the k-th element in column order, for every
+  shape, and `#A` is the number of elements. Nothing counts from the end: a
+  negative index is an error, the last element is `A[#A]`. See
+  @{03-slicing-broadcasting.md|Slicing and broadcasting}.
+- **Operators are elementwise.** `+ - * / ^ % //` work element by element,
+  with broadcasting and with Lua numbers and lcomplex values as scalars.
+  Matrix operations are methods and functions: `A:matmul(B)`, `A:solve(b)`.
+  `==`, `<` and `<=` between arrays are an error; compare with `A:eq(B)`,
+  `A:lt(B)`, `A:equal(B)`.
+- **Optional arguments in one table.** Required arguments come first and
+  positionally; everything optional goes into one options table at the end:
+  `numlu.zeros(3, 4, {dtype = "int64"})`, `A:sum(1, {keepdims = true})`. An
+  unknown option is an error that lists the allowed ones.
+- **Every function is also a method** where it takes an array first:
+  `numlu.add(A, B)` and `A:add(B)` are the same function.
+- **Views and copies follow a fixed rule.** Slicing, `transpose`,
+  `reshape`, `real`, `imag` and the other functions of the reference that say
+  so return a view on the same memory; everything else returns a new array.
+- **There are no 0-D arrays.** A reduction over the whole array returns a
+  Lua value: `A:sum()` is a number.
+
+## dtypes
+
+Arrays compute in `float64` and `complex128`; `int64` and `bool` serve as
+indices, counters and masks; `int8`, `uint8`, `int16`, `uint16`, `int32`,
+`uint32`, `float32` and `complex64` store data compactly (raw data of
+instruments, MATLAB `single`) and are converted with `A:astype("float64")`
+for computing. dtypes are strings: `{dtype = "int16"}`. A constructor makes
+`float64` by default, also from Lua integers.
+
+## Errors
+
+Wrong usage raises an error with a message that names the function, the
+shapes and the dtypes. A result that depends on the data, such as a
+singular matrix or a damaged file, is returned as `nil, errmsg` (in
+`numlu.linalg` also LAPACK's `info`), as `io.open` does. Wrap the call in
+`assert` to stop there:
+
+```lua
+local x = assert(linalg.solve(A, b))
+```
+
+Without `assert`, a chained call such as `linalg.solve(A, b):sum()` on a
+singular matrix reports only "attempt to index a nil value".
+
+## Further pages
+
+- @{02-numpy-users.md|numlu for NumPy users}: every difference from NumPy,
+  above all those that carried-over code does not notice.
+- @{03-slicing-broadcasting.md|Slicing and broadcasting}: indices, slices,
+  views, writing, and how arrays of different shapes combine.
+- @{04-lanes.md|numlu and lanes}: arrays shared between threads.
+- @{05-c-api.md|The C API}: numlu arrays in other C modules.

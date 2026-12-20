@@ -11,8 +11,8 @@
 #
 # <root> is the root of tools/linux-deps.sh (Lua, oneMKL, CMake, Ninja);
 # <work> receives one build directory and one log per build and must lie
-# outside the repository. The builds, all with NUMLU_BUILD_TESTS and
-# NUMLU_WERROR:
+# outside the repository. The builds, all with NUMLU_BUILD_TESTS,
+# NUMLU_WERROR and NUMLU_BUILD_DOC (design #250):
 #
 #   gcc, clang               Release, as on Windows
 #   gcc-asan, clang-asan     Debug (assertions on),
@@ -125,7 +125,7 @@ for b in $BUILDS; do
     if ! cmake -C "$ROOT/numlu-linux.cmake" -S "$REPO" -B "$dir" \
             -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE="$type" \
             -DNUMLU_SANITIZE="$san" -DNUMLU_BUILD_TESTS=ON \
-            -DNUMLU_WERROR=ON >"$log" 2>&1; then
+            -DNUMLU_WERROR=ON -DNUMLU_BUILD_DOC=ON >"$log" 2>&1; then
         step=configure
     elif ! cmake --build "$dir" >>"$log" 2>&1; then
         step=build

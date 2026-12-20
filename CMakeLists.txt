@@ -573,6 +573,37 @@ add_subdirectory(src/backend)
 add_subdirectory(src/binding)
 
 # ------------------------------------------------------------------------------
+# Documentation (design #250; CONTRIBUTING.md, section 6)
+# ------------------------------------------------------------------------------
+# NUMLU_BUILD_DOC builds the ldoc documentation into <build>/doc: the
+# reference from the ldoc blocks of the files that doc/ldoc/config.ld
+# names (src/binding, lua/numlu/testing.lua), the manual pages of
+# doc/ldoc/manual and the style numlu.css. tools/run_ldoc.cmake runs ldoc
+# in the source directory, because config.ld names its files relative to
+# itself, and fails on every warning of ldoc, also on a reference that
+# does not resolve; it leaves out the time stamp, so that the same sources
+# give the same pages.
+#   cmake --build <build> --target numlu_doc
+if(NUMLU_BUILD_DOC)
+  set(NUMLU_DOC_DIR "${PROJECT_BINARY_DIR}/doc")
+  file(GLOB NUMLU_DOC_SOURCES CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/doc/ldoc/*.ld"
+    "${PROJECT_SOURCE_DIR}/doc/ldoc/*.css"
+    "${PROJECT_SOURCE_DIR}/doc/ldoc/manual/*.md"
+    "${PROJECT_SOURCE_DIR}/doc/ldoc/examples/*.lua"
+    "${PROJECT_SOURCE_DIR}/src/binding/*.c"
+    "${PROJECT_SOURCE_DIR}/lua/numlu/*.lua")
+  add_custom_command(OUTPUT "${NUMLU_DOC_DIR}/index.html"
+    COMMAND "${CMAKE_COMMAND}" "-DLDOC=${LDOC_EXECUTABLE}"
+      "-DOUT=${NUMLU_DOC_DIR}" -P "${PROJECT_SOURCE_DIR}/tools/run_ldoc.cmake"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    DEPENDS ${NUMLU_DOC_SOURCES} "${PROJECT_SOURCE_DIR}/tools/run_ldoc.cmake"
+    COMMENT "Building the documentation with ldoc"
+    VERBATIM)
+  add_custom_target(numlu_doc ALL DEPENDS "${NUMLU_DOC_DIR}/index.html")
+endif()
+
+# ------------------------------------------------------------------------------
 # Installation (design section 4, #87, #248)
 # ------------------------------------------------------------------------------
 # The layout of the OneLuaPro prefix, relative to CMAKE_INSTALL_PREFIX
@@ -581,18 +612,23 @@ add_subdirectory(src/binding)
 # and numlu/testing.lua, the only Lua file, where its package.path looks,
 # <prefix>/share/lua/5.5 (test-lua, #249). Only these are installed; the
 # static libraries of the layers, the test copy of the module and the
-# validation programs are not. The later tasks add their files here:
-# include/numlu.h (capi-base), share/doc/numlu/ (doc-base,
-# pkg-licenses), each with its path in the list of the test test_install
+# validation programs are not. With NUMLU_BUILD_DOC the documentation
+# goes to <prefix>/share/doc/numlu (doc-base, #250). The later tasks add
+# their files here: include/numlu.h (capi-base), share/doc/numlu/licenses
+# (pkg-licenses), each with its path in the list of the test test_install
 # (test/lua/CMakeLists.txt, G78).
 #   cmake --install <build> [--prefix <prefix>]
 set(NUMLU_INSTALL_CMOD "lib/lua/5.5")
 set(NUMLU_INSTALL_LMOD "share/lua/5.5")
+set(NUMLU_INSTALL_DOC "share/doc/numlu")
 # A MODULE library is installed as LIBRARY on every platform, numlu.dll
 # included; it has no import library
 install(TARGETS numlu LIBRARY DESTINATION ${NUMLU_INSTALL_CMOD})
 install(FILES lua/numlu/testing.lua
   DESTINATION ${NUMLU_INSTALL_LMOD}/numlu)
+if(NUMLU_BUILD_DOC)
+  install(DIRECTORY "${NUMLU_DOC_DIR}/" DESTINATION ${NUMLU_INSTALL_DOC})
+endif()
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)

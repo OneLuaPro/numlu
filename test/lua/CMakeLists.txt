@@ -151,6 +151,11 @@ set(NUMLU_INSTALL_CHECK_DIR "${CMAKE_CURRENT_BINARY_DIR}/installed")
 set(NUMLU_INSTALLED_FILES
   "lib/lua/5.5/$<TARGET_FILE_NAME:numlu>"
   "share/lua/5.5/numlu/testing.lua")
+# the documentation: its start page and further files (doc-base, #250)
+if(NUMLU_BUILD_DOC)
+  list(APPEND NUMLU_INSTALLED_FILES "share/doc/numlu/index.html"
+    "share/doc/numlu/")
+endif()
 list(JOIN NUMLU_INSTALLED_FILES "," NUMLU_INSTALLED_FILES)
 add_test(NAME test_install
   COMMAND "${CMAKE_COMMAND}" "-DBUILD=${PROJECT_BINARY_DIR}"
@@ -165,6 +170,26 @@ numlu_busted_test(test_busted_installed "${CMAKE_CURRENT_SOURCE_DIR}"
   "${NUMLU_INSTALL_CHECK_DIR}/share/lua/5.5")
 set_tests_properties(test_busted_installed PROPERTIES LABELS "lua;install"
   FIXTURES_REQUIRED numlu_installed)
+
+# The documentation (doc-base, design #250): test_doc checks the pages
+# that ldoc wrote into <build>/doc (check_doc.lua: config.ld names every
+# file with ldoc blocks and every manual page, every page is reached from
+# index.html, every relative link resolves, no path of this machine in a
+# page). It runs with the Lua of LUA_HINTS and needs no module.
+if(NUMLU_BUILD_DOC)
+  file(GLOB_RECURSE NUMLU_DOC_CHECKED CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/*.c" "${PROJECT_SOURCE_DIR}/src/*.h"
+    "${PROJECT_SOURCE_DIR}/lua/*.lua"
+    "${PROJECT_SOURCE_DIR}/doc/ldoc/manual/*.md")
+  list(JOIN NUMLU_DOC_CHECKED "\n" NUMLU_DOC_CHECKED)
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/doc_files.txt"
+    CONTENT "${NUMLU_DOC_CHECKED}\n" @ONLY)
+  add_test(NAME test_doc
+    COMMAND "${LUA_EXECUTABLE}" -E "${CMAKE_CURRENT_SOURCE_DIR}/check_doc.lua"
+      "${NUMLU_DOC_DIR}" "${PROJECT_SOURCE_DIR}/doc/ldoc/config.ld"
+      "${PROJECT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/doc_files.txt")
+  set_tests_properties(test_doc PROPERTIES LABELS doc TIMEOUT 120)
+endif()
 
 # numlu.so exports only the nine luaopen_* functions (G34, G59): nm on
 # its dynamic symbol table, as for the test modules of test/c
