@@ -7,7 +7,7 @@
 
 /*
 ** nlarray.h - the array header (task core-array; design sections 5 and
-** 6, #50, #51, #58, #240)
+** 6, #50, #51, #58, #240, #254)
 **
 ** Every array is a view on one buffer (nlbuffer.h): the header holds one
 ** reference to the buffer, the byte offset of the element with index 1
@@ -56,6 +56,15 @@
                                      with NL_BUFFER_READONLY, or an axis
                                      longer than 1 has stride 0 (design
                                      section 5) */
+#define NL_ARRAY_RECEIVED 0x2u    /* only for the binding: the header was
+                                     cloned for another Lua state
+                                     (__lanesclone), whose counter has
+                                     not been charged with the buffer yet
+                                     (design section 6, #201, #254); set
+                                     only with a buffer, cleared by
+                                     nl_arrayRelease; never in the flags
+                                     of the C API, and nl_arrayCheck
+                                     refuses it */
 
 /* An array header. shape is dims[0 ... ndim-1], strides dims[ndim ...
    2 ndim - 1]; read them through nl_arrayShape and nl_arrayStrides. */
@@ -156,7 +165,8 @@ int nl_arrayNew(nl_Array *a, int dtype, int32_t ndim, const int64_t *shape,
 void nl_arrayClone(nl_Array *dst, const nl_Array *src);
 
 /* Gives up the reference of a, if it has one, and leaves it without a
-   buffer; the rest of the header stays. Returns 1 if this call freed the
+   buffer; the rest of the header stays, except NL_ARRAY_RECEIVED, which
+   is cleared (nothing is left to charge). Returns 1 if this call freed the
    buffer (A:free() reports it), otherwise 0. */
 int nl_arrayRelease(nl_Array *a);
 

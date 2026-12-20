@@ -1,0 +1,392 @@
+-- numlu - N-D arrays for Lua
+-- Copyright (c) 2026 The OneLuaPro project authors
+-- SPDX-License-Identifier: MIT
+-- See LICENSE for the full text.
+
+-- received_spec.lua - arrays between lanes (task bind-lanes, design
+-- section 6, #201 to #203, #254): __lanesclone shares the buffer, the
+-- receiving state charges a received array on its first use, consumers
+-- hold at most the trigger amount, the keeper copies are freed, internal
+-- userdata cannot be sent. Runs in a process of its own against the test
+-- copy of the module (src/binding/hooks/), whose numlu.__testuse(A)
+-- holds an array as the operand of a core call, as a reduction will, and
+-- whose numlu.__testinternal() makes a userdata with the __lanesconvert
+-- of lnl_lanesRefuse. Not under ThreadSanitizer (test/lua/CMakeLists.txt);
+-- exit code 77 (skipped) if lanes is not installed next to the
+-- interpreter.
+
+require "nlspec"
+
+local okLanes, lanes = pcall(require, "lanes")
+if not okLanes then
+   print("received_spec.lua: skipped, lanes is not installed next to the "
+            .. "interpreter: " .. tostring(lanes))
+   os.exit(77, true)
+end
+-- a collector step in the keeper after every Linda operation, so that a
+-- copy that linda:set dropped is freed within a few operations
+lanes = lanes.configure{keepers_gc_threshold = 0}
+local numlu = lanes.require "numlu"
+
+local mt = rawget(numlu, "__array_mt")
+local released = "the array has been released (A:free(), <close> or its "
+   .. "finalizer)"
+
+-- The functions that run in a lane are made by load with the environment
+-- _G (see lanes_spec.lua)
+local function laneFunction(code, ...)
+   return assert(load(code, "=lane", "t", _G))(...)
+end
+
+local function gen(code, ...)
+   return lanes.gen("*", {required = {"numlu"}}, laneFunction(code, ...))
+end
+
+-- The charge of an array of n float64 elements: its buffer plus the 128
+-- bytes of an array object (design section 6)
+local function charge(n)
+   return 8 * n + 128
+end
+
+local function live()
+   return numlu.memstats().live_buffers
+end
+
+local base
+before_each(function()
+   collectgarbage()
+   collectgarbage()
+   base = live()
+end)
+
+describe("__lanesclone", function()
+   it("is a C function of the metatable, which only lanes calls",
+      function()
+         assert.is_function(mt.__lanesclone)
+         assert.is_nil(debug.getinfo(mt.__lanesclone, "S").source:match("@"))
+         local ok, msg = pcall(mt.__lanesclone, 1, 2, 3)
+         assert.is_false(ok)
+         assert.matches("__lanesclone is called by lanes only", msg, 1, true)
+      end)
+
+   it("shares the buffer with a lane and back", function()
+      local A = numlu.seq(1, 1000)
+      local before = live()
+      local r = table.pack(gen([[
+         return function(B)
+            local nl = require "numlu"
+            return nl.memstats().live_buffers, B[1], B[1000], #B, B, B
+         end]])(A):join())
+      assert.is_true(r[1])
+      assert.equals(before, r[2], "no new buffer in the lane")
+      assert.same({1.0, 1000.0, 1000}, {r[3], r[4], r[5]})
+      local C, D = r[6], r[7]
+      assert.is_true(numlu.isarray(C))
+      assert.is_false(rawequal(A, C))
+      assert.is_true(rawequal(C, D), "one value twice is one clone")
+      assert.same({1000}, C.shape)
+      assert.equals(500.0, C[500])
+      assert.equals(before, live())
+      assert.is_false(A:free())
+      assert.is_true(C:free())
+      assert.equals(base, live())
+   end)
+
+   it("gives a released array to the receiver as a released one",
+      function()
+         local A = numlu.zeros(100)
+         A:free()
+         local r = table.pack(gen([[
+            return function(B)
+               local nl = require "numlu"
+               local s = nl.memstats()
+               local ok, msg = pcall(function() return B[1] end)
+               local ok2, msg2 = pcall(function() return B:free() end)
+               return nl.isarray(B), s.live_buffers, s.since_gc, ok, msg,
+                  ok2, msg2, nl.memstats().since_gc
+            end]])(A):join())
+         assert.same({n = 9, true, true, base, r[4], false, r[6], false,
+                      r[8], r[4]}, r)
+         assert.matches(released, r[6], 1, true)
+         assert.matches(released, r[8], 1, true)
+      end)
+end)
+
+describe("the charge of a received array", function()
+   -- each case receives an array of 1000 elements as a lane argument and
+   -- reports since_gc before anything, after the first use and after a
+   -- second one
+   local function charged(first, second)
+      local A = numlu.ones(1000)
+      local r = table.pack(gen([[
+         local first, second = ...
+         return function(B)
+            local nl = require "numlu"
+            local f = assert(load("local nl, B = ... " .. first))
+            local g = assert(load("local nl, B = ... " .. second))
+            local s0 = nl.memstats().since_gc
+            f(nl, B)
+            local s1 = nl.memstats().since_gc
+            g(nl, B)
+            return s1 - s0, nl.memstats().since_gc - s1
+         end]], first, second)(A):join())
+      A:free()
+      assert.is_true(r[1], tostring(r[2]))
+      return r[2], r[3]
+   end
+
+   it("is charged once by an element access", function()
+      assert.same({charge(1000), 0}, {charged("return B[1]", "return B[2]")})
+   end)
+
+   it("is charged once by #A and the fields", function()
+      assert.same({charge(1000), 0}, {charged("return #B", "return B.shape")})
+      assert.same({charge(1000), 0},
+                  {charged("return B.dtype", "return B.ndim")})
+      assert.same({charge(1000), 0}, {charged("return B.ndim", "return #B")})
+   end)
+
+   it("is charged by a function that holds it as an operand", function()
+      assert.same({charge(1000), 0},
+                  {charged("return nl.__testuse(B)", "return B[1]")})
+   end)
+
+   it("is charged when the call reaches it inside a table", function()
+      assert.same({charge(1000), 0},
+                  {charged("return nl.__testuse({B})",
+                           "return nl.__testuse(B)")})
+   end)
+
+   it("is charged by a function that raises on it", function()
+      assert.same({charge(1000), 0},
+                  {charged("return pcall(nl.array, B)", "return B[1]")})
+   end)
+
+   it("is not charged by memstats, isarray or a method lookup", function()
+      assert.same({0, charge(1000)},
+                  {charged("return nl.isarray(B), B.free, nl.memstats()",
+                           "return B[1]")})
+   end)
+
+   it("is not charged by free() or <close>", function()
+      assert.same({0, 0}, {charged("return B:free()",
+                                   "return nl.isarray(B)")})
+      assert.same({0, 0}, {charged("do local C <close> = B end",
+                                   "return pcall(function() "
+                                      .. "return B[1] end)")})
+   end)
+
+   it("is charged in the main state for an array a lane returns",
+      function()
+         local r = table.pack(gen([[
+            return function()
+               local nl = require "numlu"
+               return nl.ones(10)
+            end]])():join())
+         local C = r[2]
+         local s0 = numlu.memstats().since_gc
+         assert.equals(1.0, C[10])
+         assert.equals(charge(10), numlu.memstats().since_gc - s0)
+         assert.equals(1.0, C[1])
+         assert.equals(charge(10), numlu.memstats().since_gc - s0)
+         assert.is_true(C:free())
+      end)
+
+   it("runs the threshold test once on an exempt access, which then "
+         .. "sees an array its finalizer released", function()
+      local A, D = numlu.ones(10), numlu.ones(10)
+      local r = table.pack(gen([[
+         return function(B, C)
+            local nl = require "numlu"
+            nl.gcoptions{threshold = 0, factor = 0}
+            local ran = 0
+            -- garbage with a finalizer, made in a coroutine that has
+            -- ended, so that no register of this function keeps it
+            local function garbage(f)
+               coroutine.wrap(function() setmetatable({}, {__gc = f}) end)()
+            end
+            -- B: the access collects once, the finalizer runs, and the
+            -- second access does not collect again
+            garbage(function() ran = ran + 1 end)
+            local v = B[1]
+            local afterFirst = ran
+            garbage(function() ran = ran + 1 end)
+            local w = B[2]
+            -- C: a finalizer that releases C during the collection of
+            -- C's first access
+            garbage(function() C:free() end)
+            local ok, msg = pcall(function() return C[1] end)
+            collectgarbage()
+            return v, w, afterFirst, ran, ok, msg
+         end]])(A, D):join())
+      A:free()
+      D:free()
+      assert.same({true, 1.0, 1.0, 1, 2, false}, {r[1], r[2], r[3], r[4],
+                                                   r[5], r[6]})
+      assert.matches(released, r[7], 1, true)
+      collectgarbage()
+      assert.equals(base, live())
+   end)
+end)
+
+describe("consumers of received arrays", function()
+   -- The main state sends n blocks of 256 KB one after another through a
+   -- Linda and drops each after the send; the lane receives each, uses it
+   -- with use(nl, B) and forgets it. With a trigger of 2 MB in the lane at
+   -- most about 9 dead blocks wait for its collector; without the charge
+   -- the lane would collect only when Lua's own heap grows.
+   local function peakOf(use, n)
+      local linda = lanes.linda()
+      local h = gen([[
+         local use = ...
+         return function(l, n)
+            local nl = require "numlu"
+            nl.gcoptions{threshold = 2 * 1024 * 1024, factor = 0}
+            local f = assert(load("local nl, B = ... " .. use))
+            for _ = 1, n do
+               local _, B = l:receive(10, "blk")
+               f(nl, B)
+               l:send("ack", true)
+            end
+            return true
+         end]], use)(linda, n)
+      numlu.memstats{reset = true}
+      for _ = 1, n do
+         local A = numlu.zeros(32768)
+         linda:send("blk", A)
+         A:free()
+         local key = linda:receive(10, "ack")
+         assert.equals("ack", key)
+      end
+      assert.same({n = 2, true, true}, table.pack(h:join()))
+      local peak = numlu.memstats().peak_buffers
+      collectgarbage()
+      assert.equals(base, live())
+      return peak - base
+   end
+
+   it("that reduces holds at most the trigger amount", function()
+      local peak = peakOf("return nl.__testuse(B)", 300)
+      assert.is_true(peak <= 12, "peak of " .. peak .. " buffers")
+   end)
+
+   it("that only reads elements holds at most the trigger amount",
+      function()
+         local peak = peakOf("return B[1] + B[#B]", 300)
+         assert.is_true(peak <= 12, "peak of " .. peak .. " buffers")
+      end)
+
+   it("that forwards with <close> is never charged and holds no block",
+      function()
+      -- the main state drops each block it gets back at once, so only
+      -- the forwarder's reference could keep it
+      local linda = lanes.linda()
+      local h = gen([[
+         return function(l, n)
+            local nl = require "numlu"
+            local s0 = nl.memstats().since_gc
+            for _ = 1, n do
+               local _, blk <close> = l:receive(10, "in")
+               l:send("out", blk)
+            end
+            return nl.memstats().since_gc - s0
+         end]])(linda, 50)
+      numlu.memstats{reset = true}
+      for _ = 1, 50 do
+         local A = numlu.zeros(1000)
+         linda:send("in", A)
+         A:free()
+         local _, B = linda:receive(10, "out")
+         assert.equals(0.0, B[1000])
+         B:free()
+      end
+      assert.same({n = 2, true, 0}, table.pack(h:join()))
+      local peak = numlu.memstats().peak_buffers - base
+      assert.is_true(peak <= 3, "peak of " .. peak .. " buffers")
+      assert.equals(base, live())
+   end)
+end)
+
+describe("the keeper copy of an array", function()
+   it("is freed by linda:receive, also inside a record", function()
+      local linda = lanes.linda()
+      local A = numlu.ones(100)
+      linda:send("k", A)
+      assert.is_false(A:free(), "the keeper copy holds the buffer")
+      local _, B = linda:receive(1, "k")
+      assert.is_true(B:free(), "the keeper copy was freed by the receive")
+      A = numlu.ones(100)
+      linda:send("k", {data = A, t = 1})
+      A:free()
+      local _, rec = linda:receive(1, "k")
+      assert.equals(1, rec.t)
+      assert.equals(1.0, rec.data[100])
+      assert.is_true(rec.data:free())
+      assert.equals(base, live())
+   end)
+
+   it("is freed by the keeper's collector after linda:set drops it",
+      function()
+         local linda = lanes.linda()
+         local A = numlu.ones(100)
+         linda:set("k", A)
+         A:free()
+         local _, B = linda:get("k")
+         assert.equals(1.0, B[1])
+         B:free()
+         assert.equals(base + 1, live())
+         linda:set("k")                  -- the keeper drops its copy
+         local ops = 0
+         while live() > base and ops < 5000 do
+            linda:set("other", ops)
+            ops = ops + 1
+         end
+         assert.equals(base, live(), "after " .. ops .. " operations")
+      end)
+end)
+
+describe("__gc of the arrays", function()
+   it("leaves a userdata without numlu's metatable alone", function()
+         -- a script can call it through numlu.__array_mt with any value
+         local A = numlu.ones(10)
+         debug.setmetatable(A, nil)
+         mt.__gc(A)
+         debug.setmetatable(A, mt)
+         assert.equals(1.0, A[1], "still usable")
+         assert.is_true(A:free())
+      end)
+end)
+
+describe("an internal userdata", function()
+   local refused = "numlu: a numlu test object cannot be passed between "
+      .. "lanes"
+
+   it("cannot be a lane argument", function()
+      local ok, msg = pcall(gen([[return function(x) return x end]]),
+                            numlu.__testinternal())
+      assert.is_false(ok)
+      assert.matches(refused, msg, 1, true)
+   end)
+
+   it("cannot be sent through a Linda, also inside a table", function()
+      local linda = lanes.linda()
+      local ok, msg = pcall(linda.send, linda, "k", numlu.__testinternal())
+      assert.is_false(ok)
+      assert.matches(refused, msg, 1, true)
+      ok, msg = pcall(linda.send, linda, "k", {numlu.__testinternal()})
+      assert.is_false(ok)
+      assert.matches(refused, msg, 1, true)
+      assert.equals(0, linda:get("k"), "nothing was sent")
+   end)
+
+   it("cannot be the result of a lane", function()
+      local h = gen([[
+         return function()
+            local nl = require "numlu"
+            return nl.__testinternal()
+         end]])()
+      local ok, msg = pcall(h.join, h)
+      assert.is_false(ok)
+      assert.matches(refused, msg, 1, true)
+   end)
+end)

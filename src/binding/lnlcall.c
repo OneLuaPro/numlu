@@ -7,8 +7,8 @@
 
 /*
 ** lnlcall.c - the frame of a binding function, the threshold GC, the
-** low-memory callback, numlu.gcoptions and numlu.memstats (task bind-gc;
-** see lnlcall.h)
+** low-memory callback, the charge of received arrays, numlu.gcoptions
+** and numlu.memstats (tasks bind-gc and bind-lanes; see lnlcall.h)
 */
 
 /***
@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "lnlarray.h"
+#include "lnllanes.h"
 #include "lnloptions.h"
 #include "nlbuffer.h"
 
@@ -100,8 +101,43 @@ static void lowMemory(void *ud) {
   collect(call->L, call->gc);
 }
 
+/* Adds bytes to the counter (saturating; a negative value adds nothing) */
+static void charge(lnl_GcState *gs, int64_t bytes) {
+  if (bytes <= 0)
+    return;
+  gs->since = gs->since > INT64_MAX - bytes ? INT64_MAX
+    : gs->since + bytes;
+}
+
+/* The charge of a received array to gs (a has the flag and so a
+   buffer, nlarray.h) */
+static void chargeReceived(lnl_GcState *gs, nl_Array *a) {
+  a->flags &= ~NL_ARRAY_RECEIVED;
+  if (a->buffer != NULL)
+    charge(gs, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
+}
+
+void lnl_callReceived(lua_State *L, nl_Array *a) {
+  lnl_GcState *gs;
+  if ((a->flags & NL_ARRAY_RECEIVED) == 0)
+    return;
+  gs = gcState(L);              /* never NULL where numlu is loaded; only
+                                   lnl_callOpen creates it, which may
+                                   raise */
+  if (gs != NULL)
+    chargeReceived(gs, a);
+}
+
 void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname) {
   lnl_GcState *gs = needState(L);
+  int k, top = lua_gettop(L);
+  for (k = 1; k <= top; k++)    /* the received arrays among the
+                                   arguments, before the test */
+    if (lua_type(L, k) == LUA_TUSERDATA) {
+      nl_Array *a = lnl_testArray(L, k);
+      if (a != NULL && (a->flags & NL_ARRAY_RECEIVED) != 0)
+        chargeReceived(gs, a);
+    }
   call->L = L;
   call->fname = fname;
   call->gc = gs;
@@ -114,11 +150,7 @@ void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname) {
 }
 
 void lnl_callCharge(lnl_Call *call, int64_t bytes) {
-  lnl_GcState *gs = call->gc;
-  if (bytes <= 0)
-    return;
-  gs->since = gs->since > INT64_MAX - bytes ? INT64_MAX
-    : gs->since + bytes;
+  charge(call->gc, bytes);
 }
 
 void lnl_callHold(lnl_Call *call, int n, const int *args,
@@ -287,6 +319,44 @@ static int l_memstats(lua_State *L) {
 }
 
 #if defined(LNL_TEST_HOOKS)
+/* numlu.__testuse(A) or numlu.__testuse({A}), only in the test copy of
+   the module: a binding function that holds one array as the operand of
+   a core call that does nothing, as a reduction would (task bind-lanes,
+   #254); an array inside a table at argument 1 (t[1]) is reached only
+   after lnl_callBegin, through lnl_checkArray. Returns the number of
+   elements of the operand, read from its held copy. */
+static int l_testuse(lua_State *L) {
+  static const char fname[] = "numlu.__testuse";
+  lnl_Call call;
+  nl_ArrayStore store;
+  nl_Array *op;
+  int arg = 1;
+  int64_t count;
+  lnl_callBegin(L, &call, fname);
+  if (lua_type(L, 1) == LUA_TTABLE) {
+    lua_geti(L, 1, 1);
+    arg = lua_gettop(L);
+  }
+  lnl_checkArray(L, arg, fname);
+  lnl_callHold(&call, 1, &arg, &store, &op);
+  count = nl_arrayCount(op);
+  lnl_callDrop(&call);
+  lua_pushinteger(L, (lua_Integer)count);
+  return 1;
+}
+
+/* numlu.__testinternal(), only in the test copy: a new userdata of the
+   kind "numlu test object" whose metatable has the __lanesconvert of
+   lnl_lanesRefuse, as the internal userdata of later tasks (random
+   generators) will (#254) */
+static int l_testinternal(lua_State *L) {
+  lua_newuserdatauv(L, 1, 0);
+  if (luaL_newmetatable(L, "numlu test object"))
+    lnl_lanesRefuse(L, -1, "a numlu test object");
+  lua_setmetatable(L, -2);
+  return 1;
+}
+
 /* numlu.__testfailalloc(n), only in the test copy of the module
    (src/binding/CMakeLists.txt): the n-th allocation attempt of nl_alloc
    from now on fails once (nl_testFailAlloc, design #199); 0 switches it
@@ -302,6 +372,8 @@ const luaL_Reg lnl_callFuncs[] = {
   {"memstats", l_memstats},
 #if defined(LNL_TEST_HOOKS)
   {"__testfailalloc", l_testfailalloc},
+  {"__testinternal", l_testinternal},
+  {"__testuse", l_testuse},
 #endif
   {NULL, NULL}
 };

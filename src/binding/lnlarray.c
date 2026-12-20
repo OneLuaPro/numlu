@@ -7,8 +7,8 @@
 
 /*
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
-** free and <close>, and Lua values as elements (tasks api-create and
-** bind-gc; see lnlarray.h)
+** free and <close>, __lanesclone, and Lua values as elements (tasks
+** api-create, bind-gc and bind-lanes; see lnlarray.h)
 */
 
 /***
@@ -25,6 +25,7 @@
 
 #include "lnlcomplex.h"
 #include "lnlhint.h"
+#include "lnllanes.h"
 #include "lnlmodule.h"
 #include "lnloptions.h"
 #include "nldtype.h"
@@ -65,6 +66,8 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   }
   if (a->buffer == NULL)
     lnl_error(L, fname, "argument #%d is an array that " RELEASED, arg);
+  lnl_callReceived(L, a);                       /* an array inside a
+                                                   table too (#254) */
   return a;
 }
 
@@ -263,14 +266,34 @@ static nl_Array *selfArray(lua_State *L) {
   return a;
 }
 
+/* An exempt access (A[k], #A, the fields) to the array of selfArray: an
+   array received from another lane and not charged yet is charged now,
+   and the threshold test runs once, as at the start of every other
+   function (lnl_callBegin charges it among the arguments); the header is
+   then checked again, because the collection may have run a finalizer
+   that released the array (design section 6, #202, #254). Afterwards
+   the flag is clear, so a loop over the elements pays one test of a
+   bit per access. */
+static nl_Array *exemptArray(lua_State *L, nl_Array *a) {
+  if ((a->flags & NL_ARRAY_RECEIVED) != 0) {
+    lnl_Call call;
+    lnl_callBegin(L, &call, NULL);
+    a = selfArray(L);
+  }
+  return a;
+}
+
 /* __gc: gives up the reference; the header stays in the state "no
    buffer", so that a finalizer of an older object that still reads the
-   array gets the clear error (design section 6, #192). It must not use
-   the registry (toArray does), which has no entry "numlu.array" in the
-   keeper states of lanes: the value is an array if its metatable has
-   this very function as __gc, read raw, and the userdata has room for
-   its header. A script can call it through numlu.__array_mt with any
-   value, which is then left alone. */
+   array gets the clear error (design section 6, #192). It runs in the
+   keeper states of lanes too, where numlu is not loaded and the registry
+   has no full metatable "numlu.array", so it does not use toArray: the
+   value is an array if its metatable has this very function as __gc,
+   read raw, and the userdata has room for its header (the keeper copy
+   has the minimal metatable that lanes gives it, with this __gc, also
+   when linda:receive releases it, lanes 5b34903 on, #254). A script can
+   call it through numlu.__array_mt with any value, which is then left
+   alone. */
 static int m_gc(lua_State *L) {
   nl_Array *a = (nl_Array *)lua_touserdata(L, 1);
   size_t len;
@@ -313,7 +336,7 @@ static int m_close(lua_State *L) {
 
 /* __len: #A, the number of elements */
 static int m_len(lua_State *L) {
-  nl_Array *a = selfArray(L);
+  nl_Array *a = exemptArray(L, selfArray(L));
   lua_pushinteger(L, (lua_Integer)nl_arrayCount(a));
   return 1;
 }
@@ -469,6 +492,14 @@ static int noField(lua_State *L, const char *key, size_t klen) {
 static int fieldOf(lua_State *L, nl_Array *a) {
   size_t klen;
   const char *key = lua_tolstring(L, 2, &klen);
+  int i;
+  for (i = 0; fieldNames[i] != NULL; i++)      /* a field, not a method:
+                                                   free() must not charge
+                                                   (#203) */
+    if (strcmp(key, fieldNames[i]) == 0 && klen == strlen(fieldNames[i])) {
+      a = exemptArray(L, a);
+      break;
+    }
   if (strcmp(key, "shape") == 0 && klen == 5) {
     int64_t shape[NL_MAXDIM];
     int32_t ndim = a->ndim, j;
@@ -504,7 +535,7 @@ static int m_index(lua_State *L) {
   nl_Array *a = selfArray(L);
   switch (lua_type(L, 2)) {
   case LUA_TNUMBER:
-    return elementAt(L, a);
+    return elementAt(L, exemptArray(L, a));
   case LUA_TSTRING:
     return fieldOf(L, a);
   default:
@@ -519,6 +550,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
     {"__gc", m_gc},
     {"__close", m_close},
     {"__index", m_index},
+    {"__lanesclone", lnl_lanesClone},
     {"__len", m_len},
     {"free", m_free},
     {NULL, NULL}

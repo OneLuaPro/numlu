@@ -8,7 +8,8 @@
 /*
 ** test_core_array.c - the array header: new arrays, views with offset
 ** and signed byte strides, the checks of a view, clones and release
-** (core-array; design sections 5 and 6, #50, #51, #58, #240)
+** (core-array; design sections 5 and 6, #50, #51, #58, #240; the flag
+** of bind-lanes, #254)
 **
 ** The bounds check of nl_arrayCheck is compared with an enumeration of
 ** the bytes of every element: all 1-D and 2-D views with short axes and
@@ -874,6 +875,29 @@ static void testClone(void) {
   NL_CHECK_I64(nl_arrayRelease(D), ==, 0);
   NL_CHECK_I64(nl_arrayRelease(A), ==, 0);
   NL_CHECK_I64(nl_arrayRelease(C), ==, 1);
+
+  /* the flag "received" of the binding (#254): the clone keeps it,
+     nl_arrayRelease clears it, nl_arrayCheck refuses it */
+  if (nl_arrayNew(A, NL_FLOAT64, 1, shape, 1, NULL) != NL_OK) {
+    NL_CHECK_MSG(0, "no memory");
+    return;
+  }
+  A->flags |= NL_ARRAY_RECEIVED;
+  nl_arrayClone(C, A);
+  NL_CHECK_U64(C->flags, ==, NL_ARRAY_RECEIVED);
+  NL_CHECK_I64(nl_arrayRelease(A), ==, 0);
+  NL_CHECK_U64(A->flags, ==, 0);
+  NL_CHECK_I64(nl_arrayCheck(C->buffer, 0, NL_FLOAT64, 1, shape, NULL,
+                             NL_ARRAY_RECEIVED, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_arrayView(D, C->buffer, 0, NL_FLOAT64, 1, shape, NULL,
+                            NL_ARRAY_RECEIVED | NL_ARRAY_READONLY), ==,
+               NL_EINVAL);
+  NL_CHECK(noBuffer(D));
+  C->flags |= NL_ARRAY_READONLY;
+  NL_CHECK_I64(nl_arrayRelease(C), ==, 1);
+  NL_CHECK_U64(C->flags, ==, NL_ARRAY_READONLY);  /* only that flag */
+  NL_CHECK_I64(nl_arrayRelease(C), ==, 0);
+  NL_CHECK_U64(C->flags, ==, NL_ARRAY_READONLY);
   now = counts();
   CHECK_SAME_COUNTS(now, before);
 }

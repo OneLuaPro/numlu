@@ -9,7 +9,9 @@ is freed when the last array object that refers to it is gone, in whichever
 lane.
 
 **Status:** numlu is under development. This page describes numlu as it is
-designed; transfers between lanes arrive with the task `bind-lanes`.
+designed. Arrays pass between lanes, and are counted as described below,
+since the task `bind-lanes`; functions such as `A:sum()`, `A:copy()` and
+`A:readonly()` in the examples arrive with later tasks.
 
 numlu needs the lanes of OneLuaPro, the fork
 [OneLuaPro/lanes](https://github.com/OneLuaPro/lanes): it frees the copy that
@@ -72,8 +74,10 @@ Each Lua state, the main state and every lane, collects its own garbage.
 numlu counts the bytes of the arrays a state creates and runs a full
 collection of that state when they pass a threshold (`numlu.gcoptions`).
 An array that a lane receives counts for the receiving state from its first
-use there on: then the lane frees what it received and no longer needs, even
-if it only reduces or logs the arrays.
+use there on: an element (`A[k]`), `#A`, a field such as `A.shape`, or a
+function of numlu that takes it. Then the lane frees what it received and no
+longer needs, even if it only reduces the arrays or reads a few elements.
+`A:free()`, `<close>` and `numlu.isarray` do not count as a use.
 
 ### Forwarding lanes
 

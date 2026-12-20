@@ -141,6 +141,10 @@ numlu_busted_test(test_busted_options "${proc}/options_spec.lua" ${dir}
 if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   numlu_busted_test(test_busted_lanes "${proc}/lanes_spec.lua" ${dir}
     ${lmod})
+  # Arrays between lanes (bind-lanes, design #254) against the test copy,
+  # whose numlu.__testuse holds an operand as a reduction will
+  numlu_busted_test(test_busted_received "${proc}/received_spec.lua"
+    "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 endif()
 
 # luacheck over the Lua files of the repository (G29, design #164,

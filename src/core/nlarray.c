@@ -195,6 +195,7 @@ void nl_arrayClone(nl_Array *dst, const nl_Array *src) {
 int nl_arrayRelease(nl_Array *a) {
   nl_Buffer *b = a->buffer;
   a->buffer = NULL;
+  a->flags &= ~NL_ARRAY_RECEIVED;
   return nl_bufferRelease(b);
 }
 

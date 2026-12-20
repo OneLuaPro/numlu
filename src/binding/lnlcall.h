@@ -10,7 +10,8 @@
 ** accounting with the threshold GC, the low-memory callback, the operands
 ** of the core call; numlu.gcoptions and numlu.memstats (task bind-gc;
 ** design section 6, #54, #55, #101, #107, #138, #164, #192, #196, #199,
-** #200, #202, #203, #205, #212, #253; G31, G48, G49, G52, G83)
+** #200, #201, #202, #203, #205, #212, #253, #254; G31, G48, G49, G52,
+** G83, G84)
 **
 ** Every binding function that creates an array or holds operands runs in
 ** an lnl_Call on its C stack, in this order (design section 6, rules (1)
@@ -31,8 +32,18 @@
 **
 ** Exempt are the element access and the fields (A[k], #A, A.shape, ...):
 ** they take no reference and run no threshold GC (design section 6,
-** #164). bind-lanes adds the charging of received arrays to
-** lnl_callBegin, lnl_callHold and the exempt accesses (#202, #203).
+** #164), except once on a received array (below).
+**
+** Received arrays (task bind-lanes; design section 6, #201 to #203,
+** #254): __lanesclone marks the clone in the other state with
+** NL_ARRAY_RECEIVED (nlarray.h). The state that holds it charges its
+** counter with the buffer bytes plus LNL_ARRAY_CHARGE on the first use:
+** lnl_callBegin for every array among the arguments of the call, before
+** its threshold test; lnl_checkArray (and so lnl_callHold) for an array
+** that the call reaches later, inside a table, whose charge the next
+** threshold test sees; the exempt accesses, which then run lnl_callBegin
+** once. nl_arrayRelease (free, __close, __gc) clears the flag without
+** charging.
 **
 ** The counters of a state live in a userdata in its registry, which
 ** luaopen_numlu creates; the __gc of the arrays never touches them (it
@@ -88,9 +99,11 @@ void lnl_callOpen(lua_State *L);
    collection), cap), it runs lua_gc(L, LUA_GCCOLLECT), but only while
    the collector runs (LUA_GCISRUNNING returns 1: not after
    collectgarbage("stop"), not inside a finalizer, where it returns -1),
-   and resets the counter only if the collection returned 0. Must come
-   before the binding reads the header of any array argument: the
-   collection runs finalizers, which may release an argument. */
+   and resets the counter only if the collection returned 0. Before the
+   test it charges every received array among the arguments 1 ... top
+   (lnl_callReceived). Must come before the binding reads the header of
+   any array argument: the collection runs finalizers, which may release
+   an argument. fname may be NULL (the exempt accesses). */
 void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname);
 
 /* Adds bytes to the counter "allocated since the last full collection"
@@ -98,6 +111,14 @@ void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname);
    lnl_newArray charges every new array with its buffer bytes plus
    LNL_ARRAY_CHARGE; a view adds only LNL_ARRAY_CHARGE. */
 void lnl_callCharge(lnl_Call *call, int64_t bytes);
+
+/* Charges an array received from another Lua state (NL_ARRAY_RECEIVED)
+   to the counter of the state L: clears the flag and adds the bytes of
+   its buffer plus LNL_ARRAY_CHARGE; does nothing for an array without
+   the flag. Runs no collection and never raises. lnl_callBegin,
+   lnl_checkArray and the exempt accesses call it; a binding function
+   needs it only for an array it finds without lnl_checkArray. */
+void lnl_callReceived(lua_State *L, nl_Array *a);
 
 /* Holds the operands of the core call, the arrays at the arguments
    args[0 ... n-1] (n >= 1): reads each header again and raises the
@@ -117,8 +138,9 @@ void lnl_callHold(lnl_Call *call, int n, const int *args,
 void lnl_callDrop(lnl_Call *call);
 
 /* The functions gcoptions and memstats (and, in the test copy of the
-   module built with LNL_TEST_HOOKS, __testfailalloc), ended by {NULL,
-   NULL}; luaopen_numlu puts them into the core table */
+   module built with LNL_TEST_HOOKS, __testfailalloc, __testuse and
+   __testinternal), ended by {NULL, NULL}; luaopen_numlu puts them into
+   the core table */
 extern const luaL_Reg lnl_callFuncs[];
 
 #endif /* LNLCALL_H */

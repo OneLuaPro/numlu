@@ -7,22 +7,25 @@
 
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
-** fields, and Lua values as elements (tasks api-create and bind-gc;
-** design sections 5 to 8, #17, #64, #98, #164, #192, #196, #200, #217,
-** #222, #252, #253; G82, G83)
+** fields, and Lua values as elements (tasks api-create, bind-gc and
+** bind-lanes; design sections 5 to 8, #17, #64, #98, #164, #192, #196,
+** #200, #202, #217, #222, #252, #253, #254; G82, G83, G84)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
 ** metatable LNL_ARRAY_MT (lnlmodule.h). lnl_newArray makes one; nothing
-** else creates the userdata or sets the metatable. The metatable has
-** __gc and __close (both give up the reference: the header goes to the
-** state "no buffer", as after A:free()), __index (A[k] in column order,
-** the fields shape, dtype, ndim and the methods, which live in the
-** metatable under their names: free, from later tasks the others) and
-** __len (#A, the number of elements). Element access and fields take
-** no reference to the buffer and allocate nothing while they hold the
-** data pointer: they read the element or the shape into C variables
-** first (design section 6).
+** else creates the userdata or sets the metatable, except lanes, which
+** makes the clone in another state and fills it through __lanesclone
+** (lnllanes.h). The metatable has __gc and __close (both give up the
+** reference: the header goes to the state "no buffer", as after
+** A:free()), __index (A[k] in column order, the fields shape, dtype,
+** ndim and the methods, which live in the metatable under their names:
+** free, from later tasks the others), __lanesclone and __len (#A, the
+** number of elements). Element access and fields take no reference to
+** the buffer and allocate nothing while they hold the data pointer: they
+** read the element or the shape into C variables first (design section
+** 6); on a received array they first charge it and run the threshold
+** test once (lnlcall.h).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
@@ -68,8 +71,9 @@ typedef union lnl_Element {
 #define LNL_ELEM_RANGE    5       /* outside the range of an integer
                                      dtype */
 
-/* Fills the metatable at index mt with __gc, __index and __len (called
-   by luaopen_numlu on the table of LNL_ARRAY_MT) */
+/* Fills the metatable at index mt with __gc, __close, __index,
+   __lanesclone, __len and the method free (called by luaopen_numlu on
+   the table of LNL_ARRAY_MT) */
 void lnl_arrayMeta(lua_State *L, int mt);
 
 /* Pushes a new array of dtype and shape, column-major on a buffer of its
@@ -97,7 +101,7 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    "(numlu.array expected, got a plain table; use numlu.array{...})",
    and "numlu.<name>: argument #arg is an array that has been released
    (A:free(), <close> or its finalizer)" for an array without a
-   buffer. */
+   buffer. Charges a received array to the state (lnl_callReceived). */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
 
 /* The kind of the Lua value at idx as an element: NL_KIND_BOOL for a
