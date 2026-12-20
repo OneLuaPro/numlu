@@ -80,7 +80,10 @@ carried-over code against this list.
 ### Creating, joining, random numbers, files
 
 - **`seq` instead of `arange`, with the stop included**:
-  `numlu.seq(1, 5)` is `1 2 3 4 5`, like MATLAB's `1:5`.
+  `numlu.seq(1, 5)` is `1 2 3 4 5`, like MATLAB's `1:5`, and float64 also
+  for integer arguments; `{dtype = "int64"}` gives int64.
+- **`numlu.array{1, 2, 3}` is float64**, also from Lua integers (NumPy:
+  int64); write `numlu.array({1, 2, 3}, {dtype = "int64"})` for int64.
 - **`rng:integers(lo, hi)` includes `hi`**, as `math.random` and MATLAB's
   `randi` do (a die is `rng:integers(1, 6, 100)`); NumPy excludes it.
 - **`stack` without an axis appends the new axis at the end**: two 1-D
@@ -171,6 +174,12 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   tables are taken only as indices of `take` and
   `put`, as the list of `concat` and `stack`, as a shape and as the
   quantiles of `stats.quantile`.
+- **`diag` only builds a matrix**: `numlu.diag(A)` of a 2-D array is an
+  error with a hint to `A:diagonal(k)`. `eye` has no diagonal offset:
+  NumPy's `np.eye(n, k=1)` is `numlu.diag(numlu.ones(n - 1), 1)`.
+- **Elements are numbers, Booleans or complex values**:
+  `numlu.array{1, "2"}` is an error (NumPy makes strings), and so is
+  `numlu.array{1, true}` (NumPy: int64).
 - **`dtype` is a name**: `{dtype = "float64"}`, not `np.float64` or
   `float`; `"double"`, `"float"`, `"single"`, `"int"` and `"complex"` are
   an error that names the dtype of numlu (`float64`, `float32`, `int64`,

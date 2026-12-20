@@ -8,7 +8,7 @@
 /*
 ** lnlmodule.h - the module table of numlu and its submodules (task
 ** bind-module; design sections 4, 6 and 8, #25, #58, #97, #143, #159,
-** #219, #223, #233, #246, #247; G59)
+** #219, #223, #233, #246, #247, #252; G59, G76)
 **
 ** numlu.dll holds the core and every C submodule (numlu.linalg,
 ** numlu.blas, numlu.lapack, numlu.fft, numlu.random, numlu.stats,
@@ -40,6 +40,12 @@
    is the field numlu.__array_mt, through which lanes finds it (design
    section 6) */
 #define LNL_ARRAY_MT "numlu.array"
+
+/* The functions of the core that live in a file of their own, the list
+   ended by {NULL, NULL}; luaopen_numlu puts them into the core table
+   after coreFuncs of lnlmodule.c: lnl_createFuncs in lnlcreate.c (array,
+   zeros, ones, full, eye, diag, seq, linspace; #252) */
+extern const luaL_Reg lnl_createFuncs[];
 
 /* The functions of the submodules, each list in the file of its
    submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the

@@ -21,10 +21,16 @@ slicing and strict broadcasting, on Intel oneMKL. Start with the
 ]]
 
 -- The public Lua API: the module numlu and its submodules in the order of
--- design section 4, one C file each, then numlu.testing. A file with an
--- ldoc block that is missing here fails the test test_doc.
+-- design section 4, one C file each, then numlu.testing. The core module
+-- numlu takes the blocks of further files, which name it again
+-- (@module numlu, merged by merge = true): the creating functions, then
+-- the type array, each in a section of its own (#252; @submodule would
+-- put them under "lnlcreate Functions"). A file with an ldoc block that
+-- is missing here fails the test test_doc.
 file = {
    '../../src/binding/lnlmodule.c',
+   '../../src/binding/lnlcreate.c',
+   '../../src/binding/lnlarray.c',
    '../../src/binding/lnllinalg.c',
    '../../src/binding/lnlblas.c',
    '../../src/binding/lnllapack.c',
@@ -50,6 +56,7 @@ use_markdown_titles = true
 backtick_references = false
 no_space_before_args = true
 sort_modules = false
+merge = true
 kind_names = {topic = 'Manual', module = 'Modules'}
 
 style = '!pale'

@@ -134,7 +134,36 @@ def npy_files(out):
     save(os.path.join(d, "unicode.npy"), np.array(["abc"], dtype="<U3"))
 
 
-GROUPS = [npy_files]
+# ----------------------------------------------------------------------
+# create/: numlu.linspace against np.linspace, bit for bit (task
+# api-create, create_spec.lua)
+
+# (a, b, n) of each file create/linspace_<k>.npy, k from 1; create_spec.lua
+# has the same list: the usual case, a decreasing range, a step that is
+# not a binary fraction, a range far from 0, a step that rounds to 0
+# (numpy's branch for subnormal steps, gh-5437), a range of one value,
+# n = 2 and n = 1
+LINSPACE = [
+    (0.0, 1.0, 5),
+    (1.0, 0.0, 7),
+    (-3.5, 7.25, 50),
+    (1e6, 1e6 + 1, 10),
+    (0.0, 1e-323, 11),
+    (2.0, 2.0, 4),
+    (-1.0, 1.0, 2),
+    (3.0, 4.0, 1),
+    (0.3, 1.9, 11),   # k * step + a misses b at the end
+]
+
+
+def create_files(out):
+    """np.linspace for the cases of LINSPACE, float64, 1-D."""
+    d = os.path.join(out, "create")
+    for k, (a, b, n) in enumerate(LINSPACE, 1):
+        save(os.path.join(d, "linspace_%d.npy" % k), np.linspace(a, b, n))
+
+
+GROUPS = [npy_files, create_files]
 
 
 # ----------------------------------------------------------------------

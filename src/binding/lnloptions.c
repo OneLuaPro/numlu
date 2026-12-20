@@ -26,13 +26,17 @@
 
 int lnl_error(lua_State *L, const char *fname, const char *fmt, ...) {
   va_list ap;
+  int n = 2;
   luaL_where(L, 1);
-  lua_pushstring(L, fname);
-  lua_pushliteral(L, ": ");
+  if (fname != NULL) {
+    lua_pushstring(L, fname);
+    lua_pushliteral(L, ": ");
+    n = 4;
+  }
   va_start(ap, fmt);
   lua_pushvfstring(L, fmt, ap);
   va_end(ap);
-  lua_concat(L, 4);
+  lua_concat(L, n);
   return lua_error(L);
 }
 
@@ -77,10 +81,7 @@ static const char *pushTypeName(lua_State *L, int idx) {
 /* Longer names given by a script are cut in messages */
 #define SHOW_MAX 64
 
-/* Pushes a name or value given by the script for a message: at most
-   SHOW_MAX bytes and then "...", a control byte (a zero too, which %s
-   would stop at) as \ddd; returns it */
-static const char *pushShown(lua_State *L, const char *s, size_t len) {
+const char *lnl_pushShown(lua_State *L, const char *s, size_t len) {
   luaL_Buffer b;
   size_t k, n = len > SHOW_MAX ? SHOW_MAX : len;
   luaL_buffinit(L, &b);
@@ -143,7 +144,7 @@ static int unknownOption(lua_State *L, const char *fname,
                          size_t len) {
   luaL_Buffer b;
   int k;
-  const char *shown = pushShown(L, name, len);
+  const char *shown = lnl_pushShown(L, name, len);
   luaL_buffinit(L, &b);
   if (opts[0].name == NULL) {
     luaL_addstring(&b, "this function takes no options");
@@ -215,7 +216,7 @@ static int wrongValue(lua_State *L, const char *fname,
                       const lnl_Option *opt, const char *s, size_t len) {
   luaL_Buffer b;
   int k, n = 0;
-  const char *got = pushShown(L, s, len);
+  const char *got = lnl_pushShown(L, s, len);
   while (opt->values[n] != NULL)
     n++;
   luaL_buffinit(L, &b);
@@ -399,7 +400,7 @@ int lnl_checkDtype(lua_State *L, const char *fname, const char *name,
   luaL_Buffer b;
   if (code != NL_NOTYPE)
     return code;
-  shown = pushShown(L, name, len);
+  shown = lnl_pushShown(L, name, len);
   luaL_buffinit(L, &b);
   for (k = 0; k < (int)(sizeof dtypeAliases / sizeof dtypeAliases[0]); k++)
     if (strlen(dtypeAliases[k].name) == len

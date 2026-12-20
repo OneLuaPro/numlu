@@ -12,15 +12,9 @@ local nlspec = require "nlspec"
 local numlu = require "numlu"
 local testing = require "numlu.testing"
 
-local here = debug.getinfo(1, "S").source:sub(2)
-
--- a userdata with numlu's metatable, until api-create makes arrays: a
--- closed file whose own metatable is replaced
-local function fakeArray()
-   local f = assert(io.open(here, "r"))
-   f:close()
-   debug.setmetatable(f, rawget(numlu, "__array_mt"))
-   return f
+-- an array to pass where the assertions take one
+local function anArray()
+   return numlu.zeros(2)
 end
 
 -- f() must raise an error with the text, at the position of the call in
@@ -54,16 +48,16 @@ describe("assert.array_equal", function()
    it("needs two arrays", function()
       usage("assert.array_equal: argument 1 (expected) must be a numlu "
                .. "array, got number",
-            function() assert.array_equal(1, fakeArray()) end)
+            function() assert.array_equal(1, anArray()) end)
       usage("assert.array_equal: argument 2 (actual) must be a numlu "
                .. "array, got table",
-            function() assert.array_equal(fakeArray(), {}) end)
+            function() assert.array_equal(anArray(), {}) end)
       usage("assert.array_equal: argument 2 (actual) must be a numlu "
                .. "array, got nil",
-            function() assert.array_equal(fakeArray()) end)
+            function() assert.array_equal(anArray()) end)
       usage("assert.array_equal: argument 1 (expected) must be a numlu "
                .. "array, got FILE*",
-            function() assert.array_equal(io.stdout, fakeArray()) end)
+            function() assert.array_equal(io.stdout, anArray()) end)
       usage("argument 1 (expected) must be a numlu array",
             function() assert.is_not.array_equal(1, 2) end)
    end)
@@ -71,7 +65,7 @@ describe("assert.array_equal", function()
    it("compares arrays only from api-compare on", function()
       usage("assert.array_equal: comparing arrays comes with numlu.equal "
                .. "(task api-compare)",
-            function() assert.array_equal(fakeArray(), fakeArray()) end)
+            function() assert.array_equal(anArray(), anArray()) end)
    end)
 end)
 
@@ -79,19 +73,19 @@ describe("assert.allclose", function()
    it("needs two arrays", function()
       usage("assert.allclose: argument 1 (expected) must be a numlu "
                .. "array, got string",
-            function() assert.allclose("x", fakeArray()) end)
+            function() assert.allclose("x", anArray()) end)
       usage("assert.allclose: argument 2 (actual) must be a numlu array, "
                .. "got boolean",
-            function() assert.allclose(fakeArray(), true) end)
+            function() assert.allclose(anArray(), true) end)
    end)
 
    it("checks the options rtol and atol", function()
-      local a, b = fakeArray(), fakeArray()
+      local a, b = anArray(), anArray()
       usage("assert.allclose: argument 3 must be an options table, got "
                .. "number", function() assert.allclose(a, b, 1e-9) end)
       usage("assert.allclose: argument 3 must be an options table, got "
                .. "a numlu array",
-            function() assert.allclose(a, b, fakeArray()) end)
+            function() assert.allclose(a, b, anArray()) end)
       usage("assert.allclose: unknown option 'rtl' (known: atol, rtol)",
             function() assert.allclose(a, b, {rtl = 1e-9}) end)
       usage("assert.allclose: unknown option key of type number",
@@ -103,7 +97,7 @@ describe("assert.allclose", function()
    end)
 
    it("compares arrays only from api-compare on", function()
-      local a, b = fakeArray(), fakeArray()
+      local a, b = anArray(), anArray()
       for _, opts in ipairs({false, {}, {rtol = 0, atol = 1e-12}}) do
          usage("assert.allclose: comparing arrays comes with "
                   .. "numlu.allclose (task api-compare)",

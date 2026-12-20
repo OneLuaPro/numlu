@@ -62,7 +62,7 @@ describe("options tables", function()
       assert.is_false(optmod.isOptions(nil))
       assert.is_false(optmod.isOptions("dtype"))
       assert.is_false(optmod.isOptions(3))
-      assert.is_false(optmod.isOptions(optmod.fakeArray()))
+      assert.is_false(optmod.isOptions(numlu.zeros(1)))
    end)
 
    it("takes an absent, nil and empty options table", function()
@@ -91,7 +91,7 @@ describe("options tables", function()
          optmod.check("zeros", false)
       end)
       argError("options table expected, got numlu.array", function()
-         optmod.check("zeros", optmod.fakeArray())
+         optmod.check("zeros", numlu.zeros(1))
       end)
       argError("options table expected, got complex number", function()
          optmod.check("zeros", cmplx(1, 2))
@@ -128,7 +128,7 @@ describe("options tables", function()
    end)
 
    it("refuses a key that is neither a string nor a number", function()
-      for _, key in ipairs({true, false, {}, print, optmod.fakeArray(),
+      for _, key in ipairs({true, false, {}, print, numlu.zeros(1),
                             cmplx(0, 1)}) do
          local t = {dtyp = 1, [key] = 1}
          local msg = argError("expected an array or an options table, got "
@@ -185,7 +185,7 @@ describe("options tables", function()
    end)
 
    it("takes every type of value", function()
-      local A = optmod.fakeArray()
+      local A = numlu.zeros(1)
       local tab = {lo = 1}
       local n, r = optmod.check("all", {
          b = false, i = 3, n = 2.5, s = "any text", e = "ortho",
@@ -254,7 +254,7 @@ describe("options tables", function()
    end)
 
    it("refuses a value of the wrong type", function()
-      local A = optmod.fakeArray()
+      local A = numlu.zeros(1)
       local cases = {
          {"b", 1, "a boolean, got number"},
          {"b", "true", "a boolean, got string"},
@@ -332,7 +332,7 @@ describe("options tables", function()
    end)
 
    it("pushes an option raw", function()
-      local A = optmod.fakeArray()
+      local A = numlu.zeros(1)
       local t = setmetatable({a = A}, {__index = function() return 1 end})
       assert.is_true(rawequal(A, optmod.pushOption(t, "a")))
       assert.is_nil(optmod.pushOption(t, "b"))

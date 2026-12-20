@@ -93,9 +93,10 @@ describe("require 'numlu'", function()
          fields[#fields + 1] = tostring(k)
       end
       table.sort(fields)
-      assert.equals("_BACKEND _VERSION __array_mt blas complex features "
-                       .. "fft io isarray lapack linalg nan random signal "
-                       .. "stats", table.concat(fields, " "))
+      assert.equals("_BACKEND _VERSION __array_mt array blas complex diag "
+                       .. "eye features fft full io isarray lapack linalg "
+                       .. "linspace nan ones random seq signal stats zeros",
+                    table.concat(fields, " "))
    end)
 end)
 
@@ -116,15 +117,23 @@ describe("numlu.isarray (#143)", function()
       assert.is_false(isarray(nil))
    end)
 
-   it("is true for a userdata with numlu's metatable", function()
-      -- until api-create makes arrays: a closed file, whose own metatable
-      -- is replaced
+   it("is true for an array, a view and a released array", function()
+      local A = numlu.zeros(2, 3)
+      assert.is_true(isarray(A))
+      assert.equals(1, select("#", isarray(A)))
+      assert.is_true(isarray(numlu.diag(numlu.ones(2))))
+      assert.is_true(isarray(numlu.array{}))
+      -- released by its finalizer, called by hand
+      mt.__gc(A)
+      assert.is_true(isarray(A))
+   end)
+
+   it("is false for a userdata that only carries the metatable", function()
       local source = debug.getinfo(1, "S").source:sub(2)
       local f = assert(io.open(source, "r"))
       f:close()
       debug.setmetatable(f, mt)
-      assert.is_true(isarray(f))
-      assert.equals(1, select("#", isarray(f)))
+      assert.is_false(isarray(f))
    end)
 end)
 

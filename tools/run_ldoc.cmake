@@ -37,7 +37,9 @@ execute_process(
     --date= .
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
 
-# the usual messages: the configuration, the directory, the markdown
+# the usual messages: the configuration, the directory, the markdown,
+# and the two of merge = true for the files that add to the module numlu
+# (#252)
 set(other "")
 string(REPLACE "\r" "" out "${out}")
 string(REPLACE "\n" ";" lines "${out}")
@@ -45,7 +47,9 @@ foreach(line IN LISTS lines)
   if(NOT line STREQUAL ""
       AND NOT line MATCHES "^reading configuration from "
       AND NOT line MATCHES "^changing to directory"
-      AND NOT line MATCHES "^format: ")
+      AND NOT line MATCHES "^format: "
+      AND NOT line MATCHES "^found master module\t"
+      AND NOT line STREQUAL "***closing section from master module***")
     string(APPEND other "\n  ${line}")
   endif()
 endforeach()

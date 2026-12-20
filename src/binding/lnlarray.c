@@ -1,0 +1,552 @@
+/*
+** numlu - N-D arrays for Lua
+** Copyright (c) 2026 The OneLuaPro project authors
+** SPDX-License-Identifier: MIT
+** See LICENSE for the full text.
+*/
+
+/*
+** lnlarray.c - the Lua userdata of the arrays, element access, fields
+** and Lua values as elements (task api-create; see lnlarray.h)
+*/
+
+/***
+@module numlu
+*/
+
+#include "lnlarray.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "lauxlib.h"
+
+#include "lnlcomplex.h"
+#include "lnlhint.h"
+#include "lnlmodule.h"
+#include "lnloptions.h"
+#include "nldtype.h"
+#include "nlkernel.h"
+
+/* The text of every use of an array without a buffer */
+#define RELEASED "has been released (A:free(), <close> or its finalizer)"
+
+/* ---- The userdata ------------------------------------------------------- */
+
+/* The header of the userdata at idx if it has the metatable of the arrays
+   and room for a header: a userdata that the debug library gave the
+   metatable is not taken for an array unless it is large enough (a
+   failed nl_arrayNew leaves ndim 0 in a userdata sized for its shape) */
+static nl_Array *toArray(lua_State *L, int idx) {
+  nl_Array *a = (nl_Array *)luaL_testudata(L, idx, LNL_ARRAY_MT);
+  size_t len;
+  if (a == NULL)
+    return NULL;
+  len = lua_rawlen(L, idx);
+  if (len < NL_ARRAY_SIZE(0) || a->ndim < 0 || a->ndim > NL_MAXDIM
+      || len < NL_ARRAY_SIZE(a->ndim))
+    return NULL;
+  return a;
+}
+
+nl_Array *lnl_testArray(lua_State *L, int idx) {
+  return toArray(L, idx);
+}
+
+nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
+  nl_Array *a = toArray(L, arg);
+  if (a == NULL) {
+    if (lua_type(L, arg) == LUA_TTABLE)
+      luaL_argerror(L, arg, "numlu.array expected, got a plain table; use "
+                    "numlu.array{...}");
+    luaL_typeerror(L, arg, "numlu.array");
+  }
+  if (a->buffer == NULL)
+    lnl_error(L, fname, "argument #%d is an array that " RELEASED, arg);
+  return a;
+}
+
+nl_Array *lnl_newArray(lua_State *L, const char *fname, int dtype,
+                       int32_t ndim, const int64_t *shape, int zero) {
+  const nl_DType *dt = nl_dtype(dtype);
+  nl_Array *a;
+  int rc;
+  if (nl_arrayCheckShape(ndim, shape, (int64_t)dt->size, NULL, NULL)
+      != NL_OK)
+    lnl_error(L, fname, "shape %s of %s needs more than 2^63 - 1 bytes",
+              lnl_pushShape(L, ndim, shape), dt->name);
+  /* the metatable only after nl_arrayNew: __gc must never see the
+     uninitialized memory of the userdata; nothing between the two
+     raises */
+  a = (nl_Array *)lua_newuserdatauv(L, NL_ARRAY_SIZE(ndim), 0);
+  rc = nl_arrayNew(a, dtype, ndim, shape, zero, NULL);
+  luaL_setmetatable(L, LNL_ARRAY_MT);
+  if (rc != NL_OK)                              /* NL_ENOMEM */
+    lnl_error(L, fname, "not enough memory for an array of shape %s of %s",
+              lnl_pushShape(L, ndim, shape), dt->name);
+  return a;
+}
+
+nl_Array *lnl_holdOperand(lua_State *L, int arg, const char *fname,
+                          nl_ArrayStore *store) {
+  nl_Array *a = lnl_checkArray(L, arg, fname);
+  nl_arrayClone(&store->a, a);
+  return &store->a;
+}
+
+void lnl_dropOperand(nl_ArrayStore *store) {
+  nl_arrayRelease(&store->a);
+}
+
+/* ---- Lua values and elements ------------------------------------------- */
+
+int lnl_valueKind(lua_State *L, int idx) {
+  nl_Complex z;
+  switch (lua_type(L, idx)) {
+  case LUA_TBOOLEAN:
+    return NL_KIND_BOOL;
+  case LUA_TNUMBER:
+    return lua_isinteger(L, idx) ? NL_KIND_INT : NL_KIND_FLOAT;
+  case LUA_TUSERDATA:
+    return lnl_toComplex(L, idx, &z) ? NL_KIND_COMPLEX : -1;
+  default:
+    return -1;
+  }
+}
+
+/* Converts one element of dtype from at src into dtype to at dst with the
+   generated kernel; returns 0 if the kernel refused the value */
+static int convertOne(int from, int to, void *dst, const void *src) {
+  nl_ConvCtx ctx;
+  char *p[2];
+  int64_t s[2] = {0, 0};
+  ctx.bad = NULL;
+  p[0] = (char *)dst;
+  p[1] = (char *)src;                           /* only read */
+  nl_kernConvert[from][to](&ctx, 1, p, s);
+  return ctx.bad == NULL;
+}
+
+int lnl_toElement(lua_State *L, int idx, int dtype, void *dst) {
+  const nl_DType *dt = nl_dtype(dtype);
+  lnl_Element src;
+  int from;
+  switch (lnl_valueKind(L, idx)) {
+  case NL_KIND_BOOL:
+    if (dt->kind != NL_KIND_BOOL)
+      return LNL_ELEM_BOOL;
+    src.b = (uint8_t)(lua_toboolean(L, idx) ? 1 : 0);
+    from = NL_BOOL;
+    break;
+  case NL_KIND_INT:
+    if (dt->kind == NL_KIND_BOOL)
+      return LNL_ELEM_BOOL;
+    src.i = (int64_t)lua_tointeger(L, idx);
+    from = NL_INT64;
+    break;
+  case NL_KIND_FLOAT:
+    if (dt->kind == NL_KIND_BOOL)
+      return LNL_ELEM_BOOL;
+    src.d = (double)lua_tonumber(L, idx);
+    /* into an integer dtype only an integer value: the kernel itself
+       would truncate, as astype does (design section 7) */
+    if (dt->kind == NL_KIND_INT && !(isfinite(src.d)
+                                     && floor(src.d) == src.d))
+      return LNL_ELEM_FRACTION;
+    from = NL_FLOAT64;
+    break;
+  case NL_KIND_COMPLEX:
+    if (dt->kind == NL_KIND_BOOL)
+      return LNL_ELEM_BOOL;
+    if (dt->kind != NL_KIND_COMPLEX)
+      return LNL_ELEM_COMPLEX;
+    lnl_toComplex(L, idx, &src.z);
+    from = NL_COMPLEX128;
+    break;
+  default:
+    return LNL_ELEM_TYPE;
+  }
+  return convertOne(from, dtype, dst, src.bytes) ? LNL_ELEM_OK
+    : LNL_ELEM_RANGE;
+}
+
+/* Pushes "a Boolean", "a string", "a table", "a numlu array", "a
+   FILE*" ... for the value at idx */
+static const char *pushWhatIs(lua_State *L, int idx) {
+  idx = lua_absindex(L, idx);
+  if (toArray(L, idx) != NULL)
+    return lua_pushliteral(L, "a numlu array");
+  switch (lua_type(L, idx)) {
+  case LUA_TBOOLEAN:
+    return lua_pushliteral(L, "a Boolean");
+  case LUA_TNUMBER:
+    return lua_pushliteral(L, "a number");
+  case LUA_TNIL:
+    return lua_pushliteral(L, "nil");
+  case LUA_TUSERDATA:
+    if (lnl_valueKind(L, idx) == NL_KIND_COMPLEX)
+      return lua_pushliteral(L, "a complex value");
+    switch (luaL_getmetafield(L, idx, "__name")) {
+    case LUA_TSTRING:
+      lua_pushfstring(L, "a %s", lua_tostring(L, -1));
+      lua_remove(L, -2);
+      return lua_tostring(L, -1);
+    case LUA_TNIL:
+      break;                                    /* nothing pushed */
+    default:
+      lua_pop(L, 1);                            /* a __name of another
+                                                   type */
+      break;
+    }
+    return lua_pushliteral(L, "a userdata");
+  default:
+    return lua_pushfstring(L, "a %s", luaL_typename(L, idx));
+  }
+}
+
+int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
+                     int dtype, const char *what) {
+  const char *name = nl_dtype(dtype)->name;
+  idx = lua_absindex(L, idx);
+  switch (code) {
+  case LNL_ELEM_BOOL:
+  case LNL_ELEM_COMPLEX:
+    return lnl_error(L, fname, "%s is %s, which a %s array cannot hold",
+                     what, pushWhatIs(L, idx), name);
+  case LNL_ELEM_FRACTION:
+    return lnl_error(L, fname, "%s is %s, which has no integer "
+                     "representation for %s", what,
+                     lnl_pushNumber(L, (double)lua_tonumber(L, idx)),
+                     name);
+  case LNL_ELEM_RANGE:
+    if (lua_isinteger(L, idx))
+      lua_pushfstring(L, "%I", (LUAI_UACINT)lua_tointeger(L, idx));
+    else
+      lnl_pushNumber(L, (double)lua_tonumber(L, idx));
+    return lnl_error(L, fname, "%s is %s, outside the range of %s", what,
+                     lua_tostring(L, -1), name);
+  default:                                      /* LNL_ELEM_TYPE */
+    return lnl_error(L, fname, "%s is %s; elements are numbers, Booleans "
+                     "or complex values", what, pushWhatIs(L, idx));
+  }
+}
+
+void lnl_pushElement(lua_State *L, int dtype, const char *p) {
+  int kind = nl_dtype(dtype)->kind;
+  lnl_Element e;
+  convertOne(dtype, nl_dtypeOfKind(kind), e.bytes, p);  /* never refused:
+                                                           into the dtype
+                                                           of its kind */
+  switch (kind) {
+  case NL_KIND_BOOL:
+    lua_pushboolean(L, e.b != 0);
+    break;
+  case NL_KIND_INT:
+    lua_pushinteger(L, (lua_Integer)e.i);
+    break;
+  case NL_KIND_FLOAT:
+    lua_pushnumber(L, (lua_Number)e.d);
+    break;
+  default:                                      /* NL_KIND_COMPLEX */
+    lnl_pushComplex(L, e.z);
+    break;
+  }
+}
+
+/* ---- The metamethods ---------------------------------------------------- */
+
+/* The header of argument 1 of a metamethod: an array with a buffer; the
+   metatable is reachable through numlu.__array_mt, so a script can call
+   a metamethod with anything */
+static nl_Array *selfArray(lua_State *L) {
+  nl_Array *a = toArray(L, 1);
+  if (a == NULL)
+    luaL_typeerror(L, 1, "numlu.array");
+  if (a->buffer == NULL)
+    lnl_error(L, NULL, "the array " RELEASED);
+  return a;
+}
+
+/* __gc: gives up the reference; the header stays in the state "no
+   buffer", so that a finalizer of an older object that still reads the
+   array gets the clear error (design section 6, #192). It must not use
+   the registry (toArray does), which has no entry "numlu.array" in the
+   keeper states of lanes: the value is an array if its metatable has
+   this very function as __gc, read raw, and the userdata has room for
+   its header. A script can call it through numlu.__array_mt with any
+   value, which is then left alone. */
+static int m_gc(lua_State *L) {
+  nl_Array *a = (nl_Array *)lua_touserdata(L, 1);
+  size_t len;
+  int own;
+  if (a == NULL || lua_type(L, 1) != LUA_TUSERDATA
+      || !lua_getmetatable(L, 1))
+    return 0;
+  lua_pushliteral(L, "__gc");
+  lua_rawget(L, -2);
+  own = lua_tocfunction(L, -1) == m_gc;
+  lua_pop(L, 2);
+  len = lua_rawlen(L, 1);
+  if (own && len >= NL_ARRAY_SIZE(0) && a->ndim >= 0
+      && a->ndim <= NL_MAXDIM && len >= NL_ARRAY_SIZE(a->ndim))
+    nl_arrayRelease(a);
+  return 0;
+}
+
+/* __len: #A, the number of elements */
+static int m_len(lua_State *L) {
+  nl_Array *a = selfArray(L);
+  lua_pushinteger(L, (lua_Integer)nl_arrayCount(a));
+  return 1;
+}
+
+/* A[k]: the element k in column order (design section 8). The address
+   is computed from the shape and the strides of the header; the element
+   is read into a C variable before anything is pushed. */
+static int elementAt(lua_State *L, nl_Array *a) {
+  const int64_t *shape = nl_arrayShape(a), *strides = nl_arrayStrides(a);
+  int64_t count = nl_arrayCount(a), k, r, offset = 0;
+  int isnum;
+  int32_t j;
+  lua_Integer key = lua_tointegerx(L, 2, &isnum);
+  if (!isnum)
+    return lnl_error(L, NULL, "index %s is not an integer",
+                     lnl_pushNumber(L, (double)lua_tonumber(L, 2)));
+  if (key < 0)
+    return lnl_error(L, NULL, "index %I: nothing counts from the end; the "
+                     "last element is A[#A]", (LUAI_UACINT)key);
+  if (key == 0)
+    return lnl_error(L, NULL, "index 0: indices count from 1");
+  if (key > count) {
+    if (count == 0)
+      return lnl_error(L, NULL, "index %I: the array has no elements",
+                       (LUAI_UACINT)key);
+    return lnl_error(L, NULL, "index %I: the array has %I element%s",
+                     (LUAI_UACINT)key, (LUAI_UACINT)count,
+                     count == 1 ? "" : "s");
+  }
+  r = (int64_t)key - 1;
+  for (j = 0; j < a->ndim; j++) {               /* fits: inside the
+                                                   checked view */
+    k = r % shape[j];
+    r /= shape[j];
+    offset += k * strides[j];
+  }
+  lnl_pushElement(L, a->dtype, nl_arrayData(a) + offset);
+  return 1;
+}
+
+/* The fields of an array, in the order of the reference */
+static const char *const fieldNames[] = {"shape", "dtype", "ndim", NULL};
+
+/* Known NumPy attributes that are no field or method of numlu, read
+   only when a field is missing (real, imag and size are methods, so
+   A.real is the method itself, as the migration page says) */
+static const struct {
+  const char *name, *use;
+} numpyHints[] = {
+  {"T", "A:transpose()"},
+  {"flat", "pairs(A) or A[k]"},
+  {"itemsize", "A.dtype"},
+  {"nbytes", "#A and A.dtype"},
+};
+
+/* At most this many names in one "did you mean" */
+#define HINT_SHOW 3
+
+/* A proposed name: distance, rank (0 a field, 1 a method) and name */
+typedef struct Cand {
+  int d, rank;
+  const char *name;
+} Cand;
+
+static int candBefore(const Cand *a, const Cand *b) {
+  if (a->d != b->d)
+    return a->d < b->d;
+  if (a->rank != b->rank)
+    return a->rank < b->rank;
+  return strcmp(a->name, b->name) < 0;
+}
+
+/* Keeps the HINT_SHOW first candidates in order, whatever the order in
+   which lua_next visits the methods */
+static void keepCand(Cand *best, int *n, const Cand *c) {
+  int i;
+  if (*n == HINT_SHOW && !candBefore(c, &best[HINT_SHOW - 1]))
+    return;
+  i = *n < HINT_SHOW ? (*n)++ : HINT_SHOW - 1;
+  while (i > 0 && candBefore(c, &best[i - 1])) {
+    best[i] = best[i - 1];
+    i--;
+  }
+  best[i] = *c;
+}
+
+/* Raises "A.<key> does not exist", with a hint: a NumPy attribute, or
+   the closest fields and methods (the methods are the fields of the
+   metatable whose names do not begin with "__"; the names stay alive in
+   the metatable while the message is built) */
+static int noField(lua_State *L, const char *key, size_t klen) {
+  Cand best[HINT_SHOW], c;
+  int limit = lnl_hintLimit(klen), nbest = 0, i;
+  luaL_Buffer b;
+  for (i = 0; i < (int)(sizeof numpyHints / sizeof numpyHints[0]); i++)
+    if (strcmp(key, numpyHints[i].name) == 0) {
+      luaL_where(L, 1);
+      lua_pushfstring(L, "A.%s does not exist; use %s", key,
+                      numpyHints[i].use);
+      lua_concat(L, 2);
+      return lua_error(L);
+    }
+  for (i = 0; fieldNames[i] != NULL; i++) {
+    c.d = lnl_hintDistance(key, klen, fieldNames[i],
+                           strlen(fieldNames[i]));
+    c.rank = 0;
+    c.name = fieldNames[i];
+    if (c.d <= limit)
+      keepCand(best, &nbest, &c);
+  }
+  luaL_checkstack(L, 4, NULL);
+  if (lua_getmetatable(L, 1)) {
+    int t = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, t) != 0) {
+      lua_pop(L, 1);                            /* the value */
+      if (lua_type(L, -1) == LUA_TSTRING) {     /* never lua_tolstring on
+                                                   another key type */
+        size_t len;
+        const char *name = lua_tolstring(L, -1, &len);
+        if (len >= 2 && name[0] == '_' && name[1] == '_')
+          continue;                             /* a metamethod */
+        c.d = lnl_hintDistance(key, klen, name, len);
+        c.rank = 1;
+        c.name = name;
+        if (c.d <= limit)
+          keepCand(best, &nbest, &c);
+      }
+    }
+  }
+  while (nbest > 1 && best[nbest - 1].d != best[0].d)
+    nbest--;
+  luaL_buffinit(L, &b);
+  luaL_where(L, 1);
+  luaL_addvalue(&b);
+  luaL_addstring(&b, "A.");
+  lnl_pushShown(L, key, klen);                  /* at most 64 bytes */
+  luaL_addvalue(&b);
+  luaL_addstring(&b, " does not exist");
+  for (i = 0; i < nbest; i++) {
+    luaL_addstring(&b, i == 0 ? "; did you mean "
+                   : i == nbest - 1 ? " or " : ", ");
+    luaL_addstring(&b, best[i].rank == 0 ? "A." : "A:");
+    luaL_addstring(&b, best[i].name);
+  }
+  if (nbest > 0)
+    luaL_addchar(&b, '?');
+  luaL_pushresult(&b);
+  return lua_error(L);
+}
+
+/* A.shape, A.dtype, A.ndim; the methods from the metatable */
+static int fieldOf(lua_State *L, nl_Array *a) {
+  size_t klen;
+  const char *key = lua_tolstring(L, 2, &klen);
+  if (strcmp(key, "shape") == 0 && klen == 5) {
+    int64_t shape[NL_MAXDIM];
+    int32_t ndim = a->ndim, j;
+    memcpy(shape, nl_arrayShape(a), (size_t)ndim * sizeof shape[0]);
+    lua_createtable(L, ndim, 0);
+    for (j = 0; j < ndim; j++) {
+      lua_pushinteger(L, (lua_Integer)shape[j]);
+      lua_rawseti(L, -2, j + 1);
+    }
+    return 1;
+  }
+  if (strcmp(key, "dtype") == 0 && klen == 5) {
+    lua_pushstring(L, nl_dtype(a->dtype)->name);  /* a constant string */
+    return 1;
+  }
+  if (strcmp(key, "ndim") == 0 && klen == 4) {
+    lua_pushinteger(L, (lua_Integer)a->ndim);
+    return 1;
+  }
+  if (!(klen >= 2 && key[0] == '_' && key[1] == '_')
+      && lua_getmetatable(L, 1)) {
+    lua_pushvalue(L, 2);
+    if (lua_rawget(L, -2) != LUA_TNIL)
+      return 1;
+    lua_pop(L, 2);
+  }
+  return noField(L, key, klen);
+}
+
+/* __index: an integer (also a float with an integer value) is an
+   element, a string a field or a method; every other key is an error */
+static int m_index(lua_State *L) {
+  nl_Array *a = selfArray(L);
+  switch (lua_type(L, 2)) {
+  case LUA_TNUMBER:
+    return elementAt(L, a);
+  case LUA_TSTRING:
+    return fieldOf(L, a);
+  default:
+    return lnl_error(L, NULL, "an array has elements A[k] and fields "
+                     "A.name; a key of type %s is neither",
+                     luaL_typename(L, 2));
+  }
+}
+
+void lnl_arrayMeta(lua_State *L, int mt) {
+  static const luaL_Reg metas[] = {
+    {"__gc", m_gc},
+    {"__index", m_index},
+    {"__len", m_len},
+    {NULL, NULL}
+  };
+  mt = lua_absindex(L, mt);
+  lua_pushvalue(L, mt);
+  luaL_setfuncs(L, metas, 0);
+  lua_pop(L, 1);
+}
+
+/***
+An N-D array: a userdata of numlu, made by the functions above and by
+the methods; `numlu.isarray(x)` tests for one. `A[k]` is element k in
+column order, for every shape; `#A` is the number of elements, so
+`for k = 1, #A do … A[k] … end` walks every array. `k` counts from 1 to
+`#A`; 0, a negative `k` and `k > #A` are an error (nothing counts from
+the end: the last element is `A[#A]`); a float with an integer value
+(`A[2.0]`) is the same as the integer. The element is a Lua value: a
+Boolean for bool, an integer for the integer dtypes, a float for float32
+and float64, an lcomplex value for the complex dtypes. Any other key is
+one of the fields below (`A.shape`) or a method (`A:copy()`); an unknown
+field is an error (`A.shpe does not exist; did you mean A.shape?`).
+
+    local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+    print(#A, A[1], A[2], A[6]) --> 6  1.0  4.0  6.0
+
+NumPy: `np.ndarray`, `A[k]` is `a.flat[k - 1]` (`a[0]` is a row there) ·
+Fortran: an array of any rank, `A[k]` is `A(k)` of a 1-D array (MATLAB's
+linear index `A(k)`)
+@type array
+*/
+
+/***
+The shape, a new Lua table `{n1, n2, …}` of the lengths of the axes, on
+every access (meant for the whole shape; `A:size(k)` gives one length
+without a table).
+NumPy: `a.shape` (a tuple) · Fortran: `shape(A)`
+@field shape
+*/
+
+/***
+The dtype as a name, e.g. `"float64"`, `"int16"`, `"complex128"`.
+NumPy: `a.dtype` (an object) · Fortran: `kind(A)`
+@field dtype
+*/
+
+/***
+The number of axes, 1 to 32; there are no 0-D arrays.
+NumPy: `a.ndim` · Fortran: `rank(A)`
+@field ndim
+*/

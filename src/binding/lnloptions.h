@@ -44,14 +44,21 @@
 /* Raises "<position>numlu.<name>: <text>": the position of the Lua code
    that called the binding function (luaL_where level 1), fname, ": " and
    fmt formatted as lua_pushfstring does (%s, %d, %I, %c, %p, %%; no %f,
-   use lnl_pushNumber). Never returns; declared int for
-   "return lnl_error(...)". */
+   use lnl_pushNumber). fname NULL leaves out "numlu.<name>: ", for the
+   element access and the fields of an array, which belong to no function
+   ("index 0: indices count from 1", #252). Never returns; declared int
+   for "return lnl_error(...)". */
 int lnl_error(lua_State *L, const char *fname, const char *fmt, ...);
 
 /* Pushes v as text in the shortest form that reads back exactly ("2.5",
    "0.1", "1e+300", "nan", "inf", "-inf"), independent of the locale, and
    returns it */
 const char *lnl_pushNumber(lua_State *L, double v);
+
+/* Pushes a name or string given by the script for a message, s[0 ...
+   len-1]: at most 64 bytes and then "...", a control byte (a zero too,
+   which %s would stop at) as \ddd; returns it */
+const char *lnl_pushShown(lua_State *L, const char *s, size_t len);
 
 /* Pushes the shape as text, the lengths joined by 'x' ("1x800", "2x3x4",
    "5" for 1-D), and returns it (borrows shape) */

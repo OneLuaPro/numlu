@@ -37,6 +37,7 @@ field without an error. Only `numlu.features` is a plain table.
 #include <string.h>
 
 #include "bebase.h"
+#include "lnlarray.h"
 #include "lnlcomplex.h"
 #include "lnlhint.h"
 #include "nlstatus.h"
@@ -322,8 +323,9 @@ static void setStrict(lua_State *L, int t, int core, const char *qual) {
 
 /***
 Tests whether a value is a numlu array.
-Never raises an error; a view is an array too. The metatable of the
-arrays is internal and no public way to test.
+Never raises an error; a view is an array too, and so is a released
+array. The metatable of the arrays is internal and no public way to test:
+a userdata that only carries it is no array.
 NumPy: `isinstance(x, np.ndarray)` · Fortran: –
 @function isarray
 @param x any value
@@ -332,7 +334,7 @@ other value
 @usage if numlu.isarray(x) then print(x.shape) end
 */
 static int l_isarray(lua_State *L) {
-  lua_pushboolean(L, luaL_testudata(L, 1, LNL_ARRAY_MT) != NULL);
+  lua_pushboolean(L, lnl_testArray(L, 1) != NULL);
   return 1;
 }
 
@@ -399,9 +401,10 @@ static NL_NOINLINE int openCore(lua_State *L) {
      package.loaded (#91, #247) */
   lnl_complexLoad(L);                           /* lcomplex */
   lcx = lua_gettop(L);
-  lua_createtable(L, 0, 16 + NSUBS);           /* lcomplex numlu */
+  lua_createtable(L, 0, 24 + NSUBS);           /* lcomplex numlu */
   core = lua_gettop(L);
   luaL_setfuncs(L, coreFuncs, 0);
+  luaL_setfuncs(L, lnl_createFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */
   lua_pushvalue(L, lcx);
@@ -418,8 +421,9 @@ static NL_NOINLINE int openCore(lua_State *L) {
   lua_setfield(L, -2, "hdf5");
   lua_setfield(L, core, "features");
   /* the metatable of the arrays, which lanes finds through the module
-     table (design section 6); the arrays fill it from api-create on */
+     table (design section 6), with __gc, __index and __len (#252) */
   luaL_newmetatable(L, LNL_ARRAY_MT);
+  lnl_arrayMeta(L, -1);
   lua_setfield(L, core, "__array_mt");
   /* the core into package.loaded first, then the submodules (#223) */
   luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);

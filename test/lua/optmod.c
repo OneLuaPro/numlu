@@ -11,8 +11,8 @@
 ** lnlhint.c and lnlcomplex.c as numlu, and its functions call the helpers
 ** of lnloptions.h with fixed allow lists, so that the spec checks them
 ** before any function of numlu takes an option. Every function checks
-** that the helper left the stack as it found it. Load numlu first:
-** fakeArray needs its metatable, the complex options need lcomplex.
+** that the helper left the stack as it found it. Load numlu first: the
+** complex options need lcomplex.
 */
 
 #include "nlport.h"
@@ -20,7 +20,6 @@
 #include "lua.h"
 #include "lauxlib.h"
 
-#include "lnlmodule.h"
 #include "lnloptions.h"
 
 NL_EXPORT int luaopen_optmod(lua_State *L);
@@ -252,16 +251,6 @@ static int l_error(lua_State *L) {
   return lnl_error(L, luaL_checkstring(L, 1), "%s", luaL_checkstring(L, 2));
 }
 
-/* fakeArray(): a userdata with the metatable of numlu's arrays, which
-   the option helpers take for an array */
-static int l_fakeArray(lua_State *L) {
-  lua_newuserdatauv(L, 1, 0);
-  if (luaL_getmetatable(L, LNL_ARRAY_MT) != LUA_TTABLE)
-    return luaL_error(L, "optmod: load numlu first");
-  lua_setmetatable(L, -2);
-  return 1;
-}
-
 static const luaL_Reg funcs[] = {
   {"check", l_check},
   {"method", l_method},
@@ -274,7 +263,6 @@ static const luaL_Reg funcs[] = {
   {"shape", l_shape},
   {"number", l_number},
   {"error", l_error},
-  {"fakeArray", l_fakeArray},
   {NULL, NULL}
 };
 
