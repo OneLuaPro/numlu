@@ -44,7 +44,8 @@
 /* The functions of the core that live in a file of their own, the list
    ended by {NULL, NULL}; luaopen_numlu puts them into the core table
    after coreFuncs of lnlmodule.c: lnl_createFuncs in lnlcreate.c (array,
-   zeros, ones, full, eye, diag, seq, linspace; #252) */
+   zeros, ones, full, eye, diag, seq, linspace; #252), then lnl_callFuncs
+   in lnlcall.c (gcoptions, memstats; declared in lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 
 /* The functions of the submodules, each list in the file of its

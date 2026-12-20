@@ -101,4 +101,53 @@ describe("numlu in lanes", function()
          assert.equals(numlu.complex, getmetatable(zw))
          assert.equals(bits(zin), bits(zw))
       end)
+
+   it("gives a new lane the default gcoptions and its own counter "
+         .. "(bind-gc, #253)", function()
+      local old = numlu.gcoptions{threshold = 12345, factor = 0.5, cap = 999}
+      finally(function() numlu.gcoptions(old) end)
+      local gen = lanes.gen("*", {required = {"numlu"}}, laneFunction([[
+         return function()
+            local nl = require "numlu"
+            local o = nl.gcoptions()
+            local before = nl.memstats().since_gc
+            nl.zeros(10)
+            return o.threshold, o.factor, o.cap,
+               nl.memstats().since_gc - before
+         end]]))
+      local r = table.pack(gen():join())
+      assert.same({n = 5, true, 64 * 1024 * 1024, 2.0, 1024 * 1024 * 1024,
+                   80 + 128}, r)
+      assert.same({threshold = 12345, factor = 0.5, cap = 999},
+                  numlu.gcoptions())
+   end)
+
+   it("releases an array before an older finalizer at the close of a "
+         .. "lane (#192)", function()
+      -- the lane's state closes when its results are taken; Lua then
+      -- finalizes in reverse order of creation, so the array made after
+      -- its owner is released first, and the owner's finalizer gets the
+      -- clear error
+      local linda = lanes.linda()
+      local gen = lanes.gen("*", {required = {"numlu"}}, laneFunction([[
+         return function(l)
+            local nl = require "numlu"
+            local owner = setmetatable({}, {__gc = function(o)
+               local ok, msg = pcall(function() return o.A[1] end)
+               l:send("seen", {ok, msg})
+            end})
+            owner.A = nl.zeros(3)
+            _G.owner = owner             -- alive until the state closes
+            return true
+         end]]))
+      collectgarbage()
+      local base = numlu.memstats().live_bytes
+      assert.same({n = 2, true, true}, table.pack(gen(linda):join()))
+      local _, seen = linda:receive(5, "seen")
+      assert.is_table(seen)
+      assert.is_false(seen[1])
+      assert.matches("the array has been released (A:free(), <close> or "
+                        .. "its finalizer)", seen[2], 1, true)
+      assert.equals(base, numlu.memstats().live_bytes)
+   end)
 end)

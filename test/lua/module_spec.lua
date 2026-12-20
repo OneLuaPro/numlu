@@ -94,8 +94,9 @@ describe("require 'numlu'", function()
       end
       table.sort(fields)
       assert.equals("_BACKEND _VERSION __array_mt array blas complex diag "
-                       .. "eye features fft full io isarray lapack linalg "
-                       .. "linspace nan ones random seq signal stats zeros",
+                       .. "eye features fft full gcoptions io isarray lapack "
+                       .. "linalg linspace memstats nan ones random seq "
+                       .. "signal stats zeros",
                     table.concat(fields, " "))
    end)
 end)

@@ -18,7 +18,8 @@
 # per-configuration subdirectory, so the tests know the directory.
 set(NUMLU_BINDING_SOURCES
   lnlmodule.c lnlmodule.h lnlcomplex.c lnlcomplex.h lnlhint.c lnlhint.h
-  lnloptions.c lnloptions.h lnlarray.c lnlarray.h lnlcreate.c lnllinalg.c
+  lnloptions.c lnloptions.h lnlarray.c lnlarray.h lnlcall.c lnlcall.h
+  lnlcreate.c lnllinalg.c
   lnlblas.c lnllapack.c lnlfft.c lnlrandom.c lnlstats.c lnlio.c
   lnlsignal.c)
 
@@ -52,4 +53,9 @@ if(NUMLU_BUILD_TESTS)
   numlu_binding_module(test_numlu_failstep
     "${CMAKE_CURRENT_BINARY_DIR}/failstep")
   target_compile_definitions(test_numlu_failstep PRIVATE LNL_TEST_FAIL_STEP)
+  # A test copy with the test switch of nl_alloc as the function
+  # numlu.__testfailalloc(n) (lnlcall.c), for the emergency collection
+  # and the paths of "not enough memory" (bind-gc, design #253)
+  numlu_binding_module(test_numlu_hooks "${CMAKE_CURRENT_BINARY_DIR}/hooks")
+  target_compile_definitions(test_numlu_hooks PRIVATE LNL_TEST_HOOKS)
 endif()

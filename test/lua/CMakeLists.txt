@@ -113,6 +113,10 @@ numlu_busted_test(test_busted_failstep "${proc}/failstep_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_failstep>" ${lmod})
 numlu_busted_test(test_busted_lcomplex "${proc}/lcomplex_spec.lua" ${dir}
   ${lmod})
+# The emergency collection and "not enough memory" (bind-gc, design #253)
+# against the test copy with the test switch of nl_alloc
+numlu_busted_test(test_busted_hooks "${proc}/hooks_spec.lua"
+  "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 # The helpers of options tables, dtype names and axis numbers
 # (bind-options, design #251), which no function of numlu uses yet: the
 # test module optmod, built from optmod.c and the binding's own

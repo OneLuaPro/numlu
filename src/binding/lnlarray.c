@@ -6,8 +6,9 @@
 */
 
 /*
-** lnlarray.c - the Lua userdata of the arrays, element access, fields
-** and Lua values as elements (task api-create; see lnlarray.h)
+** lnlarray.c - the Lua userdata of the arrays, element access, fields,
+** free and <close>, and Lua values as elements (tasks api-create and
+** bind-gc; see lnlarray.h)
 */
 
 /***
@@ -16,6 +17,7 @@
 
 #include "lnlarray.h"
 
+#include <assert.h>
 #include <math.h>
 #include <string.h>
 
@@ -66,36 +68,30 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   return a;
 }
 
-nl_Array *lnl_newArray(lua_State *L, const char *fname, int dtype,
-                       int32_t ndim, const int64_t *shape, int zero) {
+nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
+                       const int64_t *shape, int zero) {
+  lua_State *L = call->L;
   const nl_DType *dt = nl_dtype(dtype);
   nl_Array *a;
   int rc;
+  assert(call->nheld == 0);                     /* results before the
+                                                   operands are held */
   if (nl_arrayCheckShape(ndim, shape, (int64_t)dt->size, NULL, NULL)
       != NL_OK)
-    lnl_error(L, fname, "shape %s of %s needs more than 2^63 - 1 bytes",
-              lnl_pushShape(L, ndim, shape), dt->name);
+    lnl_error(L, call->fname, "shape %s of %s needs more than 2^63 - 1 "
+              "bytes", lnl_pushShape(L, ndim, shape), dt->name);
   /* the metatable only after nl_arrayNew: __gc must never see the
      uninitialized memory of the userdata; nothing between the two
-     raises */
+     raises. The emergency collection that nl_alloc may run finds the
+     userdata on the stack, without a metatable. */
   a = (nl_Array *)lua_newuserdatauv(L, NL_ARRAY_SIZE(ndim), 0);
-  rc = nl_arrayNew(a, dtype, ndim, shape, zero, NULL);
+  rc = nl_arrayNew(a, dtype, ndim, shape, zero, &call->lowMemory);
   luaL_setmetatable(L, LNL_ARRAY_MT);
   if (rc != NL_OK)                              /* NL_ENOMEM */
-    lnl_error(L, fname, "not enough memory for an array of shape %s of %s",
-              lnl_pushShape(L, ndim, shape), dt->name);
+    lnl_error(L, call->fname, "not enough memory for an array of shape %s "
+              "of %s", lnl_pushShape(L, ndim, shape), dt->name);
+  lnl_callCharge(call, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
   return a;
-}
-
-nl_Array *lnl_holdOperand(lua_State *L, int arg, const char *fname,
-                          nl_ArrayStore *store) {
-  nl_Array *a = lnl_checkArray(L, arg, fname);
-  nl_arrayClone(&store->a, a);
-  return &store->a;
-}
-
-void lnl_dropOperand(nl_ArrayStore *store) {
-  nl_arrayRelease(&store->a);
 }
 
 /* ---- Lua values and elements ------------------------------------------- */
@@ -290,6 +286,28 @@ static int m_gc(lua_State *L) {
   if (own && len >= NL_ARRAY_SIZE(0) && a->ndim >= 0
       && a->ndim <= NL_MAXDIM && len >= NL_ARRAY_SIZE(a->ndim))
     nl_arrayRelease(a);
+  return 0;
+}
+
+/* The header of argument 1 of free and __close: an array, released or
+   not (A:free() on a released array fails earlier, in __index; free
+   called through numlu.__array_mt returns false there) */
+static nl_Array *anyArray(lua_State *L) {
+  nl_Array *a = toArray(L, 1);
+  if (a == NULL)
+    luaL_typeerror(L, 1, "numlu.array");
+  return a;
+}
+
+static int m_free(lua_State *L) {
+  lua_pushboolean(L, nl_arrayRelease(anyArray(L)));
+  return 1;
+}
+
+/* __close: the same as free(), for local A <close> = ...; an array
+   released before is left alone */
+static int m_close(lua_State *L) {
+  nl_arrayRelease(anyArray(L));
   return 0;
 }
 
@@ -499,8 +517,10 @@ static int m_index(lua_State *L) {
 void lnl_arrayMeta(lua_State *L, int mt) {
   static const luaL_Reg metas[] = {
     {"__gc", m_gc},
+    {"__close", m_close},
     {"__index", m_index},
     {"__len", m_len},
+    {"free", m_free},
     {NULL, NULL}
   };
   mt = lua_absindex(L, mt);
@@ -549,4 +569,25 @@ NumPy: `a.dtype` (an object) · Fortran: `kind(A)`
 The number of axes, 1 to 32; there are no 0-D arrays.
 NumPy: `a.ndim` · Fortran: `rank(A)`
 @field ndim
+*/
+
+/***
+Gives up this array object's reference to its memory, at once.
+The memory is freed when no other array object refers to it any more (a
+view, the copy of the array in another lane); the return value tells
+whether this call freed it. Afterwards the array is unusable: every
+element access, field, method and function raises an error
+(`the array has been released`), as Lua's `file:close()` does for a
+closed file; a `<close>` at the end of the block leaves it alone.
+`local A <close> = …` does the same as `A:free()` when the block ends.
+Without either, the collector frees the array some time after its last
+use; numlu runs a full collection itself when the arrays of a Lua state
+have grown by the amount `numlu.gcoptions` sets.
+NumPy: – (`del a` drops one Python reference) · Fortran: `deallocate(A)`
+@function array:free
+@treturn boolean `true` if this call freed the memory, `false` if other
+array objects still refer to it
+@usage local A = numlu.zeros(1000, 1000)
+-- ... work with A
+A:free()                  -- 8 MB free now, not at the next collection
 */

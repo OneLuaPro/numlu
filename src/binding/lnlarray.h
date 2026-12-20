@@ -7,20 +7,22 @@
 
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
-** fields, and Lua values as elements (task api-create; design sections
-** 5 to 8, #17, #64, #98, #164, #192, #196, #200, #217, #222, #252; G82)
+** fields, and Lua values as elements (tasks api-create and bind-gc;
+** design sections 5 to 8, #17, #64, #98, #164, #192, #196, #200, #217,
+** #222, #252, #253; G82, G83)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
 ** metatable LNL_ARRAY_MT (lnlmodule.h). lnl_newArray makes one; nothing
 ** else creates the userdata or sets the metatable. The metatable has
-** __gc (gives up the reference: the header goes to the state "no
-** buffer", as after A:free()), __index (A[k] in column order, the fields
-** shape, dtype, ndim and, from later tasks, the methods, which live in
-** the metatable under their names) and __len (#A, the number of
-** elements). Element access and fields take no reference to the buffer
-** and allocate nothing while they hold the data pointer: they read the
-** element or the shape into C variables first (design section 6).
+** __gc and __close (both give up the reference: the header goes to the
+** state "no buffer", as after A:free()), __index (A[k] in column order,
+** the fields shape, dtype, ndim and the methods, which live in the
+** metatable under their names: free, from later tasks the others) and
+** __len (#A, the number of elements). Element access and fields take
+** no reference to the buffer and allocate nothing while they hold the
+** data pointer: they read the element or the shape into C variables
+** first (design section 6).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
@@ -38,6 +40,7 @@
 
 #include "lua.h"
 
+#include "lnlcall.h"
 #include "nlarray.h"
 #include "nlcomplex.h"
 
@@ -73,13 +76,17 @@ void lnl_arrayMeta(lua_State *L, int mt);
    own; zero != 0 sets every element to 0 bytes, otherwise the elements
    are undefined and the caller writes all of them before Lua sees the
    array. ndim must be 1 ... NL_MAXDIM and every length >= 0 (the caller
-   checked them). Raises "numlu.<name>: shape 2x3 of float64 needs more
-   than 2^63 - 1 bytes" for an overflowing size and "numlu.<name>: not
-   enough memory for an array of shape ..." if the buffer cannot be
-   allocated; fname is the name for the message ("numlu.zeros"). Returns
-   the header in the userdata (borrows shape). */
-nl_Array *lnl_newArray(lua_State *L, const char *fname, int dtype,
-                       int32_t ndim, const int64_t *shape, int zero);
+   checked them). The buffer comes from nl_alloc with the low-memory
+   callback of the call (an emergency collection, then one more try), and
+   the new array is charged to the counter of the state with its buffer
+   bytes plus LNL_ARRAY_CHARGE (lnlcall.h). Raises "numlu.<name>: shape
+   2x3 of float64 needs more than 2^63 - 1 bytes" for an overflowing size
+   and "numlu.<name>: not enough memory for an array of shape ..." if the
+   buffer cannot be allocated, with the name of the call ("numlu.zeros").
+   Must not be called while the call holds operands (lnl_callHold).
+   Returns the header in the userdata (borrows shape). */
+nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
+                       const int64_t *shape, int zero);
 
 /* The header if the value at idx is a numlu array (also one that has
    been released), else NULL; never raises */
@@ -92,20 +99,6 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    (A:free(), <close> or its finalizer)" for an array without a
    buffer. */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
-
-/* An operand of a core call (design section 6, rule (1)): a copy of the
-   header of the array at argument arg with a reference of its own, in
-   *store. Call it after the result and every buffer of the call exist
-   (it reads the Lua header again, which a finalizer may have released
-   meanwhile, and raises the error of lnl_checkArray then); between it
-   and lnl_dropOperand only the core call runs, no Lua API call that can
-   raise (G31). Returns &store->a. bind-gc turns this into the shared
-   helper of every binding function. */
-nl_Array *lnl_holdOperand(lua_State *L, int arg, const char *fname,
-                          nl_ArrayStore *store);
-
-/* Gives up the reference of lnl_holdOperand */
-void lnl_dropOperand(nl_ArrayStore *store);
 
 /* The kind of the Lua value at idx as an element: NL_KIND_BOOL for a
    Boolean, NL_KIND_INT for a Lua integer, NL_KIND_FLOAT for a Lua float,

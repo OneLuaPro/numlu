@@ -8,10 +8,12 @@
 /*
 ** lnlcreate.c - creating arrays: array, zeros, ones, full, eye, diag,
 ** seq, linspace (task api-create; design sections 5, 7 to 9, #23, #33,
-** #64, #96, #99, #126, #164, #186, #191, #192, #194, #196, #200, #252)
+** #64, #96, #99, #126, #164, #186, #191, #192, #194, #196, #200, #252,
+** #253)
 **
-** Every function checks all its arguments before it creates the array,
-** and every array is made by lnl_newArray (lnlarray.h). The values are
+** Every function runs in an lnl_Call (lnlcall.h: the threshold GC first)
+** and checks all its arguments before it creates the array, and every
+** array is made by lnl_newArray (lnlarray.h). The values are
 ** written into the new array before Lua sees it: by the generated fill
 ** and copy kernels through the iterator (ones, full, eye, diag), or, for
 ** array, seq and linspace, which make their values one by one, straight
@@ -29,6 +31,7 @@
 #include <string.h>
 
 #include "lnlarray.h"
+#include "lnlcall.h"
 #include "lnloptions.h"
 #include "nldtype.h"
 #include "nliter.h"
@@ -186,9 +189,10 @@ static int splitArgs(lua_State *L, const char *fname, int nvalues,
 
 /* Fills the view with the element e through the iterator; returns the
    status of nl_iterInit */
-static int fillView(const nl_Array *view, const lnl_Element *e) {
+static int fillView(lnl_Call *call, const nl_Array *view,
+                    const lnl_Element *e) {
   nl_Iter it;
-  int rc = nl_iterInit(&it, view, 0, NULL, 0, NULL);
+  int rc = nl_iterInit(&it, view, 0, NULL, 0, &call->lowMemory);
   if (rc == NL_OK)
     nl_iterRuns(&it, nl_kernFill[view->dtype], (void *)e);
   nl_iterFree(&it);
@@ -463,9 +467,11 @@ local M = numlu.array{true, false, true}       -- bool
 local I = numlu.array({1, 2, 3}, {dtype = "int64"})
 */
 static int l_array(lua_State *L) {
+  lnl_Call call;
   Walk w;
   nl_Array *a;
   int dtype;
+  lnl_callBegin(L, &call, FNAME);
   if (lnl_testArray(L, 1) != NULL)
     return lnl_error(L, FNAME, "argument 1 is a numlu array already; copy "
                      "it with A:copy()");
@@ -481,7 +487,7 @@ static int l_array(lua_State *L) {
   if (dtype == NL_NOTYPE)
     dtype = w.seenBool ? NL_BOOL : w.seenComplex ? NL_COMPLEX128
       : NL_FLOAT64;
-  a = lnl_newArray(L, FNAME, dtype, w.ndim, w.shape, 0);
+  a = lnl_newArray(&call, dtype, w.ndim, w.shape, 0);
   w.dtype = dtype;
   w.data = nl_arrayData(a);
   memcpy(w.strides, nl_arrayStrides(a), (size_t)w.ndim * sizeof(int64_t));
@@ -512,21 +518,24 @@ size, an empty shape table (`zeros({})`), more than 32 lengths
 local I = numlu.zeros({2, 2}, {dtype = "int64"})
 */
 static int l_zeros(lua_State *L) {
+  lnl_Call call;
   int32_t ndim;
   int64_t shape[NL_MAXDIM];
-  int last, opts = splitArgs(L, "numlu.zeros", 0, &last), dtype;
+  int last, opts, dtype;
+  lnl_callBegin(L, &call, "numlu.zeros");
+  opts = splitArgs(L, "numlu.zeros", 0, &last);
   checkShape(L, "numlu.zeros", 1, last, &ndim, shape);
   dtype = optDtype(L, opts, "numlu.zeros", NL_FLOAT64);
-  lnl_newArray(L, "numlu.zeros", dtype, ndim, shape, 1);
+  lnl_newArray(&call, dtype, ndim, shape, 1);
   return 1;
 }
 
 /* Creates the array of zeros, ones and full and fills it with e */
-static int filled(lua_State *L, const char *fname, int dtype, int32_t ndim,
+static int filled(lnl_Call *call, int dtype, int32_t ndim,
                   const int64_t *shape, const lnl_Element *e) {
-  nl_Array *a = lnl_newArray(L, fname, dtype, ndim, shape, 0);
-  if (fillView(a, e) != NL_OK)                  /* never: one operand */
-    return lnl_error(L, fname, "not enough memory");
+  nl_Array *a = lnl_newArray(call, dtype, ndim, shape, 0);
+  if (fillView(call, a, e) != NL_OK)            /* never: one operand */
+    return lnl_error(call->L, call->fname, "not enough memory");
   return 1;
 }
 
@@ -543,14 +552,17 @@ NumPy: `np.ones((3, 4))` · Fortran: `A = 1`
 local M = numlu.ones(2, 2, {dtype = "bool"})
 */
 static int l_ones(lua_State *L) {
+  lnl_Call call;
   int32_t ndim;
   int64_t shape[NL_MAXDIM];
-  int last, opts = splitArgs(L, "numlu.ones", 0, &last), dtype;
+  int last, opts, dtype;
   lnl_Element e;
+  lnl_callBegin(L, &call, "numlu.ones");
+  opts = splitArgs(L, "numlu.ones", 0, &last);
   checkShape(L, "numlu.ones", 1, last, &ndim, shape);
   dtype = optDtype(L, opts, "numlu.ones", NL_FLOAT64);
   oneOf(L, dtype, &e);
-  return filled(L, "numlu.ones", dtype, ndim, shape, &e);
+  return filled(&call, dtype, ndim, shape, &e);
 }
 
 /***
@@ -574,11 +586,14 @@ local B = numlu.full({2, 2}, true)          -- bool
 local C = numlu.full(3, 0, {dtype = "int32"})
 */
 static int l_full(lua_State *L) {
+  lnl_Call call;
   int32_t ndim;
   int64_t shape[NL_MAXDIM];
-  int last, opts = splitArgs(L, "numlu.full", 1, &last), dtype, code;
-  int value = last + 1;
+  int last, opts, dtype, code, value;
   lnl_Element e;
+  lnl_callBegin(L, &call, "numlu.full");
+  opts = splitArgs(L, "numlu.full", 1, &last);
+  value = last + 1;
   checkShape(L, "numlu.full", 1, last, &ndim, shape);
   switch (lnl_valueKind(L, value)) {
   case NL_KIND_BOOL:
@@ -600,7 +615,7 @@ static int l_full(lua_State *L) {
   if (code != LNL_ELEM_OK)
     return lnl_elementError(L, "numlu.full", code, value, dtype,
                             "the value");
-  return filled(L, "numlu.full", dtype, ndim, shape, &e);
+  return filled(&call, dtype, ndim, shape, &e);
 }
 
 /* ---- eye, diag ---------------------------------------------------------- */
@@ -623,12 +638,15 @@ NumPy: `np.eye(m, n)` (with an offset `k` there) · Fortran: –
 local E = numlu.eye(2, 3, {dtype = "int64"})
 */
 static int l_eye(lua_State *L) {
+  lnl_Call call;
   int32_t ndim;
   int64_t shape[NL_MAXDIM], stride;
-  int last, opts = splitArgs(L, "numlu.eye", 0, &last), dtype;
+  int last, opts, dtype;
   nl_ArrayStore diag;
   nl_Array *a;
   lnl_Element e;
+  lnl_callBegin(L, &call, "numlu.eye");
+  opts = splitArgs(L, "numlu.eye", 0, &last);
   checkShape(L, "numlu.eye", 1, last, &ndim, shape);
   if (ndim > 2)
     return lnl_error(L, "numlu.eye", "%d lengths; eye takes m or m, n",
@@ -637,10 +655,10 @@ static int l_eye(lua_State *L) {
     shape[1] = shape[0];
   dtype = optDtype(L, opts, "numlu.eye", NL_FLOAT64);
   oneOf(L, dtype, &e);
-  a = lnl_newArray(L, "numlu.eye", dtype, 2, shape, 1);
+  a = lnl_newArray(&call, dtype, 2, shape, 1);
   stride = nl_arrayStrides(a)[1] + nl_arrayStrides(a)[0];
   viewOf(&diag, a, 0, shape[0] < shape[1] ? shape[0] : shape[1], stride);
-  if (fillView(&diag.a, &e) != NL_OK) {         /* never: one operand */
+  if (fillView(&call, &diag.a, &e) != NL_OK) {         /* never: one operand */
     nl_arrayRelease(&diag.a);
     return lnl_error(L, "numlu.eye", "not enough memory");
   }
@@ -667,12 +685,16 @@ more axes
 local U = numlu.diag(numlu.ones(2), 1)                -- 3 x 3
 */
 static int l_diag(lua_State *L) {
-  nl_Array *v = lnl_checkArray(L, 1, "numlu.diag"), *a, *in;
+  static const int operand = 1;
+  lnl_Call call;
+  nl_Array *v, *a, *in;
   nl_ArrayStore held, diag;
   int64_t n, k = 0, absk, size, shape[2], offset, elsize;
   nl_Iter it;
   nl_ConvCtx ctx;
   int rc;
+  lnl_callBegin(L, &call, "numlu.diag");
+  v = lnl_checkArray(L, 1, "numlu.diag");
   if (v->ndim != 1) {
     const char *s = lnl_pushShape(L, v->ndim, nl_arrayShape(v));
     if (v->ndim == 2)
@@ -697,20 +719,24 @@ static int l_diag(lua_State *L) {
                      (LUAI_UACINT)n);
   absk = k < 0 ? -k : k;
   shape[0] = shape[1] = size;
-  a = lnl_newArray(L, "numlu.diag", v->dtype, 2, shape, 1);
+  a = lnl_newArray(&call, v->dtype, 2, shape, 1);
   elsize = (int64_t)nl_dtype(a->dtype)->size;
   /* element (1, k + 1) above the main diagonal, (|k| + 1, 1) below it */
   offset = (k >= 0 ? absk * size : absk) * elsize;
+  /* the operand after the result exists (#205), and the view on the
+     result, which holds a reference of its own, only after that: the
+     hold raises for an operand that a finalizer released meanwhile, and
+     nothing may raise while a C-stack header holds a reference (G31) */
+  lnl_callHold(&call, 1, &operand, &held, &in);
   viewOf(&diag, a, offset, n, (size + 1) * elsize);
-  in = lnl_holdOperand(L, 1, "numlu.diag", &held);  /* after the result
-                                                       exists (#205) */
-  rc = nl_iterInit(&it, &diag.a, 1, (const nl_Array *const *)&in, 0, NULL);
+  rc = nl_iterInit(&it, &diag.a, 1, (const nl_Array *const *)&in, 0,
+                   &call.lowMemory);
   if (rc == NL_OK) {
     ctx.bad = NULL;
     nl_iterRuns(&it, nl_kernConvert[in->dtype][in->dtype], &ctx);
   }
   nl_iterFree(&it);
-  lnl_dropOperand(&held);
+  lnl_callDrop(&call);
   nl_arrayRelease(&diag.a);
   if (rc != NL_OK)                              /* never: a new buffer
                                                    shares nothing */
@@ -735,7 +761,7 @@ static int tooMany(lua_State *L, const char *fname, double count) {
    #186, #191): the count by the three branches of colonop.m, the end
    point snapped to stop within the tolerance, the elements filled from
    both ends */
-static int seqFloat(lua_State *L, double a, double d, double b) {
+static int seqFloat(lnl_Call *call, double a, double d, double b) {
   double tol = 2.0 * DBL_EPSILON * fmax(fabs(a), fabs(b));
   double sig = d > 0 ? 1.0 : -1.0, n, c;
   int64_t count, k, half, last;
@@ -755,10 +781,9 @@ static int seqFloat(lua_State *L, double a, double d, double b) {
   if (n < 0)
     n = -1;
   if (!(n + 1 < COUNT_LIMIT))
-    return tooMany(L, "numlu.seq", n + 1);
+    return tooMany(call->L, "numlu.seq", n + 1);
   count = (int64_t)n + 1;
-  x = (double *)nl_arrayData(lnl_newArray(L, "numlu.seq", NL_FLOAT64, 1,
-                                          &count, 0));
+  x = (double *)nl_arrayData(lnl_newArray(call, NL_FLOAT64, 1, &count, 0));
   if (count == 0)
     return 1;
   c = a + n * d;                                /* the end point */
@@ -778,7 +803,7 @@ static int seqFloat(lua_State *L, double a, double d, double b) {
 /* seq in int64 arithmetic (#192): the direction first, then the count as
    |stop - start| floor-divided by |step| in uint64_t, the elements start
    + k * step wrapped through uint64_t as Lua does (they stay in range) */
-static int seqInt(lua_State *L, int64_t a, int64_t d, int64_t b) {
+static int seqInt(lnl_Call *call, int64_t a, int64_t d, int64_t b) {
   uint64_t ua = (uint64_t)a, ud = (uint64_t)d, n, absd;
   int64_t count, k, *x;
   if ((a < b && d < 0) || (b < a && d > 0)) {
@@ -787,11 +812,10 @@ static int seqInt(lua_State *L, int64_t a, int64_t d, int64_t b) {
     absd = d > 0 ? ud : (uint64_t)0 - ud;
     n = (a <= b ? (uint64_t)b - ua : ua - (uint64_t)b) / absd;
     if (!((double)n + 1 < COUNT_LIMIT))
-      return tooMany(L, "numlu.seq", (double)n + 1);
+      return tooMany(call->L, "numlu.seq", (double)n + 1);
     count = (int64_t)n + 1;
   }
-  x = (int64_t *)nl_arrayData(lnl_newArray(L, "numlu.seq", NL_INT64, 1,
-                                           &count, 0));
+  x = (int64_t *)nl_arrayData(lnl_newArray(call, NL_INT64, 1, &count, 0));
   for (k = 0; k < count; k++)
     x[k] = (int64_t)(ua + (uint64_t)k * ud);
   return 1;
@@ -836,8 +860,10 @@ local i = numlu.seq(1, 10, 3, {dtype = "int64"})   -- 1 4 7 10
 */
 static int l_seq(lua_State *L) {
   static const char *const what[] = {"start", "stop", "step"};
+  lnl_Call call;
   int opts = 4, dtype, i;
   double v[3];
+  lnl_callBegin(L, &call, "numlu.seq");
   v[0] = checkNumber(L, 1);
   v[1] = checkNumber(L, 2);
   if (lua_gettop(L) < 3)
@@ -865,9 +891,9 @@ static int l_seq(lua_State *L) {
   if (dtype == NL_INT64) {
     int64_t a = seqInteger(L, 1, "start"), b = seqInteger(L, 2, "stop");
     int64_t d = seqInteger(L, 3, "step");
-    return seqInt(L, a, d, b);
+    return seqInt(&call, a, d, b);
   }
-  return seqFloat(L, v[0], v[2], v[1]);
+  return seqFloat(&call, v[0], v[2], v[1]);
 }
 
 /***
@@ -887,10 +913,14 @@ negative or fractional `n`, another dtype
 @usage local x = numlu.linspace(0, 1, 5)   -- 0 0.25 0.5 0.75 1
 */
 static int l_linspace(lua_State *L) {
-  double a = checkNumber(L, 1), b = checkNumber(L, 2), delta, step, *y;
+  lnl_Call call;
+  double a, b, delta, step, *y;
   int64_t n, k, div;
   int dtype, isnum;
   lua_Integer nn;
+  lnl_callBegin(L, &call, "numlu.linspace");
+  a = checkNumber(L, 1);
+  b = checkNumber(L, 2);
   checkNumber(L, 3);
   dtype = optDtype(L, 4, "numlu.linspace", NL_FLOAT64);
   if (dtype != NL_FLOAT64)
@@ -915,8 +945,7 @@ static int l_linspace(lua_State *L) {
   if (!isfinite(b - a))                 /* 0 * inf would give a NaN */
     return lnl_error(L, "numlu.linspace", "b - a is %s; the span from a "
                      "to b must be finite", lnl_pushNumber(L, b - a));
-  y = (double *)nl_arrayData(lnl_newArray(L, "numlu.linspace", NL_FLOAT64,
-                                          1, &n, 0));
+  y = (double *)nl_arrayData(lnl_newArray(&call, NL_FLOAT64, 1, &n, 0));
   /* numpy.linspace with endpoint=True: y = k * step + a, or (k / div) *
      delta + a where step is 0 (subnormal steps, numpy gh-5437), and with
      n = 1 y = 0 * delta + a; the last value is b */

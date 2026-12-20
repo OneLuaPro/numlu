@@ -38,6 +38,7 @@ field without an error. Only `numlu.features` is a plain table.
 
 #include "bebase.h"
 #include "lnlarray.h"
+#include "lnlcall.h"
 #include "lnlcomplex.h"
 #include "lnlhint.h"
 #include "nlstatus.h"
@@ -401,10 +402,13 @@ static NL_NOINLINE int openCore(lua_State *L) {
      package.loaded (#91, #247) */
   lnl_complexLoad(L);                           /* lcomplex */
   lcx = lua_gettop(L);
+  /* the counters of numlu's own byte accounting in this state (#253) */
+  lnl_callOpen(L);
   lua_createtable(L, 0, 24 + NSUBS);           /* lcomplex numlu */
   core = lua_gettop(L);
   luaL_setfuncs(L, coreFuncs, 0);
   luaL_setfuncs(L, lnl_createFuncs, 0);
+  luaL_setfuncs(L, lnl_callFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */
   lua_pushvalue(L, lcx);
@@ -421,7 +425,8 @@ static NL_NOINLINE int openCore(lua_State *L) {
   lua_setfield(L, -2, "hdf5");
   lua_setfield(L, core, "features");
   /* the metatable of the arrays, which lanes finds through the module
-     table (design section 6), with __gc, __index and __len (#252) */
+     table (design section 6), with __gc, __close, __index, __len and the
+     methods (#252, #253) */
   luaL_newmetatable(L, LNL_ARRAY_MT);
   lnl_arrayMeta(L, -1);
   lua_setfield(L, core, "__array_mt");

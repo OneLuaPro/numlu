@@ -118,6 +118,32 @@ instruments, MATLAB `single`) and are converted with `A:astype("float64")`
 for computing. dtypes are strings: `{dtype = "int16"}`. A constructor makes
 `float64` by default, also from Lua integers.
 
+## Memory
+
+The data of an array live outside Lua, in memory of numlu's own; Lua's
+collector sees only the small array object. numlu therefore counts the
+bytes of the arrays each Lua state creates and runs a full collection
+itself when they pass a threshold (`numlu.gcoptions`; by default 64 MB, or
+twice the Lua heap after numlu's last collection, at most 1 GB), and once
+more before it reports `not enough memory`. A loop over large temporary
+arrays needs nothing more. To free an array at once, use `<close>` or
+`A:free()`:
+
+```lua
+do
+   local T <close> = numlu.zeros(1000, 1000)   -- 8 MB
+   -- ... work with T
+end                                         -- freed here
+```
+
+Afterwards the array is unusable: every use raises an error. A view or
+another lane that shares the memory keeps it alive; `A:free()` returns
+whether this call freed it. `numlu.memstats()` shows the memory numlu
+holds, e.g. for a leak test. Inside a finalizer numlu cannot collect, and
+a finalizer may find an array it holds already released; see
+@{04-lanes.md|numlu and lanes} for both and for arrays shared between
+lanes.
+
 ## Errors
 
 Wrong usage raises an error with a message that names the function, the
