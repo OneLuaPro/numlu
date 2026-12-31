@@ -98,9 +98,9 @@ describe("require 'numlu'", function()
                        .. "equal expand eye features fft flip full "
                        .. "gcoptions imag io isarray isclose iscontiguous "
                        .. "isfortran lapack linalg linspace memstats nan "
-                       .. "ones permute random ravel readonly real reshape "
-                       .. "seq signal split squeeze stack stats totable "
-                       .. "transpose tril triu zeros",
+                       .. "ones permute printoptions random ravel readonly "
+                       .. "real reshape seq signal split squeeze stack "
+                       .. "stats totable transpose tril triu zeros",
                     table.concat(fields, " "))
    end)
 end)
@@ -238,6 +238,7 @@ describe("the strict module tables (section 8, #25, #97, #159, #246)",
          {"concatenate", "use numlu.concat"},
          {"frombuffer", "use numlu.io.frombytes"},
          {"matrix_rank", "use numlu.linalg.rank"},
+         {"set_printoptions", "use numlu.printoptions"},
          {"trapezoid", "use numlu.trapz"},
          {"testing", "use require \"numlu.testing\""},
       }

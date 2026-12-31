@@ -83,6 +83,19 @@ print(A(1, ":"))                      -- the first row, a view
 print(A[2])                           -- 2.0, the second element in column order
 ```
 
+`print(A)` shows dtype and shape, then the rows:
+
+```lua
+print(numlu.array{{1, 2.5}, {-3, 100}})
+-- numlu.array<float64>(2, 2)
+--    1.0    2.5
+--   -3.0  100.0
+```
+
+Arrays of 1000 elements or more are shortened to the ends of their axes, and
+floats show at most 4 digits after the point; `numlu.printoptions` changes
+both. `A[k]` and `A(i, j)` give the exact value.
+
 ## Conventions
 
 - **1-based and in column order.** `A(i, j)` is row `i`, column `j`; axis

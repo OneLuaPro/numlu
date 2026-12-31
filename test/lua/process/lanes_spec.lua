@@ -122,6 +122,26 @@ describe("numlu in lanes", function()
                   numlu.gcoptions())
    end)
 
+   it("gives a new lane the default printoptions (api-print, #265)",
+      function()
+         local old = numlu.printoptions{precision = 1, linewidth = 7}
+         finally(function() numlu.printoptions(old) end)
+         local gen = lanes.gen("*", {required = {"numlu"}}, laneFunction([[
+            return function(B)
+               local nl = require "numlu"
+               local s = tostring(B)
+               local o = nl.printoptions{precision = 0}
+               return s, o.precision, o.threshold, o.linewidth, tostring(B)
+            end]]))
+         local A = numlu.array{0.25, 1}
+         assert.same({n = 6, true, "numlu.array<float64>(2)\n  0.25  1.00",
+                      4, 1000, 100,
+                      "numlu.array<float64>(2)\n  2e-01  1e+00"},
+                     table.pack(gen(A):join()))
+         assert.same({precision = 1, threshold = 1000, linewidth = 7},
+                     numlu.printoptions())
+      end)
+
    it("releases an array before an older finalizer at the close of a "
          .. "lane (#192)", function()
       -- the lane's state closes when its results are taken; Lua then

@@ -51,13 +51,15 @@
    too; #262), lnl_copyFuncs in lnlcopy.c (adjoint, astype, copy,
    iscontiguous, isfortran, ravel, totable, tril, triu, methods too; #263,
    #264), lnl_joinFuncs in lnljoin.c (concat, stack, no methods: they take
-   a list; #264), then lnl_callFuncs in lnlcall.c (gcoptions, memstats;
-   declared in lnlcall.h, #253) */
+   a list; #264), lnl_printFuncs in lnlprint.c (printoptions;
+   #265), then lnl_callFuncs in lnlcall.c (gcoptions, memstats; declared in
+   lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
 extern const luaL_Reg lnl_viewFuncs[];
 extern const luaL_Reg lnl_copyFuncs[];
 extern const luaL_Reg lnl_joinFuncs[];
+extern const luaL_Reg lnl_printFuncs[];
 
 /* The functions of the submodules, each list in the file of its
    submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the

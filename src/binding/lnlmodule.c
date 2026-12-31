@@ -110,6 +110,7 @@ static const struct {
   {"concatenate", "numlu.concat", ""},
   {"frombuffer", "numlu.io.frombytes", ""},
   {"matrix_rank", "numlu.linalg.rank", ""},
+  {"set_printoptions", "numlu.printoptions", ""},
   {"trapezoid", "numlu.trapz", ""},
 };
 
@@ -412,6 +413,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   luaL_setfuncs(L, lnl_viewFuncs, 0);
   luaL_setfuncs(L, lnl_copyFuncs, 0);
   luaL_setfuncs(L, lnl_joinFuncs, 0);
+  luaL_setfuncs(L, lnl_printFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */

@@ -259,6 +259,11 @@ describe("the charge of a received array", function()
                                      "return B[1]")})
    end)
 
+   it("is charged by tostring, besides its view", function()
+      assert.same({charge(1000) + 128, 128},
+                  {charged("return tostring(B)", "return tostring(B)")})
+   end)
+
    it("is charged by a function that raises on it", function()
       assert.same({charge(1000), 0},
                   {charged("return pcall(nl.array, B)", "return B[1]")})

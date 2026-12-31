@@ -10,9 +10,9 @@
 ** size, pairs, free and <close>, __lanesclone, views, Lua values as
 ** elements, and the checks of two operands (tasks api-create, bind-gc,
 ** bind-lanes, api-index, api-linear, api-compare and api-write; see
-** lnlarray.h; A(...) is in lnlindex.c, set, assign and fill are in
-** lnlwrite.c, the methods that are functions of numlu too in the files of
-** the functions)
+** lnlarray.h; A(...) is in lnlindex.c, print(A) in lnlprint.c, set, assign
+** and fill are in lnlwrite.c, the methods that are functions of numlu too in
+** the files of the functions)
 */
 
 /***
@@ -365,13 +365,17 @@ int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
   }
 }
 
-void lnl_pushElement(lua_State *L, int dtype, const char *p) {
+int lnl_readElement(int dtype, const char *p, lnl_Element *e) {
   int kind = nl_dtype(dtype)->kind;
-  lnl_Element e;
-  convertOne(dtype, nl_dtypeOfKind(kind), e.bytes, p);  /* never refused:
+  convertOne(dtype, nl_dtypeOfKind(kind), e->bytes, p); /* never refused:
                                                            into the dtype
                                                            of its kind */
-  switch (kind) {
+  return kind;
+}
+
+void lnl_pushElement(lua_State *L, int dtype, const char *p) {
+  lnl_Element e;
+  switch (lnl_readElement(dtype, p, &e)) {
   case NL_KIND_BOOL:
     lua_pushboolean(L, e.b != 0);
     break;
@@ -779,6 +783,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
     {"__len", m_len},
     {"__newindex", m_newindex},
     {"__pairs", m_pairs},
+    {"__tostring", lnl_arrayToString},
     {"free", m_free},
     {"size", m_size},
     {NULL, NULL}
@@ -874,6 +879,37 @@ local row = A(2, ":")        -- 4 5 6, a 1-D view
 local col = A(":", 3)        -- 3 6
 local rev = A(1, {3, 1, -1}) -- 3 2 1
 local blk = A(":", {2, 3})   -- 2 x 2
+*/
+
+/***
+`print(A)`, `tostring(A)`: the array as text.
+The first line gives the dtype and the shape, then the elements follow row
+by row as a matrix is written, whatever the order in memory. A 1-D array
+goes on in the next line where a line is full.
+
+- All floats have the same number of digits after the point, as many as
+  they need, at most `precision` (4). One element from 10^8 on, or one other
+  than 0 below 10^-precision, gives all of them an exponent. The digits are
+  rounded; `A[k]` has the exact value.
+- An array of 1000 elements or more (`threshold`) is shortened: every axis
+  longer than 6 shows its first and last 3 places and `...` between them.
+- Rows longer than 100 characters (`linewidth`) are printed in blocks of
+  columns, `(:, 1:9)` above the first, `(:, 10:18)` above the second.
+- More than two axes give one matrix after the other, `(:, :, k)` above
+  each; a shortened array with more than 6 of them shows the first and last
+  3 in column order.
+
+`numlu.printoptions` changes the three numbers. An array without elements
+is its first line only; one that has been released gives
+`numlu.array (released)`, no error.
+NumPy: `print(a)` (an N-D array there shows its last two axes as matrices)
+· Fortran: `write (*, '(4f8.4)') transpose(A)`
+@function array:__tostring
+@treturn string the text, without a newline at the end
+@usage print(numlu.array{{1, 2.5}, {-3, 100}})
+--> numlu.array<float64>(2, 2)
+-->    1.0    2.5
+-->   -3.0  100.0
 */
 
 /***

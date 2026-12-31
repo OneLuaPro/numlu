@@ -9,10 +9,10 @@
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, the checks of two operands, and Lua values as elements
 ** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear,
-** api-compare, api-write and api-join; design sections 5 to 9, #17, #64,
-** #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252, #253,
-** #254, #258, #259, #260, #261, #264; G82, G83, G84, G88, G89, G90, G91,
-** G94)
+** api-compare, api-write, api-join and api-print; design sections 5 to 9,
+** #17, #64, #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252,
+** #253, #254, #258, #259, #260, #261, #264, #265; G82, G83, G84, G88, G89,
+** G90, G91, G94, G95)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -30,8 +30,9 @@
 ** isfortran, ravel, totable, tril and triu (lnlcopy.c), from later tasks
 ** the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
-** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone and
-** __len (#A, the number of elements). Element access, size and fields take
+** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone,
+** __len (#A, the number of elements) and __tostring (print(A),
+** lnlprint.c). Element access, size and fields take
 ** no reference to the buffer and allocate nothing while they hold the data
 ** pointer: they read the element or the shape into C variables first, and
 ** A[k] = v converts the value without a call that could run a finalizer
@@ -40,7 +41,8 @@
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
-** value only through lnl_pushElement; both convert with the generated
+** value only through lnl_pushElement, or text through lnl_readElement
+** (lnlprint.c); all convert with the generated
 ** kernels nl_kernConvert (nlkernel.h), so the ranges of the dtypes and
 ** the conversions are those of the kernels.
 */
@@ -258,6 +260,17 @@ int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
    string", "nil", "a table", "a numlu array", "a complex value", "a
    FILE*" ...; returns it */
 const char *lnl_pushWhatIs(lua_State *L, int idx);
+
+/* Reads the element of dtype at p into *e, in the widest dtype of its
+   kind: bool into e->b, the integer dtypes into e->i, float32 and float64
+   into e->d, complex64 and complex128 into e->z. Returns the kind
+   (NL_KIND_*). Never raises (borrows p). */
+int lnl_readElement(int dtype, const char *p, lnl_Element *e);
+
+/* The metamethod __tostring in lnlprint.c: pushes the array at argument 1
+   as text by the settings of numlu.printoptions, "numlu.array (released)"
+   for a released one */
+int lnl_arrayToString(lua_State *L);
 
 /* Pushes the element of dtype at p as a Lua value: bool as a Boolean,
    the integer dtypes as Lua integers, float32 and float64 as Lua floats,

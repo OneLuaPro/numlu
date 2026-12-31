@@ -41,11 +41,6 @@ local function fails(first, text, f)
    assert.matches(text, rest, 1, true)
 end
 
--- the address of an array as luassert prints it
-local function address(A)
-   return tostring(A):match("0?x?%x+$")
-end
-
 describe("require 'numlu.testing'", function()
    it("loads the file under test and returns luassert", function()
       assert.equals(nlspec.testingFile,
@@ -130,8 +125,10 @@ describe("assert.array_equal", function()
    it("shows the actual array as passed in", function()
       local A, B = numlu.zeros(1), numlu.ones(1)
       local _, msg = pcall(function() assert.array_equal(A, B) end)
-      assert.matches("Passed in:\n.-" .. address(B) .. ".-\nExpected:\n.-"
-                        .. address(A), msg)
+      -- as tostring(A) shows them (api-print, #265)
+      assert.matches("Passed in:\n[^\n]*numlu.array<float64>%(1%)\n  1.0"
+                        .. "[^\n]*\nExpected:\n[^\n]*"
+                        .. "numlu.array<float64>%(1%)\n  0.0", msg)
       fails("Expected the arrays to differ.", "Did not expect:",
             function() assert.is_not.array_equal(A, A) end)
    end)

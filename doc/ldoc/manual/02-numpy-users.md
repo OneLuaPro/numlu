@@ -250,6 +250,8 @@ writable)</td></tr>
 <td><code>A:astype("…")</code></td></tr>
 <tr><td><code>a.flatten()</code>, <code>a.tolist()</code></td>
 <td><code>A:ravel()</code> (column order), <code>A:totable()</code></td></tr>
+<tr><td><code>np.set_printoptions(precision=3)</code></td>
+<td><code>numlu.printoptions{precision = 3}</code></td></tr>
 <tr><td><code>a.flags.f_contiguous</code>, <code>a.flags.forc</code></td>
 <td><code>A:isfortran()</code>, <code>A:iscontiguous()</code></td></tr>
 <tr><td><code>np.zeros((3, 4), dtype=np.int16)</code></td>
@@ -257,8 +259,8 @@ writable)</td></tr>
 </table>
 
 The strict module table names the replacement when one of the NumPy names
-`arange`, `argmax`, `concatenate`, `frombuffer`, `matrix_rank` or
-`trapezoid` is used:
+`arange`, `argmax`, `concatenate`, `frombuffer`, `matrix_rank`,
+`set_printoptions` or `trapezoid` is used:
 `numlu.arange does not exist; use numlu.seq (stop is inclusive)`.
 An unknown field of an array, such as `A.T`, is an error too,
 and so is assigning `A.shape` or `A.dtype`, with a hint to `reshape` or
@@ -293,6 +295,10 @@ once: numlu has no aliases.
   with a hint to `math.sqrt`. `isnan`, `isinf` and `isfinite` also take a
   Lua number.
 - **`print("A = " .. A)` is an error** with a hint to `tostring(A)`.
+- **`print(A)` shows dtype and shape in its first line** and 4 digits after
+  the point, not 8. Arrays from 1000 elements on are shortened (NumPy: from
+  1001 on), and the slices of an N-D array fix the last axes, `(:, :, k)`,
+  where NumPy fixes the first ones.
 
 ### Errors and files
 

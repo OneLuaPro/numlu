@@ -9,7 +9,7 @@ designed; the reference lists the functions that exist today. `A(...)` with
 indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
 `assign` and `fill` work, and so do all views, `copy`, `astype`, `ravel`,
 `totable`, `triu`, `tril`, `adjoint`, `concat` and `stack`, `equal`,
-`allclose` and `isclose`; `assign`, `allclose` and `isclose` with
+`allclose`, `isclose` and `print(A)`; `assign`, `allclose` and `isclose` with
 broadcasting. The option `{mask = M}` of `assign` and `fill` arrives with a
 later task.
 
@@ -19,7 +19,8 @@ numlu stores arrays in column order, as Fortran, MATLAB and LAPACK do: in
 a matrix the elements of a column follow each other in memory. The logical
 order of an array is always column order, whatever its memory layout:
 `A[k]`, `ravel`, `reshape`, `totable` and `pairs(A)` count down the first
-axis first. `print(A)` shows the rows as they are read mathematically.
+axis first. `print(A)` shows the rows as they are read mathematically, an
+array with more axes as one matrix after the other, `(:, :, k)` above each.
 
 Nested tables are rows, as written on paper:
 `numlu.array{{1, 2, 3}, {4, 5, 6}}` is a 2 × 3 array; with more levels,
