@@ -377,6 +377,7 @@ end)
 describe("{out = A}", function()
    it("is written and returned, without a new buffer", function()
       local A, C = numlu.seq(1, 6), numlu.zeros(6)
+      collectgarbage()     -- no array of an earlier test is freed meanwhile
       local live = numlu.memstats().live_buffers
       local R = add(A, 1, {out = C})
       assert.is_true(rawequal(R, C))

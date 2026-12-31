@@ -238,7 +238,67 @@ def arith_files(out):
         save(os.path.join(d, "float_sqrt.npy"), np.sqrt(f))
 
 
-GROUPS = [npy_files, create_files, compare_files, arith_files]
+# ----------------------------------------------------------------------
+# own/: rounding, sign, conj, angle, minimum, maximum, clip (task
+# math-own, own_spec.lua)
+
+# All exact but the angle of complex values. Their absolute values are
+# whole numbers, so that np.sign does not depend on hypot either.
+OWN_FLOAT = [0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.3, -0.3, 2.7,
+             -2.7, 0.49999999999999994, -0.49999999999999994, 1.0, -7.0,
+             2.0**51 + 0.5, -2.0**52 + 0.5, 2.0**52 + 1, 2.0**53 - 1,
+             5e-324, -5e-324, 1e300, -1e300, INF, -INF, NAN]
+OWN_COMPLEX = [0j, 1 + 0j, -2 + 0j, 5j, -5j, 3 - 4j, -3 + 4j, -5 - 12j,
+               complex(-0.0, -0.0), complex(INF, 1), complex(2, -INF),
+               complex(INF, INF), complex(NAN, 1), complex(1, NAN)]
+OWN_BOUNDS = [-1.5, 0.0, 2.0, INF, -INF, NAN]
+OWN_BOUNDS_INT = [-7, 0, 3, 2**53 + 1, -2**63, 2**63 - 1]
+
+
+def round_away(a):
+    """Halves away from zero, which NumPy has not; a - trunc(a) is
+    exact."""
+    t = np.trunc(a)
+    return np.where(np.abs(a - t) >= 0.5, t + np.copysign(1.0, a), t)
+
+
+def own_files(out):
+    """The values float.npy, int.npy, complex.npy (1-D), float_bounds.npy
+    and int_bounds.npy; per function of one argument its result; minimum and
+    maximum of every value a (row) with every value b (column); clip of
+    every value (row) by every pair of bounds (column): lo runs fastest,
+    lo > hi included."""
+    d = os.path.join(out, "own")
+    f = np.array(OWN_FLOAT)
+    i = np.array(ARITH_INT, dtype=np.int64)
+    z = np.array(OWN_COMPLEX)
+    with np.errstate(all="ignore"):
+        for name, a, ops in (
+                ("float", f, [("floor", np.floor), ("ceil", np.ceil),
+                              ("round", round_away), ("rint", np.rint),
+                              ("trunc", np.trunc), ("sign", np.sign),
+                              ("angle", np.angle)]),
+                ("int", i, [("sign", np.sign)]),
+                ("complex", z, [("sign", np.sign), ("conj", np.conj),
+                                ("angle", np.angle)])):
+            save(os.path.join(d, name + ".npy"), a)
+            for op, fn in ops:
+                save(os.path.join(d, "%s_%s.npy" % (name, op)), fn(a))
+        for name, a, bounds in (
+                ("float", f, np.array(OWN_BOUNDS)),
+                ("int", i, np.array(OWN_BOUNDS_INT, dtype=np.int64))):
+            for op, fn in (("minimum", np.minimum),
+                           ("maximum", np.maximum)):
+                save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                     fn(a[:, None], a[None, :]))
+            n = len(bounds)
+            lo, hi = np.tile(bounds, n), np.repeat(bounds, n)
+            save(os.path.join(d, name + "_bounds.npy"), bounds)
+            save(os.path.join(d, name + "_clip.npy"),
+                 np.clip(a[:, None], lo[None, :], hi[None, :]))
+
+
+GROUPS = [npy_files, create_files, compare_files, arith_files, own_files]
 
 
 # ----------------------------------------------------------------------

@@ -75,7 +75,7 @@ function M.declare(env, g)
    local function forms(t, line, extra)
       local allowed = {[1] = "string", bool = "form", int = "form",
                        real = "form", complex = "form",
-                       result = "string", doc = "string"}
+                       result = "string", doc = "doc"}
       for k, v in next, extra do
          allowed[k] = v
       end
@@ -124,10 +124,6 @@ function M.declare(env, g)
          g.entryError(line, e.name .. " has no form (bool, int, real, "
                          .. "complex)")
       end
-      if e.doc ~= nil and (type(e.doc) ~= "string"
-                           or e.doc:find("*/", 1, true)) then
-         g.entryError(line, "field 'doc' must be a text without '*/'")
-      end
       return e
    end
 
@@ -150,7 +146,7 @@ function M.declare(env, g)
    function env.clip(t)
       local line = debug.getinfo(2, "l").currentline
       g.checkKeys(t, line, {bool = "form", int = "form", real = "form",
-                            doc = "string"})
+                            doc = "doc"})
       t[1] = "clip"
       self.clip = forms(t, line, {})
       for _, rep in ipairs{"bool", "int", "real"} do
@@ -163,7 +159,7 @@ function M.declare(env, g)
 
    function env.where(t)
       local line = debug.getinfo(2, "l").currentline
-      g.checkKeys(t, line, {doc = "string"})
+      g.checkKeys(t, line, {doc = "doc"})
       self.where = {name = "where", line = line, doc = t.doc}
       g.addFamily("where", line)
    end
@@ -674,8 +670,9 @@ same place of their arguments (API catalog section 5). They are methods as
 well: `A:add(B)` is `numlu.add(A, B)`. These rules hold for all of them:
 
 - At least one argument is an array. A function of two arguments takes a
-  Lua number or an lcomplex value for one of them; it has no method with
-  the number in front, so `10 - A` is `numlu.sub(10, A)`.
+  Lua number or an lcomplex value for one of them (`clip`: a number for two
+  of its three); it has no method with the number in front, so `10 - A` is
+  `numlu.sub(10, A)`.
 - Two arrays have the same number of axes; an axis of length 1 is
   stretched to the length of the other one
   (@{03-slicing-broadcasting.md|Slicing and broadcasting}).
@@ -696,8 +693,8 @@ well: `A:add(B)` is `numlu.add(A, B)`. These rules hold for all of them:
 -- holds no block.
 local function docFile(self, api)
    local all = {}
-   for _, list in ipairs{self.unary, self.binary, {self.clip},
-                         {self.where}} do
+   for _, list in ipairs{self.unary, self.binary, {self.conj},
+                         {self.clip}, {self.where}} do
       for _, e in ipairs(list) do
          if e.doc then
             all[#all + 1] = e

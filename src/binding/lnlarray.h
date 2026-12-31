@@ -190,8 +190,9 @@ int lnl_checkPromote(lua_State *L, const char *fname, const char *where,
                      const nl_Array *a, const nl_Array *b);
 
 /* The shape of an elementwise result over the arrays in[0 ... n-1], n 1
-   or 2, by nl_iterBroadcastShape (design section 9, strict): writes *ndim
-   and the lengths (room for NL_MAXDIM). Raises "numlu.<name>: shapes 3x4
+   to 3, by nl_iterBroadcastShape (design section 9, strict): writes *ndim
+   and the lengths (room for NL_MAXDIM). Raises, for the first two that do
+   not fit, "numlu.<name>: shapes 3x4
    and 5x4 not broadcastable", "numlu.<name>: ndim 2 and 1 differ; use
    v:expand(1) for a row or v:expand(2) for a column" or, for other
    numbers of axes, "... ndim 3 and 1 differ (shapes 2x3x4 and 4);

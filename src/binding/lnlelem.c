@@ -9,8 +9,10 @@
 ** lnlelem.c - the elementwise functions: one call of them (operands, dtype
 ** of the result, {out = A}, and the walk with an own kernel or a VML
 ** function; task math-promote), and the functions add, sub, mul, div,
-** floordiv, mod, pow, neg, abs and sqrt (task math-arith; design sections
-** 7 and 9, #20, #32, #61, #151, #165, #200, #270, #271, #272)
+** floordiv, mod, pow, neg, abs and sqrt (task math-arith), floor, ceil,
+** round, rint, trunc, sign, conj, angle, minimum, maximum and clip (task
+** math-own; design sections 7 and 9, #20, #32, #61, #93, #151, #165, #200,
+** #264, #270, #271, #272, #273)
 **
 ** Their ldoc blocks are the fields doc of tools/kernels.lua, which the
 ** generator writes to nlgen_doc.c in the build directory.
@@ -49,7 +51,7 @@ typedef struct Work {
   int nin;                        /* the arrays among the inputs */
   int divisor;                    /* the array among them that divides in
                                      int64 (1 or 2), 0 for none */
-  int64_t size[1 + 2];            /* bytes per element: [0] the result
+  int64_t size[1 + NL_ITER_MAXIN]; /* bytes per element: [0] the result
                                      before the conversion, then the
                                      arrays */
   int64_t outSize;                /* bytes per element of out */
@@ -75,8 +77,8 @@ static void convertRun(void *ctx, int64_t n, char *const p[],
   lnl_Element piece[NL_ITER_BUFFER];
   int64_t i, m;
   for (i = 0; i < n; i += m) {
-    char *q[1 + 2];
-    int64_t t[1 + 2];
+    char *q[1 + NL_ITER_MAXIN];
+    int64_t t[1 + NL_ITER_MAXIN];
     int k;
     m = n - i < NL_ITER_BUFFER ? n - i : NL_ITER_BUFFER;
     q[0] = (char *)piece;
@@ -95,7 +97,7 @@ static void convertBlock(void *ctx, int64_t n, char *const p[]) {
   lnl_Element piece[NL_ITER_BUFFER];
   int64_t i, m;
   for (i = 0; i < n; i += m) {
-    char *q[1 + 2];
+    char *q[1 + NL_ITER_MAXIN];
     int k;
     m = n - i < NL_ITER_BUFFER ? n - i : NL_ITER_BUFFER;
     q[0] = (char *)piece;
@@ -243,19 +245,20 @@ static int zeroDivisor(lua_State *L, const char *fname, const char *place,
 
 /* ---- One call ------------------------------------------------------------ */
 
-/* The end of both functions: makes the result or takes the array of out
+/* The end of every function: makes the result or takes the array of out
    (given: the option was given in the table at argument opts), holds the
    arrays at args[0 ... nin-1], looks for a zero divisor, computes and
    pushes the result */
 static int finish(lnl_Call *call, Work *w, int result, int given, int opts,
                   int32_t ndim, const int64_t *shape, int *args) {
   lua_State *L = call->L;
-  nl_ArrayStore held1, held2, held3;
-  nl_Array *const ops[3] = {&held1.a, &held2.a, &held3.a};
+  nl_ArrayStore held1, held2, held3, held4;
+  nl_Array *const ops[1 + NL_ITER_MAXIN] = {&held1.a, &held2.a, &held3.a,
+                                            &held4.a};
   nl_Array *made = NULL;
-  const nl_Array *in[2], *out;
+  const nl_Array *in[NL_ITER_MAXIN], *out;
   int64_t idx[NL_MAXDIM];
-  int rc;
+  int k, rc;
   if (given) {
     args[w->nin] = lnl_checkOut(L, call->fname, opts, result, ndim, shape);
     lnl_callHold(call, w->nin + 1, args, ops);
@@ -264,8 +267,8 @@ static int finish(lnl_Call *call, Work *w, int result, int given, int opts,
     out = made = lnl_newArray(call, result, ndim, shape, 0);
     lnl_callHold(call, w->nin, args, ops);
   }
-  in[0] = ops[0];
-  in[1] = w->nin > 1 ? ops[1] : NULL;
+  for (k = 0; k < w->nin; k++)
+    in[k] = ops[k];
   /* the whole divisor before anything is written, so that {out = A} is
      never half computed; a result without elements divides nothing */
   if (w->divisor != 0 && nl_arrayCount(out) > 0
@@ -425,6 +428,167 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
   return finish(&call, &w, result, v[0].type != 0, 3, ndim, shape, args);
 }
 
+/* ---- conj and clip ------------------------------------------------------- */
+
+/* conj(A [, {out}]) keeps the dtype of the array (API catalog section 21),
+   so it is no function of the tables: nl_kernConj, and a copy for the
+   dtypes that are not complex */
+static int l_conj(lua_State *L) {
+  static const char fname[] = "numlu.conj";
+  lnl_Call call;
+  lnl_OptValue v[1];
+  nl_ConvCtx copy = {NULL};
+  const nl_Array *a;
+  Work w;
+  int args[2] = {1, 0};
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  lnl_checkOptions(L, 2, fname, elemOpts, v);
+  if (nl_dtype(a->dtype)->cls == NL_CLASS_STORAGE)
+    return refuse(L, fname, a->dtype, NL_NOTYPE, 0, 0);
+  w.nin = 1;
+  w.divisor = 0;
+  w.ctx = &copy;
+  w.run = nl_kernConj[a->dtype];
+  if (w.run == NULL)
+    w.run = nl_kernConvert[a->dtype][a->dtype]; /* refuses no element */
+  w.block = NULL;
+  return finish(&call, &w, a->dtype, v[0].type != 0, 2, a->ndim,
+                nl_arrayShape(a), args);
+}
+
+/* The kernels of clip take lo and hi in one dtype. Where the two are
+   arrays of different dtypes, one of them has the dtype that both promote
+   to already, and convert brings the other one, input at of the kernel,
+   to it: a piece of NL_ITER_BUFFER elements at a time, through a buffer
+   on the C stack. */
+typedef struct Bounds {
+  nl_IterRunFn run;               /* the kernel */
+  nl_IterRunFn convert;
+  int at;                         /* 2 (lo) or 3 (hi) */
+  int64_t size;                   /* bytes per converted element */
+} Bounds;
+
+static void boundsRun(void *ctx, int64_t n, char *const p[],
+                      const int64_t s[]) {
+  const Bounds *b = (const Bounds *)ctx;
+  lnl_Element piece[NL_ITER_BUFFER];
+  int64_t i, m;
+  for (i = 0; i < n; i += m) {
+    nl_ConvCtx none = {NULL};
+    char *q[1 + 3], *c[2];
+    int64_t t[1 + 3], d[2];
+    int k;
+    m = n - i < NL_ITER_BUFFER ? n - i : NL_ITER_BUFFER;
+    for (k = 0; k <= 3; k++) {
+      q[k] = p[k] + i * s[k];
+      t[k] = s[k];
+    }
+    c[0] = (char *)piece;
+    c[1] = q[b->at];
+    d[0] = b->size;
+    d[1] = s[b->at];
+    /* a stretched bound is one element */
+    b->convert(&none, d[1] == 0 ? 1 : m, c, d);
+    q[b->at] = c[0];
+    t[b->at] = d[1] == 0 ? 0 : b->size;
+    b->run(NULL, m, q, t);
+  }
+}
+
+/* The Lua number at idx as text for a message */
+static const char *pushValue(lua_State *L, int idx) {
+  if (lua_isinteger(L, idx))
+    return lua_pushfstring(L, "%I", (LUAI_UACINT)lua_tointeger(L, idx));
+  return lnl_pushNumber(L, (double)lua_tonumber(L, idx));
+}
+
+/* clip(A, lo, hi [, {out}]): each of the three an array or a Lua number,
+   at least one an array */
+static int l_clip(lua_State *L) {
+  static const char fname[] = "numlu.clip";
+  lnl_Call call;
+  lnl_OptValue v[1];
+  lnl_Operand o[3];
+  lnl_Element value[3];
+  nl_ScalarCtx scalar;
+  Bounds bounds;
+  const nl_Array *in[3];
+  Work w;
+  int args[4], dtype[3], common = NL_NOTYPE, bound, k;
+  int32_t ndim;
+  int64_t shape[NL_MAXDIM];
+  lnl_callBegin(L, &call, fname);
+  lnl_checkOperand(L, 1, fname, &o[0]);
+  if (lua_isnoneornil(L, 2) || lua_isnoneornil(L, 3))
+    return lnl_error(L, fname, "needs both bounds, lo and hi; for one bound "
+                     "use A:maximum(lo) or A:minimum(hi)");
+  lnl_checkOperand(L, 2, fname, &o[1]);
+  lnl_checkOperand(L, 3, fname, &o[2]);
+  lnl_checkOptions(L, 4, fname, elemOpts, v);
+  w.nin = 0;
+  for (k = 0; k < 3; k++) {
+    if (o[k].kind == NL_KIND_COMPLEX)
+      return refuse(L, fname, NL_COMPLEX128, NL_NOTYPE, 0, 1);
+    if (o[k].a == NULL)
+      continue;
+    dtype[k] = o[k].a->dtype;
+    if (nl_dtype(dtype[k])->cls == NL_CLASS_STORAGE)
+      return refuse(L, fname, dtype[k], NL_NOTYPE, 0, 1);
+    common = w.nin == 0 ? dtype[k] : nl_dtypePromote(common, dtype[k]);
+    in[w.nin] = o[k].a;
+    args[w.nin++] = o[k].arg;
+  }
+  if (w.nin == 0)
+    return lnl_error(L, fname, "A, lo and hi are all Lua numbers; at least "
+                     "one must be an array");
+  /* a mistake of the script; a NaN is above and below nothing */
+  if (o[1].a == NULL && o[2].a == NULL && lua_compare(L, 3, 2, LUA_OPLT))
+    return lnl_error(L, fname, "lo is %s and hi is %s; lo must not be above "
+                     "hi", pushValue(L, 2), pushValue(L, 3));
+  for (k = 0; k < 3; k++)                       /* weak (design section 7) */
+    if (o[k].a == NULL)
+      dtype[k] = nl_dtypeScalar(common, o[k].kind);
+  bound = nl_dtypePromote(dtype[1], dtype[2]);
+  w.divisor = 0;
+  w.block = NULL;
+  w.run = nl_kernClip[dtype[0]][bound];
+  w.ctx = NULL;
+  for (k = 1; k < 3; k++) {
+    if (dtype[k] == bound)
+      continue;
+    if (o[k].a != NULL) {                       /* only one of the two */
+      bounds.run = w.run;
+      bounds.convert = nl_kernConvert[dtype[k]][bound];
+      bounds.at = k + 1;
+      bounds.size = (int64_t)nl_dtype(bound)->size;
+      w.run = boundsRun;
+      w.ctx = &bounds;
+    }
+    dtype[k] = bound;
+  }
+  if (w.nin < 3) {
+    scalar.run = w.run;
+    scalar.ctx = w.ctx;
+    scalar.nin = 3;
+    for (k = 0; k < 3; k++) {
+      scalar.value[k] = NULL;
+      if (o[k].a == NULL) {
+        /* cannot fail: the dtype has at least the kind of the number */
+        lnl_toElement(L, k + 1, dtype[k], value[k].bytes);
+        scalar.value[k] = value[k].bytes;
+      }
+    }
+    w.run = nl_kernScalar;
+    w.ctx = &scalar;
+  }
+  common = nl_dtypePromote(dtype[0], bound);
+  if (common == NL_BOOL)                        /* bool counts as int64 */
+    common = NL_INT64;
+  lnl_checkBroadcast(L, fname, w.nin, in, &ndim, shape);
+  return finish(&call, &w, common, v[0].type != 0, 4, ndim, shape, args);
+}
+
 /* ---- The functions ------------------------------------------------------- */
 
 static int l_abs(lua_State *L) {
@@ -435,12 +599,33 @@ static int l_add(lua_State *L) {
   return lnl_elemBinary(L, "numlu.add", NL_BIN_ADD);
 }
 
+static int l_angle(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.angle", NL_UN_ANGLE, NULL);
+}
+
+static int l_ceil(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.ceil", NL_UN_CEIL, "math.ceil(x)");
+}
+
 static int l_div(lua_State *L) {
   return lnl_elemBinary(L, "numlu.div", NL_BIN_DIV);
 }
 
+/* not l_floor: that is a macro of luaconf.h */
+static int l_floorFn(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.floor", NL_UN_FLOOR, "math.floor(x)");
+}
+
 static int l_floordiv(lua_State *L) {
   return lnl_elemBinary(L, "numlu.floordiv", NL_BIN_FLOORDIV);
+}
+
+static int l_maximum(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.maximum", NL_BIN_MAXIMUM);
+}
+
+static int l_minimum(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.minimum", NL_BIN_MINIMUM);
 }
 
 static int l_mod(lua_State *L) {
@@ -459,6 +644,18 @@ static int l_pow(lua_State *L) {
   return lnl_elemBinary(L, "numlu.pow", NL_BIN_POW);
 }
 
+static int l_rint(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.rint", NL_UN_RINT, NULL);
+}
+
+static int l_round(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.round", NL_UN_ROUND, NULL);
+}
+
+static int l_sign(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.sign", NL_UN_SIGN, NULL);
+}
+
 static int l_sqrt(lua_State *L) {
   return lnl_elemUnary(L, "numlu.sqrt", NL_UN_SQRT, "math.sqrt(x)");
 }
@@ -467,17 +664,32 @@ static int l_sub(lua_State *L) {
   return lnl_elemBinary(L, "numlu.sub", NL_BIN_SUB);
 }
 
+static int l_trunc(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.trunc", NL_UN_TRUNC, NULL);
+}
+
 const luaL_Reg lnl_elemFuncs[] = {
   {"abs", l_abs},
   {"add", l_add},
+  {"angle", l_angle},
+  {"ceil", l_ceil},
+  {"clip", l_clip},
+  {"conj", l_conj},
   {"div", l_div},
+  {"floor", l_floorFn},
   {"floordiv", l_floordiv},
+  {"maximum", l_maximum},
+  {"minimum", l_minimum},
   {"mod", l_mod},
   {"mul", l_mul},
   {"neg", l_neg},
   {"pow", l_pow},
+  {"rint", l_rint},
+  {"round", l_round},
+  {"sign", l_sign},
   {"sqrt", l_sqrt},
   {"sub", l_sub},
+  {"trunc", l_trunc},
   {NULL, NULL}
 };
 

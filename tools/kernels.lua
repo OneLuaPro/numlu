@@ -21,8 +21,9 @@
 --   convert{mask = true}  nl_kernConvertMask: assign with a mask; the
 --                         pairs of same_kind (the same dtype, or no
 --                         storage type and the kind not lower)
---   conj{}                nl_kernConj: adjoint (later conj), the complex
---                         conjugate; the complex dtypes
+--   conj{}                nl_kernConj: conj and adjoint, the complex
+--                         conjugate; the complex dtypes (it stands among
+--                         the elementwise functions, for its doc)
 --   fill{}                nl_kernFill: fill, one value into every
 --                         element; every dtype
 --   fill{mask = true}     nl_kernFillMask: fill with a mask
@@ -69,7 +70,6 @@
 
 convert{}
 convert{mask = true}
-conj{}
 fill{}
 fill{mask = true}
 equal{}
@@ -159,15 +159,160 @@ unary{"atanh", real = vml("Atanh"), complex = vml("Atanh")}
 unary{"erf", real = vml("Erf")}
 unary{"erfc", real = vml("Erfc")}
 
-unary{"floor", int = "x", real = "floor(x)"}
-unary{"ceil", int = "x", real = "ceil(x)"}
-unary{"round", int = "x", real = "round(x)"}
-unary{"rint", int = "x", real = "rint(x)"}
-unary{"trunc", int = "x", real = "trunc(x)"}
+unary{"floor", int = "x", real = "floor(x)",
+      doc = [[
+The largest whole number that is not above the element.
+Int64 arrays are copied, bool arrays give int64; the result of a float64
+array is float64, also where every element is a whole number.
+NaN, infinities and the sign of a zero stay.
+Also available as method `A:floor()`.
+NumPy: `np.floor(a)` · Fortran: `floor(A)` (which gives integers)
+@function floor
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.floor(x)`), a storage type and a
+complex array
+@usage local A = numlu.array{2.7, -2.7}
+print(A:floor()[1], A:floor()[2])      --> 2.0  -3.0
+print(A:floor():astype("int64")[2])    --> -3
+]]}
+unary{"ceil", int = "x", real = "ceil(x)",
+      doc = [[
+The smallest whole number that is not below the element.
+Int64 arrays are copied, bool arrays give int64; the result of a float64
+array is float64, also where every element is a whole number.
+Between -1 and 0 the result is `-0.0`, as in C and NumPy.
+Also available as method `A:ceil()`.
+NumPy: `np.ceil(a)` · Fortran: `ceiling(A)` (which gives integers)
+@function ceil
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.ceil(x)`), a storage type and a
+complex array
+@usage local A = numlu.array{2.1, -2.1}
+print(A:ceil()[1], A:ceil()[2]) --> 3.0  -2.0
+]]}
+unary{"round", int = "x", real = "round(x)",
+      doc = [[
+Rounds to the nearest whole number, halves away from zero.
+So `0.5`, `1.5` and `2.5` give 1, 2 and 3, as in C, MATLAB and Fortran;
+`rint` rounds halves to the even neighbour. There is no number of digits:
+for two digits after the point take `A:mul(100):round():div(100)`.
+Int64 arrays are copied, bool arrays give int64; the result of a float64
+array is float64, also where every element is a whole number.
+Also available as method `A:round()`.
+NumPy: – (`np.round(a)` is `rint`) · Fortran: `anint(A)`
+@function round
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number, a storage type and a complex array
+@usage local A = numlu.array{0.5, 2.5, -2.5}
+print(A:round()[1], A:round()[2], A:round()[3]) --> 1.0  3.0  -3.0
+print(A:rint()[1], A:rint()[2], A:rint()[3])    --> 0.0  2.0  -2.0
+]]}
+unary{"rint", int = "x", real = "rint(x)",
+      doc = [[
+Rounds to the nearest whole number, halves to the even neighbour.
+So `0.5`, `1.5` and `2.5` give 0, 2 and 2, and the errors of many halves
+cancel out; `round` rounds halves away from zero.
+Int64 arrays are copied, bool arrays give int64; the result of a float64
+array is float64, also where every element is a whole number.
+Also available as method `A:rint()`.
+NumPy: `np.rint(a)`, `np.round(a)` · Fortran: `ieee_rint(A)`
+@function rint
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number, a storage type and a complex array
+@usage local A = numlu.array{1.5, 2.5, 2.6}
+print(A:rint()[1], A:rint()[2], A:rint()[3]) --> 2.0  2.0  3.0
+]]}
+unary{"trunc", int = "x", real = "trunc(x)",
+      doc = [[
+Cuts off the fraction: rounds towards zero.
+Int64 arrays are copied, bool arrays give int64; the result of a float64
+array is float64, also where every element is a whole number.
+`A:astype("int64")` cuts off as well and changes the dtype.
+Also available as method `A:trunc()`.
+NumPy: `np.trunc(a)`, `np.fix(a)` · Fortran: `aint(A)`
+@function trunc
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number, a storage type and a complex array
+@usage local A = numlu.array{2.7, -2.7}
+print(A:trunc()[1], A:trunc()[2]) --> 2.0  -2.0
+]]}
 unary{"sign", int = "nl_isign(x)", real = "nl_fsign(x)",
-      complex = "nl_csign(x)"}
+      complex = "nl_csign(x)",
+      doc = [[
+The sign of every element: -1, 0 or 1.
+NaN stays NaN, and `-0.0` gives `0.0`. Int64 and bool arrays give int64. A
+complex array gives every element divided by its absolute value, the
+direction in the complex plane, and 0 for 0.
+Also available as method `A:sign()`.
+NumPy: `np.sign(a)` (complex as here since NumPy 2; an error for bool) ·
+Fortran: – (`sign(1.0, A)` gives 1 or -1 for a zero; MATLAB `sign(A)`)
+@function sign
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{-2.5, 0, 7}
+print(A:sign()[1], A:sign()[2], A:sign()[3])      --> -1.0  0.0  1.0
+local Z = numlu.array{numlu.complex.cmplx(3, -4)}
+print(Z:sign()[1] == numlu.complex.cmplx(0.6, -0.8)) --> true
+]]}
+-- The kernels are the family of its own above the elementwise functions;
+-- a real element is its own conjugate, so there is no entry of unary
+conj{doc = [[
+The complex conjugate of every element.
+The imaginary part changes its sign, also that of a zero. The dtype stays:
+an array that is not complex is copied, so the result does not depend on
+the dtype. The conjugate transpose of a matrix is `A:adjoint()`.
+Also available as method `A:conj()`.
+NumPy: `np.conj(a)` (int8 for bool) · Fortran: `conjg(A)`
+@function conj
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local cmplx = numlu.complex.cmplx
+local Z = numlu.array{cmplx(1, 2)}
+print(Z:conj()[1] == cmplx(1, -2))     --> true
+print(Z:mul(Z:conj())[1])              --> 5.0
+]]}
 unary{"angle", real = "nl_fangle(x)",
-      complex = vml("Arg", {result = "float64"})}
+      complex = vml("Arg", {result = "float64"}),
+      doc = [[
+The angle of every element in the complex plane, in radians.
+A complex array gives the angle from the positive real axis, from -pi to
+pi; its last digit can depend on the processor. A real array gives 0, and
+pi for a negative element and for `-0.0`; NaN stays NaN. The result is
+float64.
+Also available as method `A:angle()`.
+NumPy: `np.angle(a)` (`deg=True`: `A:angle():mul(180 / math.pi)`) ·
+Fortran: `atan2(A%im, A%re)` (MATLAB `angle(A)`)
+@function angle
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local Z = numlu.array{numlu.complex.cmplx(0, 2)}
+print(Z:angle()[1] == math.pi / 2)              --> true
+print(numlu.array{-1.5, 2}:angle()[1] == math.pi) --> true
+]]}
 
 unary{"logical_not", bool = "!x", result = "bool"}
 unary{"isnan", result = "bool", storage = true, int = "0",
@@ -350,8 +495,47 @@ print(numlu.pow(2, A)[3])                --> 8.0
 ]]}
 binary{"hypot", real = vml("Hypot")}
 binary{"atan2", real = vml("Atan2")}
-binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)"}
-binary{"maximum", int = "nl_imax(x, y)", real = "nl_ffmax(x, y)"}
+binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)",
+       doc = [[
+The smaller of two elements.
+NaN wins: where one of the two is NaN, the result is NaN. Two int64 or bool
+arrays give int64. The smallest element of one array is another function.
+Also available as method `A:minimum(B)`; `A:minimum(5)` cuts off at 5.
+NumPy: `np.minimum(a, b)` (bool stays bool) · Fortran: `min(A, B)`
+@function minimum
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type and a
+complex array or value
+@usage local A = numlu.array{1, 5, 3}
+local B = numlu.array{4, 2, numlu.nan}
+print(A:minimum(B)[1], A:minimum(B)[2]) --> 1.0  2.0
+print(A:minimum(B)[3])                  --> nan
+print(A:minimum(4)[2])                  --> 4.0
+]]}
+binary{"maximum", int = "nl_imax(x, y)", real = "nl_ffmax(x, y)",
+       doc = [[
+The larger of two elements.
+NaN wins: where one of the two is NaN, the result is NaN. Two int64 or bool
+arrays give int64. The largest element of one array is another function.
+Also available as method `A:maximum(B)`; `A:maximum(0)` replaces negative
+elements by 0.
+NumPy: `np.maximum(a, b)` (bool stays bool) · Fortran: `max(A, B)`
+@function maximum
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type and a
+complex array or value
+@usage local A = numlu.array{-1, 5}
+print(A:maximum(0)[1], A:maximum(0)[2])  --> 0.0  5.0
+numlu.maximum(A, 0, {out = A})           -- in place
+]]}
 
 binary{"logical_and", bool = "x & y", result = "bool"}
 binary{"logical_or", bool = "x | y", result = "bool"}
@@ -372,6 +556,33 @@ binary{"ge", result = "bool", storage = "scalar", int = "x >= y",
 
 -- ---- Three inputs, and the check of a divisor -----------------------
 
-clip{int = "nl_imin(nl_imax(x, y), z)", real = "nl_ffmin(nl_ffmax(x, y), z)"}
+clip{int = "nl_imin(nl_imax(x, y), z)", real = "nl_ffmin(nl_ffmax(x, y), z)",
+     doc = [[
+Limits every element to the range from `lo` to `hi`.
+An element below `lo` becomes `lo`, one above `hi` becomes `hi`. The bounds
+are numbers or arrays, which are stretched like the operands of `minimum`;
+for one bound alone take `A:maximum(lo)` or `A:minimum(hi)`. NaN stays NaN,
+and a bound that is NaN gives NaN.
+
+Two numbers `lo > hi` are an error. Between arrays `hi` wins at the places
+where `lo` is above it. Int64 and bool arrays with integer bounds give
+int64; a float among the bounds gives float64, as `math.huge` does.
+Also available as method `A:clip(lo, hi)`.
+NumPy: `np.clip(a, lo, hi)` (`None` for no bound; `hi` for `lo > hi`) ·
+Fortran: `min(max(A, lo), hi)`
+@function clip
+@param A an array (`numlu.array`) or a Lua number
+@param lo the lower bound, likewise
+@param hi the upper bound, likewise; at least one of the three is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a missing bound, two numbers `lo > hi`, shapes that
+cannot be broadcast, a storage type and a complex array or value
+@usage local A = numlu.array{-3, 0.5, 9}
+local B = A:clip(-1, 1)
+print(B[1], B[2], B[3])                       --> -1.0  0.5  1.0
+print(A:clip(0, numlu.array{5, 5, 6})[3])     --> 6.0
+]]}
 where{}
 zero{}

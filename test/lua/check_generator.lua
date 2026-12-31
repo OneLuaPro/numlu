@@ -146,7 +146,7 @@ end
 
 do
    -- the table without its texts has a file without blocks
-   local bare = good:gsub(",%s*doc = %[%[.-%]%]", "")
+   local bare = good:gsub(",?%s*doc = %[%[.-%]%]", "")
    local plain, new = {}, {}
    code, err = run(bare, plain, FILES)
    check(code == 0 and not plain["out/nlgen_doc.c"]:find("/***", 1, true),
@@ -215,6 +215,8 @@ for _, case in ipairs{
    {'unary{"new", real = "x", doc = "a */ b"}',
     "field 'doc' must be a text without '*/'"},
    {'unary{"new", real = "x", doc = 1}', "field 'doc' must be a string"},
+   {'conj{doc = "ends */ here"}',
+    "field 'doc' must be a text without '*/'"},
    {'clip{int = "x"}', "clip already declared in line "},
    {'where{}', "where already declared in line "},
    {'zero{mask = true}', "unknown field 'mask'"},

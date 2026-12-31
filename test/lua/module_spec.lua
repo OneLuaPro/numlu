@@ -94,16 +94,17 @@ describe("require 'numlu'", function()
       end
       table.sort(fields)
       assert.equals("_BACKEND _VERSION __array_mt abs add "
-                       .. "adjoint allclose array astype blas complex "
-                       .. "concat copy diag diagonal div equal expand "
-                       .. "eye features fft flip floordiv full "
-                       .. "gcoptions imag io isarray isclose "
-                       .. "iscontiguous isfortran lapack linalg "
-                       .. "linspace memstats mod mul nan neg ones "
-                       .. "permute pow printoptions random ravel "
-                       .. "readonly real reshape seq signal split sqrt "
-                       .. "squeeze stack stats sub totable transpose "
-                       .. "tril triu zeros",
+                       .. "adjoint allclose angle array astype blas "
+                       .. "ceil clip complex concat conj copy diag "
+                       .. "diagonal div equal expand eye features fft "
+                       .. "flip floor floordiv full gcoptions imag io "
+                       .. "isarray isclose iscontiguous isfortran "
+                       .. "lapack linalg linspace maximum memstats "
+                       .. "minimum mod mul nan neg ones permute pow "
+                       .. "printoptions random ravel readonly real "
+                       .. "reshape rint round seq sign signal split "
+                       .. "sqrt squeeze stack stats sub totable "
+                       .. "transpose tril triu trunc zeros",
                     table.concat(fields, " "))
    end)
 end)
@@ -225,8 +226,8 @@ describe("the strict module tables (section 8, #25, #97, #159, #246)",
                 .. "numlu.isarray?")
       raises(function() return numlu.linalg.fft end,
              "numlu.linalg.fft does not exist; did you mean numlu.fft?")
-      raises(function() return numlu.io.signl end,
-             "numlu.io.signl does not exist; did you mean numlu.signal?")
+      raises(function() return numlu.io.signnal end,
+             "numlu.io.signnal does not exist; did you mean numlu.signal?")
       raises(function() return numlu.linalg.zz end,
              "numlu.linalg.zz does not exist")
       -- the names of lcomplex are never proposed (#247)

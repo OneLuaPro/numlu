@@ -218,8 +218,22 @@ void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
                         const nl_Array *const in[], int32_t *ndim,
                         int64_t *shape) {
   const nl_Array *a = in[0], *b = in[n - 1];
+  int i, j;
   if (nl_iterBroadcastShape(n, in, ndim, shape) == NL_OK)
     return;
+  /* of three arrays two do not fit: the first such pair */
+  for (j = 1; j < n; j++) {
+    for (i = 0; i < j; i++) {
+      const nl_Array *pair[2];
+      pair[0] = in[i];
+      pair[1] = in[j];
+      if (nl_iterBroadcastShape(2, pair, ndim, shape) != NL_OK) {
+        a = in[i];
+        b = in[j];
+        i = j = n;                              /* found */
+      }
+    }
+  }
   if (a->ndim != b->ndim)
     ndimDiffers(L, fname, a, b);
   lnl_error(L, fname, "shapes %s and %s not broadcastable",

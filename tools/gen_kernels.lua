@@ -146,8 +146,11 @@ local function checkKeys(t, line, allowed)
       end
       if allowed[k] == "boolean" and type(v) ~= "boolean" then
          entryError(line, "field '" .. k .. "' must be true or false")
-      elseif allowed[k] == "string" and type(v) ~= "string" then
+      elseif (allowed[k] == "string" or allowed[k] == "doc")
+         and type(v) ~= "string" then
          entryError(line, "field '" .. k .. "' must be a string")
+      elseif allowed[k] == "doc" and v:find("*/", 1, true) then
+         entryError(line, "field 'doc' must be a text without '*/'")
       end
    end
 end
@@ -169,10 +172,13 @@ function env.convert(t)
    addFamily(t.mask and "convertMask" or "convert", line)
 end
 
+local conjDoc           -- conj is an elementwise function: its text goes
+                        -- into their section of the reference (#273)
 function env.conj(t)
    local line = debug.getinfo(2, "l").currentline
-   checkKeys(t, line, {})
+   checkKeys(t, line, {doc = "doc"})
    addFamily("conj", line)
+   conjDoc = {name = "conj", line = line, doc = t.doc}
 end
 
 function env.fill(t)
@@ -725,6 +731,7 @@ end
 -- nlgen_unary.c, nlgen_binary.c, nlgen_select.c (with the count of all
 -- kernels), nlgen_vml.c and nlgen_doc.c
 local vmlCount
+elementwise.conj = conjDoc
 count, vmlCount = elementwise:write(files, count, {
    HEAD = HEAD, LICENSE = LICENSE, factChecks = factChecks, kernel = kernel,
    head = head, operand = operand, valueAs = valueAs, REP_CTYPE = REP_CTYPE,

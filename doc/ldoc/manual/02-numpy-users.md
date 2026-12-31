@@ -56,10 +56,16 @@ carried-over code against this list.
   `MOD`, MATLAB's `rem` and C's `fmod` take the sign of the dividend.
 - **`round` rounds halves away from zero** (as C, MATLAB and Fortran's
   `ANINT`); NumPy's `round` rounds halves to even, which numlu's `rint`
-  does.
+  does. It takes no number of digits: `np.round(a, 2)` is
+  `A:mul(100):rint():div(100)`.
+- **`clip` needs both bounds**: `np.clip(a, 0, None)` is `A:maximum(0)`,
+  `np.clip(a, None, 5)` is `A:minimum(5)`. Two numbers `lo > hi` are an
+  error, where NumPy sets every element to `hi`; between arrays `hi` wins as
+  in NumPy.
 - **`^` on int64 gives float64**, as Lua's `^` does; NumPy keeps int64.
 - **`bool + bool` gives int64** (NumPy: logical or). `diff` on a bool array
-  gives int64 (NumPy: XOR, bool). `conj` on bool stays bool (NumPy: int8).
+  gives int64 (NumPy: XOR, bool), and so do `minimum`, `maximum` and `clip`
+  (NumPy: bool). `conj` on bool stays bool (NumPy: int8).
 - **`matmul` on int64 gives float64**: numlu's linear algebra computes in
   float64 (NumPy keeps int64).
 - **A complex power differs from repeated multiplication** in the last

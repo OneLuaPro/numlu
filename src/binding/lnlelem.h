@@ -10,7 +10,7 @@
 ** and Lua scalars), the dtype of the result and {out = A} (task
 ** math-promote), and the functions bound with it (from math-arith on;
 ** design sections 7 and 9, #20, #61, #151, #165, #200, #238, #270, #271,
-** #272; G101, G102)
+** #272, #273; G101, G102)
 **
 ** A function of the reference is one line on top of it, for instance
 **
@@ -36,6 +36,9 @@
 **   column order. A result without elements divides nothing.
 ** - pow with the Lua number 2 or 0.5 as exponent is x * x or sqrt(x)
 **   (NL_UN_SQUARE, NL_UN_SQRT), every other exponent goes through VML.
+** - clip has three operands, each an array or a Lua number, by the same
+**   rules; two numbers lo > hi are an error. conj keeps the dtype. Both
+**   are written out in lnlelem.c.
 **
 ** Still to come with math-compare: an array of a storage type against a
 ** Lua scalar.
@@ -92,8 +95,9 @@ int lnl_elemUnary(lua_State *L, const char *fname, int fn,
    the two may be a Lua number or an lcomplex value. Returns 1. */
 int lnl_elemBinary(lua_State *L, const char *fname, int fn);
 
-/* The elementwise functions bound so far (abs, add, div, floordiv, mod,
-   mul, neg, pow, sqrt, sub), ended by {NULL, NULL}; luaopen_numlu puts
+/* The elementwise functions bound so far (abs, add, angle, ceil, clip,
+   conj, div, floor, floordiv, maximum, minimum, mod, mul, neg, pow, rint,
+   round, sign, sqrt, sub, trunc), ended by {NULL, NULL}; luaopen_numlu puts
    them into the core table and lnl_arrayMeta into the metatable of the
    arrays. A new one is added here, with its text in the field doc of
    tools/kernels.lua. */
