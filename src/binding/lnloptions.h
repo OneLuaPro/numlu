@@ -64,6 +64,15 @@ const char *lnl_pushShown(lua_State *L, const char *s, size_t len);
    "5" for 1-D), and returns it (borrows shape) */
 const char *lnl_pushShape(lua_State *L, int ndim, const int64_t *shape);
 
+/* Pushes the key of a table at idx for a message: "the key 'dtype'",
+   "the key 4", "the key 2.5" or "a key of type boolean"; returns it */
+const char *lnl_pushKey(lua_State *L, int idx);
+
+/* If the table at the absolute index t has a key that is not one of the
+   integers 1 ... n, pushes it and returns 1 (the first one lua_next
+   meets; for a message), else 0. Reads the table raw, never raises. */
+int lnl_strayKey(lua_State *L, int t, lua_Integer n);
+
 /* ---- Options tables (design section 8, #25, #63, #151) ----------------
 ** An options table is a Lua table with string keys only; it may be empty.
 ** Its metatable is ignored: the table is read raw. */

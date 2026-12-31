@@ -58,47 +58,6 @@ static double checkNumber(lua_State *L, int arg) {
   return (double)lua_tonumber(L, arg);
 }
 
-/* Pushes a key of a table for a message: 'name', 3, 2.5, or "a key of
-   type boolean" */
-static const char *pushKey(lua_State *L, int idx) {
-  size_t len;
-  const char *s;
-  switch (lua_type(L, idx)) {
-  case LUA_TSTRING:
-    s = lua_tolstring(L, idx, &len);
-    lnl_pushShown(L, s, len);
-    lua_pushfstring(L, "the key '%s'", lua_tostring(L, -1));
-    lua_remove(L, -2);
-    return lua_tostring(L, -1);
-  case LUA_TNUMBER:
-    if (lua_isinteger(L, idx))
-      return lua_pushfstring(L, "the key %I",
-                             (LUAI_UACINT)lua_tointeger(L, idx));
-    lnl_pushNumber(L, (double)lua_tonumber(L, idx));
-    lua_pushfstring(L, "the key %s", lua_tostring(L, -1));
-    lua_remove(L, -2);
-    return lua_tostring(L, -1);
-  default:
-    return lua_pushfstring(L, "a key of type %s", luaL_typename(L, idx));
-  }
-}
-
-/* If the table at t has a key that is not one of 1 ... n, pushes it and
-   returns 1 (the first one lua_next meets; for a message), else 0 */
-static int strayKey(lua_State *L, int t, lua_Integer n) {
-  lua_pushnil(L);
-  while (lua_next(L, t) != 0) {
-    lua_pop(L, 1);                              /* the value */
-    if (lua_type(L, -1) == LUA_TNUMBER && lua_isinteger(L, -1)) {
-      lua_Integer k = lua_tointeger(L, -1);
-      if (k >= 1 && k <= n)
-        continue;
-    }
-    return 1;                                   /* the key stays */
-  }
-  return 0;
-}
-
 /* ---- Shapes ------------------------------------------------------------- */
 
 /* The length at idx for axis (from 1): a Lua number with an integer value,
@@ -129,8 +88,8 @@ static void checkShape(lua_State *L, const char *fname, int first,
     if (last > first)
       lnl_error(L, fname, "a shape table and further lengths; give the "
                 "shape either as a table or as lengths");
-    if (strayKey(L, first, n)) {
-      const char *key = pushKey(L, -1);
+    if (lnl_strayKey(L, first, n)) {
+      const char *key = lnl_pushKey(L, -1);
       if (lua_type(L, -2) == LUA_TSTRING)
         lnl_error(L, fname, "the shape table has %s; the options table "
                   "follows the shape (%s({3, 4}, {dtype = ...}))", key,
@@ -385,8 +344,8 @@ static void walkTable(Walk *w, int t, int level, int64_t offset) {
     }
     lua_pop(L, 1);
   }
-  if (strayKey(L, t, n)) {
-    const char *key = pushKey(L, -1);
+  if (lnl_strayKey(L, t, n)) {
+    const char *key = lnl_pushKey(L, -1);
     const char *path = pushPath(L, w->idx, level);
     if (lua_type(L, -3) == LUA_TNUMBER && lua_isinteger(L, -3)
         && lua_tointeger(L, -3) > n)                /* after a hole */

@@ -139,6 +139,15 @@ describe("the charge of a received array", function()
       assert.same({charge(1000), 0}, {charged("return B[1]", "return B[2]")})
    end)
 
+   it("is charged once by A(i, j), and by a slice", function()
+      assert.same({charge(1000), 0}, {charged("return B(1)", "return B(2)")})
+      -- the view itself counts with 128 bytes
+      assert.same({charge(1000) + 128, 128},
+                  {charged("return B({1, 5})", "return B(':')")})
+      assert.same({charge(1000), 0},
+                  {charged("return pcall(B, {1, 0, 0})", "return B(1)")})
+   end)
+
    it("is charged once by #A and the fields", function()
       assert.same({charge(1000), 0}, {charged("return #B", "return B.shape")})
       assert.same({charge(1000), 0},

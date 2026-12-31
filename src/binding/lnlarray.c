@@ -7,8 +7,9 @@
 
 /*
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
-** free and <close>, __lanesclone, and Lua values as elements (tasks
-** api-create, bind-gc and bind-lanes; see lnlarray.h)
+** free and <close>, __lanesclone, views, and Lua values as elements
+** (tasks api-create, bind-gc, bind-lanes and api-index; see lnlarray.h;
+** A(...) is in lnlindex.c)
 */
 
 /***
@@ -25,6 +26,7 @@
 
 #include "lnlcomplex.h"
 #include "lnlhint.h"
+#include "lnlindex.h"
 #include "lnllanes.h"
 #include "lnlmodule.h"
 #include "lnloptions.h"
@@ -64,8 +66,11 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
                     "numlu.array{...}");
     luaL_typeerror(L, arg, "numlu.array");
   }
-  if (a->buffer == NULL)
+  if (a->buffer == NULL) {
+    if (fname == NULL)                          /* A(...) */
+      lnl_error(L, NULL, "the array " RELEASED);
     lnl_error(L, fname, "argument #%d is an array that " RELEASED, arg);
+  }
   lnl_callReceived(L, a);                       /* an array inside a
                                                    table too (#254) */
   return a;
@@ -94,6 +99,29 @@ nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
     lnl_error(L, call->fname, "not enough memory for an array of shape %s "
               "of %s", lnl_pushShape(L, ndim, shape), dt->name);
   lnl_callCharge(call, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
+  return a;
+}
+
+nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
+                      int32_t ndim, const int64_t *shape,
+                      const int64_t *strides, uint32_t flags) {
+  lua_State *L = call->L;
+  nl_Array *a, *src;
+  int rc;
+  assert(call->nheld == 0);
+  /* the operand's header only after the userdata exists: a finalizer that
+     runs while it is created may release the operand (design section 6,
+     rule (1), #205). lnl_checkArray then raises, and the userdata has no
+     metatable yet. */
+  a = (nl_Array *)lua_newuserdatauv(L, NL_ARRAY_SIZE(ndim), 0);
+  src = lnl_checkArray(L, arg, call->fname);
+  rc = nl_arrayView(a, src->buffer, offset, dtype, ndim, shape, strides,
+                    flags | (src->flags & NL_ARRAY_READONLY));
+  luaL_setmetatable(L, LNL_ARRAY_MT);
+  assert(rc == NL_OK);
+  if (rc != NL_OK)
+    lnl_error(L, call->fname, "internal error: a view outside its array");
+  lnl_callCharge(call, LNL_ARRAY_CHARGE);
   return a;
 }
 
@@ -169,9 +197,7 @@ int lnl_toElement(lua_State *L, int idx, int dtype, void *dst) {
     : LNL_ELEM_RANGE;
 }
 
-/* Pushes "a Boolean", "a string", "a table", "a numlu array", "a
-   FILE*" ... for the value at idx */
-static const char *pushWhatIs(lua_State *L, int idx) {
+const char *lnl_pushWhatIs(lua_State *L, int idx) {
   idx = lua_absindex(L, idx);
   if (toArray(L, idx) != NULL)
     return lua_pushliteral(L, "a numlu array");
@@ -211,7 +237,7 @@ int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
   case LNL_ELEM_BOOL:
   case LNL_ELEM_COMPLEX:
     return lnl_error(L, fname, "%s is %s, which a %s array cannot hold",
-                     what, pushWhatIs(L, idx), name);
+                     what, lnl_pushWhatIs(L, idx), name);
   case LNL_ELEM_FRACTION:
     return lnl_error(L, fname, "%s is %s, which has no integer "
                      "representation for %s", what,
@@ -226,7 +252,7 @@ int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
                      lua_tostring(L, -1), name);
   default:                                      /* LNL_ELEM_TYPE */
     return lnl_error(L, fname, "%s is %s; elements are numbers, Booleans "
-                     "or complex values", what, pushWhatIs(L, idx));
+                     "or complex values", what, lnl_pushWhatIs(L, idx));
   }
 }
 
@@ -254,10 +280,7 @@ void lnl_pushElement(lua_State *L, int dtype, const char *p) {
 
 /* ---- The metamethods ---------------------------------------------------- */
 
-/* The header of argument 1 of a metamethod: an array with a buffer; the
-   metatable is reachable through numlu.__array_mt, so a script can call
-   a metamethod with anything */
-static nl_Array *selfArray(lua_State *L) {
+nl_Array *lnl_selfArray(lua_State *L) {
   nl_Array *a = toArray(L, 1);
   if (a == NULL)
     luaL_typeerror(L, 1, "numlu.array");
@@ -266,19 +289,14 @@ static nl_Array *selfArray(lua_State *L) {
   return a;
 }
 
-/* An exempt access (A[k], #A, the fields) to the array of selfArray: an
-   array received from another lane and not charged yet is charged now,
-   and the threshold test runs once, as at the start of every other
-   function (lnl_callBegin charges it among the arguments); the header is
-   then checked again, because the collection may have run a finalizer
-   that released the array (design section 6, #202, #254). Afterwards
-   the flag is clear, so a loop over the elements pays one test of a
-   bit per access. */
-static nl_Array *exemptArray(lua_State *L, nl_Array *a) {
+/* lnl_callBegin charges a received array among the arguments and runs the
+   threshold test; afterwards the flag is clear, so a loop over the
+   elements pays one test of a bit per access */
+nl_Array *lnl_exemptArray(lua_State *L, nl_Array *a) {
   if ((a->flags & NL_ARRAY_RECEIVED) != 0) {
     lnl_Call call;
     lnl_callBegin(L, &call, NULL);
-    a = selfArray(L);
+    a = lnl_selfArray(L);
   }
   return a;
 }
@@ -336,7 +354,7 @@ static int m_close(lua_State *L) {
 
 /* __len: #A, the number of elements */
 static int m_len(lua_State *L) {
-  nl_Array *a = exemptArray(L, selfArray(L));
+  nl_Array *a = lnl_exemptArray(L, lnl_selfArray(L));
   lua_pushinteger(L, (lua_Integer)nl_arrayCount(a));
   return 1;
 }
@@ -497,7 +515,7 @@ static int fieldOf(lua_State *L, nl_Array *a) {
                                                    free() must not charge
                                                    (#203) */
     if (strcmp(key, fieldNames[i]) == 0 && klen == strlen(fieldNames[i])) {
-      a = exemptArray(L, a);
+      a = lnl_exemptArray(L, a);
       break;
     }
   if (strcmp(key, "shape") == 0 && klen == 5) {
@@ -532,10 +550,10 @@ static int fieldOf(lua_State *L, nl_Array *a) {
 /* __index: an integer (also a float with an integer value) is an
    element, a string a field or a method; every other key is an error */
 static int m_index(lua_State *L) {
-  nl_Array *a = selfArray(L);
+  nl_Array *a = lnl_selfArray(L);
   switch (lua_type(L, 2)) {
   case LUA_TNUMBER:
-    return elementAt(L, exemptArray(L, a));
+    return elementAt(L, lnl_exemptArray(L, a));
   case LUA_TSTRING:
     return fieldOf(L, a);
   default:
@@ -548,6 +566,7 @@ static int m_index(lua_State *L) {
 void lnl_arrayMeta(lua_State *L, int mt) {
   static const luaL_Reg metas[] = {
     {"__gc", m_gc},
+    {"__call", lnl_arrayCall},
     {"__close", m_close},
     {"__index", m_index},
     {"__lanesclone", lnl_lanesClone},
@@ -573,6 +592,8 @@ Boolean for bool, an integer for the integer dtypes, a float for float32
 and float64, an lcomplex value for the complex dtypes. Any other key is
 one of the fields below (`A.shape`) or a method (`A:copy()`); an unknown
 field is an error (`A.shpe does not exist; did you mean A.shape?`).
+`A(i, j)` reads an element by one index per axis, and with a slice it
+makes a view (`array:__call` below).
 
     local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
     print(#A, A[1], A[2], A[6]) --> 6  1.0  4.0  6.0
@@ -581,6 +602,42 @@ NumPy: `np.ndarray`, `A[k]` is `a.flat[k - 1]` (`a[0]` is a row there) ·
 Fortran: an array of any rank, `A[k]` is `A(k)` of a 1-D array (MATLAB's
 linear index `A(k)`)
 @type array
+*/
+
+/***
+`A(i, j, …)`: the element at one index per axis, or a view.
+Takes exactly one argument per axis. With integers only the result is the
+element as a Lua value, like `A[k]`. As soon as one argument is a slice,
+the result is a view: a new array on the same memory, without a copy; an
+axis with an integer is dropped, an axis with a slice stays, also with
+length 1 or 0. A slice is
+
+- `{a, b}`: `a` to `b`, both inclusive;
+- `{a, b, s}`: with the step `s`, which may be negative (`{5, 1, -1}`);
+- `":"`: the whole axis.
+
+Both bounds lie in `0 … n + 1`, `n` being the length of the axis. The
+length is `max(0, (b - a + s) // s)` as in Fortran; a range of length 0 is
+empty, and every element of another range must lie in `1 … n`. So
+`{k + 1, n}` with `k = n` is empty. Nothing counts from the end: write
+`{a, #x}` for a 1-D array and `{a, A:size(k)}` for axis `k`.
+NumPy: `a[i - 1, j - 1]`, `a[i - 1, :]`, `a[lo - 1:hi, :]` (the stop is
+exclusive, bounds are cut to the axis, negative ones count from the end,
+and `a[i]` is a row) · Fortran: `A(i, j)`, `A(i, :)`, `A(lo:hi, :)`
+@function array:__call
+@param ... per axis an integer, a slice table or `":"`
+@return a Boolean, a number or an lcomplex value if every argument is an
+integer, otherwise a view (`numlu.array`)
+@raise an `error()` for another number of arguments than axes, an index
+outside `1 … n`, a bound outside `0 … n + 1`, a range that hits an element
+outside `1 … n`, the step 0, a slice table with one field or with other
+keys, and any string but `":"`
+@usage local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+print(A(2, 3))               --> 6.0
+local row = A(2, ":")        -- 4 5 6, a 1-D view
+local col = A(":", 3)        -- 3 6
+local rev = A(1, {3, 1, -1}) -- 3 2 1
+local blk = A(":", {2, 3})   -- 2 x 2
 */
 
 /***

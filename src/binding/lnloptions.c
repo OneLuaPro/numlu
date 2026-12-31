@@ -62,6 +62,43 @@ const char *lnl_pushShape(lua_State *L, int ndim, const int64_t *shape) {
   return lua_tostring(L, -1);
 }
 
+const char *lnl_pushKey(lua_State *L, int idx) {
+  size_t len;
+  const char *s;
+  switch (lua_type(L, idx)) {
+  case LUA_TSTRING:
+    s = lua_tolstring(L, idx, &len);
+    lnl_pushShown(L, s, len);
+    lua_pushfstring(L, "the key '%s'", lua_tostring(L, -1));
+    lua_remove(L, -2);
+    return lua_tostring(L, -1);
+  case LUA_TNUMBER:
+    if (lua_isinteger(L, idx))
+      return lua_pushfstring(L, "the key %I",
+                             (LUAI_UACINT)lua_tointeger(L, idx));
+    lnl_pushNumber(L, (double)lua_tonumber(L, idx));
+    lua_pushfstring(L, "the key %s", lua_tostring(L, -1));
+    lua_remove(L, -2);
+    return lua_tostring(L, -1);
+  default:
+    return lua_pushfstring(L, "a key of type %s", luaL_typename(L, idx));
+  }
+}
+
+int lnl_strayKey(lua_State *L, int t, lua_Integer n) {
+  lua_pushnil(L);
+  while (lua_next(L, t) != 0) {
+    lua_pop(L, 1);                              /* the value */
+    if (lua_type(L, -1) == LUA_TNUMBER && lua_isinteger(L, -1)) {
+      lua_Integer k = lua_tointeger(L, -1);
+      if (k >= 1 && k <= n)
+        continue;
+    }
+    return 1;                                   /* the key stays */
+  }
+  return 0;
+}
+
 /* The name of the type of the value at idx for "got ...": __name of its
    metatable if that is a string ("numlu.array", "complex number",
    "FILE*"), as luaL_typeerror does; pushes it */

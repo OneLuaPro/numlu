@@ -7,25 +7,27 @@
 
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
-** fields, and Lua values as elements (tasks api-create, bind-gc and
-** bind-lanes; design sections 5 to 8, #17, #64, #98, #164, #192, #196,
-** #200, #202, #217, #222, #252, #253, #254; G82, G83, G84)
+** fields, views, and Lua values as elements (tasks api-create, bind-gc,
+** bind-lanes and api-index; design sections 5 to 8, #17, #64, #98, #164,
+** #192, #196, #200, #202, #205, #217, #222, #252, #253, #254, #258; G82,
+** G83, G84, G88)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
-** metatable LNL_ARRAY_MT (lnlmodule.h). lnl_newArray makes one; nothing
+** metatable LNL_ARRAY_MT (lnlmodule.h). lnl_newArray makes one on a
+** buffer of its own, lnl_newView one on the buffer of another; nothing
 ** else creates the userdata or sets the metatable, except lanes, which
 ** makes the clone in another state and fills it through __lanesclone
 ** (lnllanes.h). The metatable has __gc and __close (both give up the
 ** reference: the header goes to the state "no buffer", as after
 ** A:free()), __index (A[k] in column order, the fields shape, dtype,
 ** ndim and the methods, which live in the metatable under their names:
-** free, from later tasks the others), __lanesclone and __len (#A, the
-** number of elements). Element access and fields take no reference to
-** the buffer and allocate nothing while they hold the data pointer: they
-** read the element or the shape into C variables first (design section
-** 6); on a received array they first charge it and run the threshold
-** test once (lnlcall.h).
+** free, from later tasks the others), __call (A(...), lnlindex.h),
+** __lanesclone and __len (#A, the number of elements). Element access
+** and fields take no reference to the buffer and allocate nothing while
+** they hold the data pointer: they read the element or the shape into C
+** variables first (design section 6); on a received array they first
+** charge it and run the threshold test once (lnl_exemptArray).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
@@ -71,7 +73,7 @@ typedef union lnl_Element {
 #define LNL_ELEM_RANGE    5       /* outside the range of an integer
                                      dtype */
 
-/* Fills the metatable at index mt with __gc, __close, __index,
+/* Fills the metatable at index mt with __gc, __call, __close, __index,
    __lanesclone, __len and the method free (called by luaopen_numlu on
    the table of LNL_ARRAY_MT) */
 void lnl_arrayMeta(lua_State *L, int mt);
@@ -92,6 +94,22 @@ void lnl_arrayMeta(lua_State *L, int mt);
 nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
                        const int64_t *shape, int zero);
 
+/* Pushes a new view on the buffer of the array at argument arg: dtype,
+   shape, strides (NULL: column-major) and offset, the byte offset of its
+   first element from the start of the buffer (not from the first element
+   of the array), as nl_arrayView takes them. flags is NL_ARRAY_READONLY
+   or 0; a view of a read-only array is read-only too. The caller
+   computed them from the header of the array, which stays readable when
+   a finalizer releases the array, and from arguments it checked; the
+   header is read again after the userdata of the view exists, with the
+   error of lnl_checkArray for a released array (design section 6, #205).
+   Charges LNL_ARRAY_CHARGE. Must not be called while the call holds
+   operands. Returns the header in the userdata (borrows shape and
+   strides). */
+nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
+                      int32_t ndim, const int64_t *shape,
+                      const int64_t *strides, uint32_t flags);
+
 /* The header if the value at idx is a numlu array (also one that has
    been released), else NULL; never raises */
 nl_Array *lnl_testArray(lua_State *L, int idx);
@@ -101,8 +119,24 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    "(numlu.array expected, got a plain table; use numlu.array{...})",
    and "numlu.<name>: argument #arg is an array that has been released
    (A:free(), <close> or its finalizer)" for an array without a
-   buffer. Charges a received array to the state (lnl_callReceived). */
+   buffer ("the array has been released ..." with fname NULL, for A(...),
+   whose array is argument 1). Charges a received array to the state
+   (lnl_callReceived). */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
+
+/* The header of argument 1 of a metamethod or an exempt access: an array
+   with a buffer, else an error without a function name ("the array has
+   been released ..."). The metatable is reachable through
+   numlu.__array_mt, so a script can call a metamethod with anything. */
+nl_Array *lnl_selfArray(lua_State *L);
+
+/* The start of an exempt access (A[k], A(i, j), #A, the fields) to the
+   array a of lnl_selfArray: an array received from another lane and not
+   charged yet is charged now, and the threshold test runs once, as at
+   the start of every other function; the header is then checked again,
+   because the collection may have run a finalizer that released the
+   array (design section 6, #202, #254). Returns a. */
+nl_Array *lnl_exemptArray(lua_State *L, nl_Array *a);
 
 /* The kind of the Lua value at idx as an element: NL_KIND_BOOL for a
    Boolean, NL_KIND_INT for a Lua integer, NL_KIND_FLOAT for a Lua float,
@@ -131,6 +165,11 @@ int lnl_toElement(lua_State *L, int idx, int dtype, void *dst);
    is the value. Never returns. */
 int lnl_elementError(lua_State *L, const char *fname, int code, int idx,
                      int dtype, const char *what);
+
+/* Pushes what the value at idx is, for a message: "a Boolean", "a
+   string", "nil", "a table", "a numlu array", "a complex value", "a
+   FILE*" ...; returns it */
+const char *lnl_pushWhatIs(lua_State *L, int idx);
 
 /* Pushes the element of dtype at p as a Lua value: bool as a Boolean,
    the integer dtypes as Lua integers, float32 and float64 as Lua floats,

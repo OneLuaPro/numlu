@@ -35,6 +35,9 @@ carried-over code against this list.
 - **A pair of slice bounds can be swapped unnoticed.** `A({4, 2})` is an
   empty range (Fortran's `4:2`), as `a[3:1]` is in NumPy; numlu cannot tell
   it from a deliberately empty range.
+- **A table in `A(...)` is a slice, not a list of indices.** `A({1, 3, 5})`
+  is 1 to 3 with step 5, one element; NumPy's `a[[0, 2, 4]]` is
+  `A:take({1, 3, 5})`.
 
 ### Arithmetic and dtypes
 

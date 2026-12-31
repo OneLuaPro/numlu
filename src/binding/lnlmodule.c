@@ -425,7 +425,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   lua_setfield(L, -2, "hdf5");
   lua_setfield(L, core, "features");
   /* the metatable of the arrays, which lanes finds through the module
-     table (design section 6), with __gc, __close, __index, __len and the
+     table (design section 6), with its metamethods and the
      methods (#252, #253) */
   luaL_newmetatable(L, LNL_ARRAY_MT);
   lnl_arrayMeta(L, -1);

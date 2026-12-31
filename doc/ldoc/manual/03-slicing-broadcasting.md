@@ -5,7 +5,9 @@ operations share memory with their input, and how arrays of different
 shapes combine in elementwise operations.
 
 **Status:** numlu is under development. This page describes numlu as it is
-designed; the reference lists the functions that exist today.
+designed; the reference lists the functions that exist today. `A(...)` with
+indices and slices works since the task `api-index`; `A:size(k)`,
+`pairs(A)`, writing and the other views arrive with later tasks.
 
 ## Memory order
 
@@ -107,6 +109,8 @@ loop over columns is the faster one.
   hint that names the length (`use {3, A:size(2)} (here 800)`), because a
   `nil` in `{i, j}` turns it into `{i}` and must not silently mean "to the
   end". `{}`, extra keys and strings other than `":"` are errors as well.
+  A table is always a slice, never a list of indices: `x({1, 3, 5})` is 1
+  to 3 with step 5, so only element 1.
 - **0 is not an index.** It appears only as a bound of an empty range.
 
 ## Views and copies
