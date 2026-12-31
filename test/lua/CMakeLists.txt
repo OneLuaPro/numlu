@@ -90,13 +90,14 @@ numlu_busted_test(test_busted_options "${proc}/options_spec.lua" ${dir}
 # The C API (capi-base, design #266): foreign C modules, which know only
 # include/numlu.h and the headers of Lua and do not link against numlu.
 # scale is the example of the manual page "The C API", capimod calls
-# every entry, ownmod hands its own memory to numlu (below). They lie in
+# every entry, holdmod uses handles in threads of its own (capi-retain,
+# design #268), ownmod hands its own memory to numlu (below). They lie in
 # a directory of their own, which the environment variable
 # NUMLU_TEST_CAPI names, and are never installed.
 # capi_spec.lua runs against the test copy of the module, whose
 # numlu.__testfailalloc makes create fail; scale_spec.lua against numlu.
 set(NUMLU_CAPI_DIR "${CMAKE_CURRENT_BINARY_DIR}/capi")
-foreach(mod IN ITEMS scale capimod)
+foreach(mod IN ITEMS scale capimod holdmod)
   add_library(test_${mod} MODULE ${mod}.c)
   target_include_directories(test_${mod} PRIVATE
     "${PROJECT_SOURCE_DIR}/include")
@@ -107,6 +108,8 @@ foreach(mod IN ITEMS scale capimod)
     OUTPUT_NAME ${mod}
     LIBRARY_OUTPUT_DIRECTORY "${NUMLU_CAPI_DIR}$<0:>")
 endforeach()
+find_package(Threads REQUIRED)
+target_link_libraries(test_holdmod PRIVATE Threads::Threads)
 # ownmod (capi-foreign, design #267) deliberately without numlu::module,
 # whose -z nodelete would pin it: it must be unloaded when the last state
 # that loaded it closes, unless numlu pinned it. On Linux the rest of
@@ -141,11 +144,15 @@ numlu_capi_test(test_busted_scale "${proc}/scale_spec.lua" ${dir} ${lmod})
 # threshold GC and lowMemory
 numlu_capi_test(test_busted_capi_foreign "${proc}/capi_foreign_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+# Handles: retain, bufferInfo and release, also in threads without a Lua
+# state (which ThreadSanitizer checks)
+numlu_capi_test(test_busted_capi_retain "${proc}/capi_retain_spec.lua"
+  "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 # The order that numlu.h warns of (a pointer from info used after create)
 # reads freed memory, which only AddressSanitizer shows: its report is
-# expected there, and none for the safe order (#205).
+# expected there, and none for the two safe orders (#205, #268).
 if("address" IN_LIST NUMLU_SANITIZE)
-  foreach(order IN ITEMS safe warned)
+  foreach(order IN ITEMS safe retained warned)
     add_test(NAME test_capi_order_${order}
       COMMAND "${LUA_INSTALLED_EXECUTABLE}" "${proc}/capi_order.lua"
         ${order})
@@ -155,9 +162,11 @@ if("address" IN_LIST NUMLU_SANITIZE)
       TIMEOUT 120 ENVIRONMENT "${env}"
       ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
   endforeach()
-  set_tests_properties(test_capi_order_safe PROPERTIES
-    PASS_REGULAR_EXPRESSION "capi_order: safe order done"
-    FAIL_REGULAR_EXPRESSION "AddressSanitizer")
+  foreach(order IN ITEMS safe retained)
+    set_tests_properties(test_capi_order_${order} PROPERTIES
+      PASS_REGULAR_EXPRESSION "capi_order: ${order} order done"
+      FAIL_REGULAR_EXPRESSION "AddressSanitizer")
+  endforeach()
   set_tests_properties(test_capi_order_warned PROPERTIES
     PASS_REGULAR_EXPRESSION "AddressSanitizer: heap-use-after-free")
 endif()

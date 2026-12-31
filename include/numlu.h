@@ -48,7 +48,7 @@ extern "C" {
    grows at its end, and a module runs with every numlu of the same major
    version and at least its minor version. */
 #define NUMLU_CAPI_MAJOR 0
-#define NUMLU_CAPI_MINOR 2
+#define NUMLU_CAPI_MINOR 3
 
 /* The field of the Lua registry that holds the table, a light userdata;
    the name contains the major version */
@@ -83,10 +83,11 @@ extern "C" {
 
 /* ---- Description of an array -------------------------------------------- */
 
-/* Filled by info. The caller sets size = sizeof(numlu_Info) before the
-   call; numlu fills at most that many bytes, so a later version can append
-   fields. The pointers belong to numlu: never free them, and use them
-   only as long as the comment above info says. */
+/* Filled by info and bufferInfo. The caller sets size = sizeof(numlu_Info)
+   before the call; numlu fills at most that many bytes, so a later version
+   can append fields. The pointers belong to numlu: never free them. Those
+   from info are valid only as long as the comment above info says, those
+   from bufferInfo until the handle is released. */
 typedef struct numlu_Info {
   size_t size;                  /* set by the caller */
   void *data;                   /* the element with index 1 in all axes */
@@ -98,6 +99,11 @@ typedef struct numlu_Info {
   uint32_t flags;               /* NUMLU_READONLY or 0; ignore other
                                    bits */
 } numlu_Info;
+
+/* ---- A held array ------------------------------------------------------- */
+
+/* The handle that retain returns; its content is numlu's own */
+typedef struct numlu_Buffer numlu_Buffer;
 
 /* ---- The function table ------------------------------------------------- */
 
@@ -126,9 +132,9 @@ typedef struct numlu_CAPI {
   ** A collector step runs the finalizers of dead objects, and a finalizer
   ** may call A:free() on the very array. Such calls are every lua_push...
   ** and lua_new... that creates an object, luaL_Buffer, luaL_error,
-  ** numlu_import, create, fromForeign, lowMemory, and checkArray and
-  ** testArray on an array that was just received from another lane. So a C
-  ** function works in this order:
+  ** numlu_import, create, fromForeign, lowMemory, retain, and checkArray
+  ** and testArray on an array that was just received from another lane. So
+  ** a C function works in this order:
   **   1. check ALL arguments (checkArray, luaL_check...);
   **   2. create ALL outputs and Lua objects (create, fromForeign,
   **      lua_newtable, ...);
@@ -136,6 +142,10 @@ typedef struct numlu_CAPI {
   **      an earlier info, do not keep its pointers;
   **   3. then call info and compute with the pointers, without any such
   **      call in between.
+  ** Or, if it has to allocate while it reads an array: hold the array with
+  ** retain and use the pointers of bufferInfo, which no collection can
+  ** touch, until release. An error that Lua raises in between would leave
+  ** the handle behind, so keep it in a userdata whose __gc releases it.
   */
 
   /* Describes the array at idx in *out. Returns NUMLU_OK, or NUMLU_EINVAL
@@ -206,6 +216,40 @@ typedef struct numlu_CAPI {
      never raises an error. Pointers fetched with info before it may be
      invalid: fetch them again. */
   int32_t (*lowMemory)(lua_State *L);
+
+  /* Holds the array at idx beyond the call: returns a handle that keeps the
+  ** memory of its elements until release(handle), whatever happens to the
+  ** array in Lua (collected, given up with A:free(), its Lua state
+  ** closed). The handle has its own copy of the description: data pointer,
+  ** dtype, shape, strides and flags as they are now. The elements are not
+  ** copied: whoever writes to them, through another array on the same
+  ** memory or through the handle, changes them for all, and numlu takes no
+  ** lock, so while one thread writes them no other may read them.
+  **
+  ** The caller owns the handle and releases it exactly once. Every call
+  ** gives a new handle, also for the same array. Raises the error of
+  ** checkArray if idx holds no array, and an error if the array has been
+  ** released or if there is not enough memory; there is no handle then.
+  ** Pushes nothing. May run the collector: pointers fetched with info
+  ** before it may be invalid. */
+  numlu_Buffer *(*retain)(lua_State *L, int idx);
+
+  /* Describes the held array in *out, as info does; out->size is set by
+     the caller. The pointers (data, shape, strides) are valid until
+     release(h). Returns NUMLU_OK, or NUMLU_EINVAL if h is NULL (then the
+     pointers in *out are NULL and ndim is 0) or if out->size is too small
+     (then *out is unchanged). Needs no Lua state and runs in any thread,
+     also in several at once. Do not write to the elements if flags has
+     NUMLU_READONLY. */
+  int32_t (*bufferInfo)(const numlu_Buffer *h, numlu_Info *out);
+
+  /* Gives up a handle of retain; h and the pointers of its bufferInfo are
+     invalid afterwards. Frees the memory of the elements if nothing else
+     refers to it any more; for memory of fromForeign that calls its release
+     callback, in this thread. Needs no Lua state and runs in any thread,
+     also after the Lua state of retain has been closed. NULL does
+     nothing. */
+  void (*release)(numlu_Buffer *h);
 } numlu_CAPI;
 
 /* ---- Import ------------------------------------------------------------- */

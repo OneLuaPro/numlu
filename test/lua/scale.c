@@ -11,9 +11,10 @@
 ** test/lua/process/scale_spec.lua (task capi-base, design #266): a
 ** foreign C module that knows only numlu.h and the headers of Lua and does
 ** not link against numlu. scaled reads one array and creates another,
-** ramp hands over memory of its own (capi-foreign, #267). The spec checks
-** that every C block of the page stands here with the same text; change
-** both together.
+** ramp hands over memory of its own (capi-foreign, #267), polynomial holds
+** an array beyond the call (capi-retain, #268). The spec checks that every
+** C block of the page stands here with the same text; change both
+** together.
 */
 
 #include <stdlib.h>
@@ -88,9 +89,67 @@ static int l_ramp(lua_State *L) {
   return 1;
 }
 
+/* The object that scale.polynomial returns */
+typedef struct Polynomial {
+  numlu_Buffer *coef;
+} Polynomial;
+
+static int l_polynomial(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  numlu_Info in;
+  Polynomial *p;
+  api->checkArray(L, 1);
+
+  /* first the object whose __gc releases the handle, then the handle:
+     no error can leave it behind */
+  p = lua_newuserdatauv(L, sizeof(Polynomial), 0);
+  p->coef = NULL;
+  luaL_setmetatable(L, "scale.polynomial");
+  p->coef = api->retain(L, 1);
+
+  in.size = sizeof(numlu_Info);
+  api->bufferInfo(p->coef, &in);
+  if (in.dtype != NUMLU_FLOAT64 || in.ndim != 1)
+    return luaL_argerror(L, 1, "1-D float64 array expected");
+  return 1;
+}
+
+/* p(x): the coefficients begin with the highest power */
+static int polynomialCall(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  Polynomial *p = luaL_checkudata(L, 1, "scale.polynomial");
+  double x = luaL_checknumber(L, 2), y = 0.0;
+  numlu_Info in;
+  int64_t k;
+  in.size = sizeof(numlu_Info);
+  if (api->bufferInfo(p->coef, &in) != NUMLU_OK)
+    return luaL_argerror(L, 1, "the polynomial was closed");
+  for (k = 0; k < in.shape[0]; k++)
+    y = y * x + *(const double *)((const char *)in.data
+                                  + k * in.strides[0]);
+  lua_pushnumber(L, y);
+  return 1;
+}
+
+static int polynomialGc(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  Polynomial *p = luaL_checkudata(L, 1, "scale.polynomial");
+  api->release(p->coef);              /* does nothing for NULL */
+  p->coef = NULL;
+  return 0;
+}
+
+static const luaL_Reg polynomialMeta[] = {
+  {"__call", polynomialCall},
+  {"__gc", polynomialGc},
+  {"__close", polynomialGc},
+  {NULL, NULL}
+};
+
 static const luaL_Reg funcs[] = {
   {"scaled", l_scaled},
   {"ramp", l_ramp},
+  {"polynomial", l_polynomial},
   {NULL, NULL}
 };
 
@@ -99,5 +158,9 @@ SCALE_EXPORT int luaopen_scale(lua_State *L) {
   luaL_newlibtable(L, funcs);
   lua_pushlightuserdata(L, (void *)api);   /* the table as upvalue */
   luaL_setfuncs(L, funcs, 1);
+  luaL_newmetatable(L, "scale.polynomial");
+  lua_pushlightuserdata(L, (void *)api);
+  luaL_setfuncs(L, polynomialMeta, 1);
+  lua_pop(L, 1);
   return 1;
 }

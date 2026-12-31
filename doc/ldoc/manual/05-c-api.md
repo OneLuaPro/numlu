@@ -6,13 +6,10 @@ against `numlu.dll`: numlu puts a table of function pointers into the Lua
 registry when it is loaded, and the module fetches it with `numlu_import`.
 The model is the C API capsule of NumPy.
 
-**Status:** numlu is under development. The import and the entries
-`testArray`, `checkArray`, `info`, `create`, `fromForeign` and `lowMemory`
-are there; `retain`, `bufferInfo` and `release` on this page are planned and
-come with the task `capi-retain`. Until luaSGF has been ported to it, the
-table has the major version 0 and is provisional:
-every change raises its minor version, and a module must be built against
-the `numlu.h` of the numlu it runs with.
+**Status:** numlu is under development. All entries on this page are there.
+Until luaSGF has been ported to it, the table has the major version 0 and is
+provisional: every change raises its minor version, and a module must be
+built against the `numlu.h` of the numlu it runs with.
 
 ## Importing the table
 
@@ -40,13 +37,14 @@ the table from the registry (key `"numlu.capi.0"`, with the major version in
 the name) and checks its version and size; on a mismatch it raises a Lua
 error that names both versions. Every call goes through the table:
 `api->checkArray(L, 1)`. The module `scale` of this page, with the functions
-`l_scaled` and `l_ramp` of the examples below, keeps the table as an upvalue
-of its functions:
+`l_scaled`, `l_ramp` and `l_polynomial` and the metamethods `polynomialMeta`
+of the examples below, keeps the table as an upvalue of its functions:
 
 ```c
 static const luaL_Reg funcs[] = {
   {"scaled", l_scaled},
   {"ramp", l_ramp},
+  {"polynomial", l_polynomial},
   {NULL, NULL}
 };
 
@@ -55,6 +53,10 @@ SCALE_EXPORT int luaopen_scale(lua_State *L) {
   luaL_newlibtable(L, funcs);
   lua_pushlightuserdata(L, (void *)api);   /* the table as upvalue */
   luaL_setfuncs(L, funcs, 1);
+  luaL_newmetatable(L, "scale.polynomial");
+  lua_pushlightuserdata(L, (void *)api);
+  luaL_setfuncs(L, polynomialMeta, 1);
+  lua_pop(L, 1);
   return 1;
 }
 ```
@@ -96,13 +98,18 @@ numlu owns the memory from the call on and gives it back through
 <td>a full collection, for a module whose own allocation failed; returns
 1</td>
 <td>returns 0 if the collector may not run</td></tr>
-<tr><td><code>retain(L, idx)</code>, <code>bufferInfo(h, &amp;info)</code>,
-<code>release(h)</code></td>
-<td>(planned) hold the data of an array beyond the call, read them, give
-them up;
-<code>bufferInfo</code> and <code>release</code> need no Lua state and run
-in any thread</td>
-<td>Lua error; status code; –</td></tr>
+<tr><td><code>retain(L, idx)</code></td>
+<td>a handle <code>numlu_Buffer *</code> that holds the elements of the array
+at <code>idx</code> beyond the call</td>
+<td>Lua error (also for an array given up with <code>free()</code>)</td></tr>
+<tr><td><code>bufferInfo(h, &amp;info)</code></td>
+<td>like <code>info</code> for a handle; needs no Lua state and runs in any
+thread</td>
+<td>status code (<code>NUMLU_EINVAL</code> for <code>NULL</code>)</td></tr>
+<tr><td><code>release(h)</code></td>
+<td>gives up a handle, exactly once; needs no Lua state and runs in any
+thread; does nothing for <code>NULL</code></td>
+<td>–</td></tr>
 </table>
 
 dtypes are the codes `NUMLU_BOOL` = 0, `NUMLU_INT8` … `NUMLU_UINT32`,
@@ -115,8 +122,8 @@ bool element is one byte, 0 is false and every other value true; a complex
 element is two floats or doubles, the real part first. Signatures use only
 fixed-width types (`int32_t`, `int64_t`); the layout of an array stays
 hidden. The caller sets
-`info.size = sizeof(numlu_Info)` before `info`, so that a module built
-against an older `numlu.h` keeps working. When `info` returns
+`info.size = sizeof(numlu_Info)` before `info` and `bufferInfo`, so that a
+module built against an older `numlu.h` keeps working. When they return
 `NUMLU_EINVAL`, the pointers are `NULL` and `ndim` is 0. The memory belongs
 to numlu: a module never frees a pointer it got, nor one that it gave to
 `fromForeign`.
@@ -128,7 +135,7 @@ module's next call that can allocate Lua memory or run the collector: a
 collector step runs finalizers, and a finalizer may call `free()` on the
 very array. Such calls are every `lua_push…` and `lua_new…` that creates an
 object, `luaL_Buffer`, `luaL_error`, `numlu_import`, the entries `create`,
-`fromForeign` and `lowMemory`, and `checkArray`, `testArray` and `retain`
+`fromForeign`, `lowMemory` and `retain`, and `checkArray` and `testArray`
 on an array that was just received from another lane (numlu counts it for
 this state then, see @{04-lanes.md|numlu and lanes}). `info` itself never runs the collector.
 
@@ -144,9 +151,12 @@ So a C function works in a safe order:
 The pointer from `create` stays valid while the new array lies on the stack
 and Lua has not got it, also when the function creates more objects.
 
-With `capi-retain` there will be a second safe way: hold an input with
-`retain`, read it through the handle (`bufferInfo`) while allocating, and
-give it up with `release`.
+There is a second safe way, for a function that has to allocate while it
+reads: hold the input with `retain`, read it through the handle
+(`bufferInfo`), whose pointers no collection can touch, and give it up with
+`release`. If Lua raises an error in between, `release` is never reached, so
+the handle belongs into an object with `__gc`, as in the last example of this
+page.
 
 ## An example
 
@@ -268,9 +278,103 @@ fetched again afterwards.
 
 ## References beyond the call
 
-This section describes entries that are planned.
+A pointer from `info` is valid until the end of the call at most. A module that needs
+the elements longer, for example in an acquisition thread or in an object
+that it returns to Lua, holds them with `retain`. The handle keeps the memory
+until `release`, whatever happens to the array: Lua may collect it, the
+script may call `A:free()` (which then returns `false`, because the memory is
+still in use), even the whole Lua state may be closed. `bufferInfo` gives the
+data pointer, dtype, shape, strides and flags that the array had at `retain`;
+its pointers stay valid until `release`.
 
-`retain` gives a handle with its own copy of data pointer, dtype, shape,
-strides and flags. The data stay valid until `release(handle)`, which an
-acquisition thread may call without a Lua state, long after the Lua call
-has returned.
+`scale.polynomial(c)` returns a function of `x`, the polynomial with the
+coefficients `c`, highest power first:
+
+```c
+/* The object that scale.polynomial returns */
+typedef struct Polynomial {
+  numlu_Buffer *coef;
+} Polynomial;
+
+static int l_polynomial(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  numlu_Info in;
+  Polynomial *p;
+  api->checkArray(L, 1);
+
+  /* first the object whose __gc releases the handle, then the handle:
+     no error can leave it behind */
+  p = lua_newuserdatauv(L, sizeof(Polynomial), 0);
+  p->coef = NULL;
+  luaL_setmetatable(L, "scale.polynomial");
+  p->coef = api->retain(L, 1);
+
+  in.size = sizeof(numlu_Info);
+  api->bufferInfo(p->coef, &in);
+  if (in.dtype != NUMLU_FLOAT64 || in.ndim != 1)
+    return luaL_argerror(L, 1, "1-D float64 array expected");
+  return 1;
+}
+
+/* p(x): the coefficients begin with the highest power */
+static int polynomialCall(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  Polynomial *p = luaL_checkudata(L, 1, "scale.polynomial");
+  double x = luaL_checknumber(L, 2), y = 0.0;
+  numlu_Info in;
+  int64_t k;
+  in.size = sizeof(numlu_Info);
+  if (api->bufferInfo(p->coef, &in) != NUMLU_OK)
+    return luaL_argerror(L, 1, "the polynomial was closed");
+  for (k = 0; k < in.shape[0]; k++)
+    y = y * x + *(const double *)((const char *)in.data
+                                  + k * in.strides[0]);
+  lua_pushnumber(L, y);
+  return 1;
+}
+
+static int polynomialGc(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  Polynomial *p = luaL_checkudata(L, 1, "scale.polynomial");
+  api->release(p->coef);              /* does nothing for NULL */
+  p->coef = NULL;
+  return 0;
+}
+
+static const luaL_Reg polynomialMeta[] = {
+  {"__call", polynomialCall},
+  {"__gc", polynomialGc},
+  {"__close", polynomialGc},
+  {NULL, NULL}
+};
+```
+
+```lua
+local p = scale.polynomial(numlu.array{1, 0, -2})   -- x^2 - 2
+print(p(3))                                         --> 7.0
+```
+
+**Ownership.** Every `retain` gives a new handle, also for the same array,
+and every handle is released exactly once. Only the module knows its handles:
+no collection finds a forgotten one, and its memory stays until the process
+ends. `retain` raises an error if there is no array, if it has been released
+or if there is not enough memory, so the module makes the object that will
+release the handle first. In `numlu.memstats` a handle counts as one more
+block in `live_buffers`, which returns to its old value once every array and
+every handle is gone.
+
+**Threads.** `bufferInfo` and `release` need no Lua state and may run in any
+thread, also at the same time and after the Lua state of `retain` has been
+closed; all other entries belong to the thread that runs the Lua state. So a
+Lua function calls `retain` and gives the handle to a thread, and the thread
+reads or fills the elements and calls `release` at the end. If that was the
+last reference to memory of `fromForeign`, the `release` callback of the
+module runs in this thread.
+
+**Shared elements.** The handle has its own copy of the description, but not
+of the elements: what Lua writes with `A[k] = v` appears in the held elements
+and the other way round. numlu takes no lock. While one thread writes the
+elements no other may read or write them, so the module has to tell the
+script when the array is ready, or work on a copy (`A:copy()`). If `flags`
+has `NUMLU_READONLY`, the elements must not be written through the handle
+either.

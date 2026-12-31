@@ -5,8 +5,9 @@
 
 -- capi_lanes_spec.lua - the public C API with arrays received from other
 -- lanes and with foreign C modules loaded in several lanes (task
--- capi-base, design section 6, #202, #203, #205, #266, #267). A lane that
--- returns an array gives the main state a received one. Runs in a process
+-- capi-base, design section 6, #202, #203, #205, #266, #267), and handles
+-- that go from lane to lane (capi-retain, #268). A lane that returns an
+-- array gives the main state a received one. Runs in a process
 -- of its own against the test copy of the module, not under
 -- ThreadSanitizer (test/lua/CMakeLists.txt); exit code 77 (skipped) if
 -- lanes is not installed next to the interpreter.
@@ -26,6 +27,7 @@ end
 lanes = lanes.configure()
 local numlu = lanes.require "numlu"
 local capi = require "capimod"
+local hold = require "holdmod"
 
 local OK, EINVAL = 0, 1
 local CHARGE = 8 * 1000 + 128   -- a vector of 1000 float64 elements
@@ -70,7 +72,10 @@ end)
 describe("a received array", function()
    it("is charged once by every entry", function()
       for name, f in pairs{test = capi.test, check = capi.check,
-                           info = capi.info} do
+                           info = capi.info,
+                           retain = function(x)
+                              capi.drop(capi.hold(x))
+                           end} do
          local B = received(1000)
          local s0 = since()
          f(B)
@@ -95,9 +100,13 @@ describe("a received array", function()
       assert.same({OK, 0}, {code, t.flags})
    end)
 
-   it("makes testArray and checkArray collect once, info never", function()
+   it("makes testArray, checkArray and retain collect once, info never",
+      function()
       for name, f in pairs{test = capi.test, check = capi.check,
-                           info = capi.info} do
+                           info = capi.info,
+                           retain = function(x)
+                              capi.drop(capi.hold(x))
+                           end} do
          local B, ran = received(1000), 0
          numlu.gcoptions{threshold = 0, factor = 0}
          garbage(function() ran = ran + 1 end)
@@ -125,6 +134,19 @@ describe("a received array", function()
          assert.same({EINVAL, OK, 1000.0}, {capi[name](A, B)})
       end)
    end
+
+   it("released by the collection of its own retain gives an error",
+      function()
+         local B = received(1000)
+         local blocks = numlu.memstats().live_buffers
+         numlu.gcoptions{threshold = 0, factor = 0}
+         garbage(function() B:free() end)
+         local ok, msg = pcall(capi.hold, B)
+         assert.is_false(ok)
+         assert.matches("numlu_CAPI.retain: the array has been released",
+                        msg, 1, true)
+         assert.equals(blocks - 1, numlu.memstats().live_buffers)
+   end)
 
    it("info alone releases nothing", function()
       local A, B = numlu.ones(1000), received(1000)
@@ -156,6 +178,55 @@ describe("a received array", function()
    end)
 end)
 
+describe("a handle", function()
+   it("holds the elements after the lane of its array has ended",
+      function()
+         local h = gen [[
+            return function()
+               local A = require "numlu".seq(1, 1000)
+               return require "capimod".hold(A{2, 1000, 2})
+            end]]()
+         local ok, p = h:join()
+         assert.is_true(ok, p)
+         collectgarbage()
+         local code, t = capi.held(p)
+         assert.same({OK, {500}, {16}}, {code, t.shape, t.strides})
+         -- the block of the elements and that of the handle
+         assert.equals(base + 2, numlu.memstats().live_buffers)
+         capi.drop(p)
+         assert.equals(base, numlu.memstats().live_buffers)
+   end)
+
+   it("is released in a thread that outlives its lane", function()
+      local h = gen [[
+         return function()
+            local A = require "numlu".seq(1, 1000)
+            return require "holdmod".start(A, "sum", 3)
+         end]]()
+      local ok, w = h:join()
+      assert.is_true(ok, w)
+      collectgarbage()
+      assert.equals(base + 2, numlu.memstats().live_buffers)
+      assert.same({500500.0, 0}, {hold.join(w)})
+      assert.equals(base, numlu.memstats().live_buffers)
+   end)
+
+   it("is released in another lane", function()
+      local A = numlu.ones(1000)
+      local p = capi.hold(A)
+      A:free()
+      local h = gen [[
+         return function(q)
+            local capi = require "capimod"
+            local code, t = capi.held(q)
+            capi.drop(q)
+            return code, t.shape[1]
+         end]](p)
+      assert.same({true, OK, 1000}, {h:join()})
+      assert.equals(base, numlu.memstats().live_buffers)
+   end)
+end)
+
 describe("foreign modules in lanes", function()
    it("import the table in 8 lanes at the same time", function()
       local body = gen [[
@@ -175,7 +246,7 @@ describe("foreign modules in lanes", function()
       for k = 1, 8 do
          local r = table.pack(h[k]:join())
          assert.is_true(r[1], r[2])
-         assert.same({200, 0, 2}, {r[2], r[3], r[4]})
+         assert.same({200, 0, 3}, {r[2], r[3], r[4]})
          assert.equals(300.0, r[5][100])
       end
    end)

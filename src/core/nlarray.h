@@ -201,7 +201,7 @@ void nl_arrayRowOrder(nl_Array *a);
 
 /* Copies the header src into dst and takes a reference to its buffer, if
    it has one (__lanesclone; the operand copies of a core call; the
-   snapshot of retain). dst must hold no reference and have room for
+   handle of retain, lnlcapi.c). dst must hold no reference and have room for
    NL_ARRAY_SIZE(src->ndim) bytes; borrows src. */
 void nl_arrayClone(nl_Array *dst, const nl_Array *src);
 

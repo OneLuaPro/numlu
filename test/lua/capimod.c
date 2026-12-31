@@ -7,12 +7,12 @@
 
 /*
 ** capimod.c - a foreign C module that calls every entry of numlu's C API
-** (tasks capi-base and capi-foreign, design #266, #267) for
+** (tasks capi-base, capi-foreign and capi-retain, design #266 to #268) for
 ** test/lua/process/capi_spec.lua, capi_foreign_spec.lua,
-** capi_lanes_spec.lua and capi_order.lua. It knows only numlu.h, which it
-** includes first (the header must stand alone), and the headers of Lua,
-** and does not link against numlu. Every function checks that the entries
-** leave the stack as numlu.h says.
+** capi_retain_spec.lua, capi_lanes_spec.lua and capi_order.lua. It knows
+** only numlu.h, which it includes first (the header must stand alone), and
+** the headers of Lua, and does not link against numlu. Every function
+** checks that the entries leave the stack as numlu.h says.
 **
 **   capimod.version()        major, minor and size of the imported table,
 **                            and sizeof(numlu_CAPI) here
@@ -55,6 +55,16 @@
 **                            with free; the full contract of the entry is
 **                            tested with ownmod.c
 **   capimod.lowmem()         the result of lowMemory
+**   capimod.hold(x [, how])  retain: the handle as a light userdata, which
+**                            nothing releases but capimod.drop; how =
+**                            "negative" passes the index -1, "upvalue" an
+**                            upvalue
+**   capimod.held(h [, size]) bufferInfo of the handle h (nil: NULL); the
+**                            same results as capimod.info
+**   capimod.drop(h)          release of the handle h (nil: NULL)
+**   capimod.retained(x)      the sum of the float64 vector x in the second
+**                            safe order: retain, bufferInfo, create, then
+**                            the sum with the pointers from before create
 */
 
 #include "numlu.h"
@@ -139,14 +149,15 @@ static void pushList(lua_State *L, const int64_t *v, int32_t n) {
   }
 }
 
-static int l_info(lua_State *L) {
+/* info of the value at idx, or bufferInfo of h if idx is 0 */
+static int describe(lua_State *L, int idx, const numlu_Buffer *h,
+                    size_t size) {
   union {
     numlu_Info i;
     unsigned char bytes[2 * sizeof(numlu_Info)];
   } u;
   int64_t shape[MAXDIM], strides[MAXDIM];
-  size_t size = (size_t)luaL_optinteger(L, 2, sizeof(numlu_Info));
-  int idx = lua_toboolean(L, 3) ? -1 : 1, top;
+  int top;
   int32_t code, k;
   size_t changed = sizeof u.bytes;
   if (idx < 0)
@@ -154,7 +165,8 @@ static int l_info(lua_State *L) {
   memset(u.bytes, 0xAA, sizeof u.bytes);
   u.i.size = size;
   top = lua_gettop(L);
-  code = table(L)->info(L, idx, &u.i);
+  code = idx != 0 ? table(L)->info(L, idx, &u.i)
+    : table(L)->bufferInfo(h, &u.i);
   balanced(L, top, "info");
   while (changed > sizeof(size_t) && u.bytes[changed - 1] == 0xAA)
     changed--;
@@ -190,6 +202,11 @@ static int l_info(lua_State *L) {
   lua_setfield(L, -2, "strides");
   lua_pushinteger(L, (lua_Integer)changed);
   return 3;
+}
+
+static int l_info(lua_State *L) {
+  size_t size = (size_t)luaL_optinteger(L, 2, sizeof(numlu_Info));
+  return describe(L, lua_toboolean(L, 3) ? -1 : 1, NULL, size);
 }
 
 static int l_ofUpvalue(lua_State *L) {
@@ -449,12 +466,78 @@ static int l_lowmem(lua_State *L) {
   return 1;
 }
 
+/* ---- retain, bufferInfo, release ---------------------------------------- */
+
+/* The handle at argument 1, NULL for nil */
+static numlu_Buffer *handle(lua_State *L) {
+  if (lua_isnil(L, 1))
+    return NULL;
+  luaL_checktype(L, 1, LUA_TLIGHTUSERDATA);
+  return (numlu_Buffer *)lua_touserdata(L, 1);
+}
+
+static int l_holdUpvalue(lua_State *L) {
+  lua_pushlightuserdata(L, table(L)->retain(L, lua_upvalueindex(2)));
+  return 1;
+}
+
+static int l_hold(lua_State *L) {
+  const char *how = luaL_optstring(L, 2, "argument");
+  int idx = *how == 'n' ? -1 : 1, top;
+  numlu_Buffer *h;
+  if (*how == 'u') {
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, l_holdUpvalue, 2);
+    lua_replace(L, 1);
+    lua_settop(L, 1);
+    lua_call(L, 0, 1);
+    return 1;
+  }
+  if (idx < 0)
+    lua_settop(L, 1);
+  top = lua_gettop(L);
+  h = table(L)->retain(L, idx);
+  balanced(L, top, "retain");
+  if (h == NULL)
+    return luaL_error(L, "capimod: retain returned NULL");
+  lua_pushlightuserdata(L, h);
+  return 1;
+}
+
+static int l_held(lua_State *L) {
+  size_t size = (size_t)luaL_optinteger(L, 2, sizeof(numlu_Info));
+  return describe(L, 0, handle(L), size);
+}
+
+static int l_drop(lua_State *L) {
+  table(L)->release(handle(L));
+  return 0;
+}
+
+static int l_retained(lua_State *L) {
+  static const int64_t two = 2;
+  numlu_Info in;
+  numlu_Buffer *h;
+  double *y, s;
+  in.size = sizeof in;
+  h = table(L)->retain(L, 1);
+  table(L)->bufferInfo(h, &in);
+  y = (double *)table(L)->create(L, NUMLU_FLOAT64, 1, &two);
+  y[0] = y[1] = 0.0;
+  s = sumOf(&in);               /* right: in belongs to the handle */
+  table(L)->release(h);
+  lua_pushnumber(L, s);
+  return 1;
+}
+
 static const luaL_Reg funcs[] = {
-  {"check", l_check}, {"create", l_create}, {"fake", l_fake},
-  {"foreign", l_foreign}, {"get", l_get}, {"import", l_import},
+  {"check", l_check}, {"create", l_create}, {"drop", l_drop},
+  {"fake", l_fake}, {"foreign", l_foreign}, {"get", l_get},
+  {"held", l_held}, {"hold", l_hold}, {"import", l_import},
   {"info", l_info}, {"infos", codes}, {"like", l_like},
   {"lowmem", l_lowmem}, {"many", l_many}, {"raw", l_raw},
-  {"safe", l_safe}, {"test", l_test}, {"two", l_two},
+  {"retained", l_retained}, {"safe", l_safe}, {"test", l_test}, {"two", l_two},
   {"twotest", l_twotest}, {"upvalue", l_upvalue}, {"version", l_version},
   {"warned", l_warned},
   {NULL, NULL}

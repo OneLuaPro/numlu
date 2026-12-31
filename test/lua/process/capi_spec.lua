@@ -8,9 +8,9 @@
 -- capimod (test/lua/capimod.c): the import and its version check,
 -- testArray, checkArray, info and create, and finalizers that release an
 -- argument while create runs; fromForeign and lowMemory only in short,
--- their contract is tested in capi_foreign_spec.lua. Runs against the test
--- copy of the module (src/binding/hooks/) for numlu.__testfailalloc and
--- numlu.__testrefs.
+-- their contract is tested in capi_foreign_spec.lua, that of the handles in
+-- capi_retain_spec.lua. Runs against the test copy of the module
+-- (src/binding/hooks/) for numlu.__testfailalloc and numlu.__testrefs.
 
 require "nlspec"
 
@@ -67,13 +67,13 @@ after_each(function()
 end)
 
 describe("numlu_import", function()
-   it("finds the table of version 0.2 in the registry", function()
+   it("finds the table of version 0.3 in the registry", function()
       assert.equals("userdata", type(registry[key]))
       local major, minor, size, here = capi.version()
-      assert.same({0, 2}, {major, minor})
+      assert.same({0, 3}, {major, minor})
       assert.equals(here, size)
-      -- three numbers and six entries
-      assert.equals(16 + 6 * 8, size)
+      -- three numbers and nine entries
+      assert.equals(16 + 9 * 8, size)
       capi.import()
    end)
 
@@ -106,21 +106,21 @@ describe("numlu_import", function()
    end
 
    local function needs(have)
-      return "this module needs version 0.2 of numlu's C API, the loaded "
+      return "this module needs version 0.3 of numlu's C API, the loaded "
          .. "numlu has " .. have .. "; rebuild the module with the numlu.h "
          .. "of that numlu"
    end
 
    it("refuses another version or a shorter table", function()
-      assert.matches(needs "0.3", with(capi.fake(0, 3, 0)), 1, true)
-      assert.matches(needs "0.3", with(capi.fake(0, 3, 8)), 1, true)
-      assert.matches(needs "0.1", with(capi.fake(0, 1, -16)), 1, true)
-      assert.matches(needs "1.2", with(capi.fake(1, 2, 0)), 1, true)
-      assert.matches(needs "0.2", with(capi.fake(0, 2, -8)), 1, true)
+      assert.matches(needs "0.4", with(capi.fake(0, 4, 0)), 1, true)
+      assert.matches(needs "0.4", with(capi.fake(0, 4, 8)), 1, true)
+      assert.matches(needs "0.2", with(capi.fake(0, 2, -24)), 1, true)
+      assert.matches(needs "1.3", with(capi.fake(1, 3, 0)), 1, true)
+      assert.matches(needs "0.3", with(capi.fake(0, 3, -8)), 1, true)
       -- the right version is found, only the table is not the real one
-      assert.matches("capimod: another table", with(capi.fake(0, 2, 0)), 1,
+      assert.matches("capimod: another table", with(capi.fake(0, 3, 0)), 1,
                      true)
-      assert.matches("capimod: another table", with(capi.fake(0, 2, 8)), 1,
+      assert.matches("capimod: another table", with(capi.fake(0, 3, 8)), 1,
                      true)
    end)
 

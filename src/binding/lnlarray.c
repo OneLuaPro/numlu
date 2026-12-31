@@ -1038,9 +1038,9 @@ print(A(1, 1), A(1, 2)) --> 1.0  0.0
 
 /***
 Gives up this array object's reference to its memory, at once.
-The memory is freed when no other array object refers to it any more (a
-view, the copy of the array in another lane); the return value tells
-whether this call freed it. Afterwards the array is unusable: every
+The memory is freed when nothing else refers to it any more (a view, the
+copy of the array in another lane, another C module that holds it); the
+return value tells whether this call freed it. Afterwards the array is unusable: every
 element access, field, method and function raises an error
 (`the array has been released`), as Lua's `file:close()` does for a
 closed file; a `<close>` at the end of the block leaves it alone.
@@ -1050,8 +1050,8 @@ use; numlu runs a full collection itself when the arrays of a Lua state
 have grown by the amount `numlu.gcoptions` sets.
 NumPy: – (`del a` drops one Python reference) · Fortran: `deallocate(A)`
 @function array:free
-@treturn boolean `true` if this call freed the memory, `false` if other
-array objects still refer to it
+@treturn boolean `true` if this call freed the memory, `false` if it is
+still in use
 @usage local A = numlu.zeros(1000, 1000)
 -- ... work with A
 A:free()                  -- 8 MB free now, not at the next collection

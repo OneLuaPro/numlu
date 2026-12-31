@@ -283,10 +283,11 @@ static const lnl_Option memOpts[] = {
 Reports numlu's memory.
 The counters `live_*`, `peak_*` and `foreign_*` are those of the whole
 process (all lanes); `live_*` count numlu's own memory blocks (the data
-of every array with a record of 64 bytes, rounded up to 64 bytes, and the
-work memory of a running function), `foreign_*` the memory of other
-modules that arrays use without a copy (C API). Both are 0 once every
-array is gone, which is what a leak test checks. `since_gc` and
+of every array with a record of 64 bytes, rounded up to 64 bytes, the
+work memory of a running function and the handles with which other modules
+hold arrays), `foreign_*` the memory of other modules that arrays use
+without a copy (C API). Both are 0 once every array and every handle is
+gone, which is what a leak test checks. `since_gc` and
 `gc_trigger` belong to the calling Lua state: the bytes counted since
 numlu's last full collection, and the amount above which the next
 function of numlu collects (`numlu.gcoptions`). With `{reset = true}` the

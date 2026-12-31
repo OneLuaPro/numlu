@@ -6,13 +6,14 @@
 */
 
 /*
-** lnlcapi.c - the entries of the public C API (tasks capi-base and
-** capi-foreign; see lnlcapi.h and include/numlu.h, which describes every
-** entry)
+** lnlcapi.c - the entries of the public C API (tasks capi-base,
+** capi-foreign and capi-retain; see lnlcapi.h and include/numlu.h, which
+** describes every entry)
 **
 ** The entries run inside a C function of another module, on its stack:
 ** they leave the stack as they found it (create and fromForeign push
-** their array) and find its arguments at 1 ... top. No type of numlu's
+** their array) and find its arguments at 1 ... top. bufferInfo and release
+** get no Lua state and run in any thread. No type of numlu's
 ** core appears in numlu.h; the checks below keep its numbers equal to the
 ** core's.
 */
@@ -84,11 +85,9 @@ static void checkArray(lua_State *L, int idx) {
     firstUse(L, a);
 }
 
-/* Never raises and never runs the collector: lnl_testArray finds the
-   name of the metatable as an existing string, and the charge only
-   adds */
-static int32_t info(lua_State *L, int idx, numlu_Info *out) {
-  nl_Array *a = lnl_testArray(L, idx);
+/* Fills *out from the header a, for info and bufferInfo; a NULL or
+   without a buffer gives NUMLU_EINVAL (borrows a, reads it only) */
+static int32_t describe(const nl_Array *a, numlu_Info *out) {
   size_t size = out->size;
   numlu_Info r;
   if (size < INFO_FIRST)
@@ -96,7 +95,6 @@ static int32_t info(lua_State *L, int idx, numlu_Info *out) {
   memset(&r, 0, sizeof r);
   r.size = size;
   if (a != NULL && a->buffer != NULL) {
-    lnl_callReceived(L, a);
     r.data = nl_arrayData(a);
     r.dtype = a->dtype;
     r.ndim = a->ndim;
@@ -106,6 +104,16 @@ static int32_t info(lua_State *L, int idx, numlu_Info *out) {
   }
   memcpy(out, &r, size < sizeof r ? size : sizeof r);
   return r.data != NULL ? NUMLU_OK : NUMLU_EINVAL;
+}
+
+/* Never raises and never runs the collector: lnl_testArray finds the
+   name of the metatable as an existing string, and the charge only
+   adds */
+static int32_t info(lua_State *L, int idx, numlu_Info *out) {
+  nl_Array *a = lnl_testArray(L, idx);
+  if (a != NULL && out->size >= INFO_FIRST)
+    lnl_callReceived(L, a);
+  return describe(a, out);
 }
 
 /* Checks dtype, ndim and shape as a module passes them and copies the
@@ -220,6 +228,55 @@ static int32_t lowMemory(lua_State *L) {
   return lnl_callCollect(L);
 }
 
+/* ---- Handles ------------------------------------------------------------
+** The numlu_Buffer of numlu.h is a header copy (nl_Array) with a reference
+** of its own in a block of nl_alloc, never seen by Lua. nl_memStats counts
+** the block, so a handle that a module forgets shows up in live_buffers of
+** numlu.memstats, also when it holds foreign memory. */
+
+static const char retainName[] = "numlu_CAPI.retain";
+
+static void collectNow(void *ud) {
+  (void)lnl_callCollect((lua_State *)ud);
+}
+
+static numlu_Buffer *retain(lua_State *L, int idx) {
+  nl_LowMemory lowMemory;
+  nl_Array *a, *h = NULL;
+  int full = 0;
+  checkArray(L, idx);
+  a = lnl_testArray(L, idx);            /* never NULL after the check */
+  if (a->buffer != NULL) {
+    lowMemory.fn = collectNow;
+    lowMemory.ud = L;
+    h = (nl_Array *)nl_alloc(NL_ARRAY_SIZE(a->ndim), &lowMemory);
+    full = h == NULL;
+  }
+  /* read the header only now: the collections above may have run a
+     finalizer that released the array; ndim stays */
+  if (a->buffer == NULL) {
+    nl_free(h, NL_ARRAY_SIZE(a->ndim));
+    lnl_error(L, retainName, "the array " LNL_RELEASED);
+  }
+  if (full)
+    lnl_error(L, retainName, "not enough memory");
+  nl_arrayClone(h, a);
+  return (numlu_Buffer *)h;
+}
+
+static int32_t bufferInfo(const numlu_Buffer *h, numlu_Info *out) {
+  return describe((const nl_Array *)h, out);
+}
+
+static void releaseHandle(numlu_Buffer *h) {
+  nl_Array *a = (nl_Array *)h;
+  if (a == NULL)
+    return;
+  nl_arrayRelease(a);                   /* the last reference frees the
+                                           elements */
+  nl_free(a, NL_ARRAY_SIZE(a->ndim));
+}
+
 /* The table, in the fixed order of numlu.h (new entries only at the
    end; every change raises NUMLU_CAPI_MINOR while the major version is
    0, #222) */
@@ -232,7 +289,10 @@ static const numlu_CAPI capi = {
   info,
   create,
   fromForeign,
-  lowMemory
+  lowMemory,
+  retain,
+  bufferInfo,
+  releaseHandle
 };
 
 void lnl_capiOpen(lua_State *L) {

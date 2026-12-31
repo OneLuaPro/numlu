@@ -76,6 +76,43 @@ describe("scale", function()
       assert.is_false((pcall(scale.ramp, 0)))
    end)
 
+   it("holds the coefficients of a polynomial", function()
+      local before = numlu.memstats().live_buffers
+      assert.equals(7.0, scale.polynomial(numlu.array{1, 0, -2})(3))
+      local c = numlu.array{4, 0, 3, 0, 2, 0, 1}
+      local p = scale.polynomial(c{1, 7, 2})    -- 4 x^3 + 3 x^2 + 2 x + 1
+      assert.equals(49.0, p(2))
+      c[7] = 5                                  -- not copied
+      assert.equals(53.0, p(2))
+      assert.is_false(c:free())
+      collectgarbage()
+      collectgarbage()
+      assert.equals(5.0, p(0))
+      assert.equals(before + 2, numlu.memstats().live_buffers)
+      p = nil -- luacheck: ignore 311
+      collectgarbage()
+      collectgarbage()
+      assert.equals(before, numlu.memstats().live_buffers)
+      do
+         local q <close> = scale.polynomial(numlu.zeros(0))
+         assert.equals(0.0, q(3))
+         p = q
+      end
+      local ok, msg = pcall(p, 1)
+      assert.is_false(ok)
+      assert.matches("the polynomial was closed", msg, 1, true)
+      for _, x in ipairs{numlu.ones(2, 2), numlu.ones(2, {dtype = "int8"}),
+                         {1, 2}, "x"} do
+         assert.is_false((pcall(scale.polynomial, x)))
+      end
+      ok, msg = pcall(scale.polynomial)
+      assert.is_false(ok)
+      assert.matches("numlu.array expected, got no value", msg, 1, true)
+      collectgarbage()
+      collectgarbage()
+      assert.equals(before, numlu.memstats().live_buffers)
+   end)
+
    it("refuses other arguments", function()
       local function refuses(text, ...)
          local ok, msg = pcall(scale.scaled, ...)
@@ -106,6 +143,6 @@ describe("the manual page", function()
          assert.is_truthy(source:find("\n" .. block .. "\n", 1, true),
                           "not in scale.c:\n" .. block)
       end
-      assert.equals(4, n)
+      assert.equals(5, n)
    end)
 end)
