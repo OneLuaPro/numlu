@@ -81,26 +81,6 @@ static void pushView(lnl_Call *call, const View *v) {
               empty ? NULL : v->strides, v->flags);
 }
 
-/* ---- Arguments ---------------------------------------------------------- */
-
-/* The integer at argument arg: a Lua number (no string) with an integer
-   value, else Lua's own error */
-static lua_Integer checkInteger(lua_State *L, int arg) {
-  if (lua_type(L, arg) != LUA_TNUMBER)
-    luaL_typeerror(L, arg, "number");
-  return luaL_checkinteger(L, arg);
-}
-
-/* A matrix is needed: hint1 for a 1-D array, hintN for three or more
-   axes */
-static void checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
-                        const char *hint1, const char *hintN) {
-  if (a->ndim != 2)
-    lnl_error(L, fname, "a 2-D array is needed, got shape %s%s",
-              lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
-              a->ndim == 1 ? hint1 : hintN);
-}
-
 /* ---- transpose, permute ------------------------------------------------- */
 
 /***
@@ -132,9 +112,9 @@ static int l_transpose(lua_State *L) {
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   lnl_noArguments(L, fname, "A:permute(p...) takes an order of the axes");
-  checkMatrix(L, fname, a, "; use v:expand(1) for a row or v:expand(2) for "
-              "a column", "; A:permute(p...) reorders the axes of any "
-              "array");
+  lnl_checkMatrix(L, fname, a, "; use v:expand(1) for a row or "
+                  "v:expand(2) for a column", "; A:permute(p...) reorders "
+                  "the axes of any array");
   wholeOf(&v, a);
   for (k = 0; k < 2; k++) {
     v.shape[k] = nl_arrayShape(a)[1 - k];
@@ -166,7 +146,7 @@ static void checkOrder(lua_State *L, const char *fname, const nl_Array *a,
     lua_Integer p = 0;
     int isnum = 0;
     if (!table)
-      p = checkInteger(L, k + 2);
+      p = lnl_checkInteger(L, k + 2);
     else {
       if (lua_rawgeti(L, 2, k + 1) == LUA_TNUMBER)
         p = lua_tointegerx(L, -1, &isnum);
@@ -383,7 +363,7 @@ static int l_expand(lua_State *L) {
   int at;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
-  at = lnl_checkPosition(L, fname, checkInteger(L, 2), a->ndim);
+  at = lnl_checkPosition(L, fname, lnl_checkInteger(L, 2), a->ndim);
   if (a->ndim == NL_MAXDIM)
     return lnl_error(L, fname, "the array has %d axes already, the most an "
                      "array can have", NL_MAXDIM);
@@ -431,10 +411,10 @@ static int l_diagonal(lua_State *L) {
   int64_t m, n, i, j;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
-  checkMatrix(L, fname, a, "; the matrix with v on its diagonal is "
-              "numlu.diag(v)", "");
+  lnl_checkMatrix(L, fname, a, "; the matrix with v on its diagonal is "
+                  "numlu.diag(v)", "");
   if (!lua_isnoneornil(L, 2))
-    k = checkInteger(L, 2);
+    k = lnl_checkInteger(L, 2);
   m = nl_arrayShape(a)[0];
   n = nl_arrayShape(a)[1];
   if (k < -m || k > n)
@@ -487,7 +467,7 @@ static int l_flip(lua_State *L) {
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   given = !lua_isnoneornil(L, 2);
-  axis = lnl_oneAxis(L, fname, given, given ? checkInteger(L, 2) : 0,
+  axis = lnl_oneAxis(L, fname, given, given ? lnl_checkInteger(L, 2) : 0,
                      a->ndim, nl_arrayShape(a), "A:flip(", ")");
   wholeOf(&v, a);
   if (nl_arrayCount(a) > 0 && v.shape[axis] > 1) {
@@ -633,12 +613,12 @@ static int l_split(lua_State *L) {
   if (lua_type(L, 2) == LUA_TTABLE)
     return lnl_error(L, fname, "the number of parts is a table; parts of "
                      "different lengths are slices: A({a, b}, ...)");
-  n = checkInteger(L, 2);
+  n = lnl_checkInteger(L, 2);
   if (n < 1)
     return lnl_error(L, fname, "%I parts; at least 1 is needed",
                      (LUAI_UACINT)n);
   if (!lua_isnoneornil(L, 3))
-    axis = lnl_checkAxis(L, fname, checkInteger(L, 3), a->ndim);
+    axis = lnl_checkAxis(L, fname, lnl_checkInteger(L, 3), a->ndim);
   wholeOf(&v, a);
   len = v.shape[axis];
   if (len % n != 0)

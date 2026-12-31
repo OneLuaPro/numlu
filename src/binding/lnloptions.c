@@ -42,6 +42,12 @@ int lnl_error(lua_State *L, const char *fname, const char *fmt, ...) {
   return lua_error(L);
 }
 
+lua_Integer lnl_checkInteger(lua_State *L, int arg) {
+  if (lua_type(L, arg) != LUA_TNUMBER)
+    luaL_typeerror(L, arg, "number");
+  return luaL_checkinteger(L, arg);
+}
+
 void lnl_noArguments(lua_State *L, const char *fname, const char *hint) {
   int top = lua_gettop(L);
   if (top > 1 && !(top == 2 && lua_isnil(L, 2)))

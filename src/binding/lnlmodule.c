@@ -404,13 +404,14 @@ static NL_NOINLINE int openCore(lua_State *L) {
   lcx = lua_gettop(L);
   /* the counters of numlu's own byte accounting in this state (#253) */
   lnl_callOpen(L);
-  lua_createtable(L, 0, 44 + NSUBS);           /* lcomplex numlu */
+  lua_createtable(L, 0, 48 + NSUBS);           /* lcomplex numlu */
   core = lua_gettop(L);
   luaL_setfuncs(L, coreFuncs, 0);
   luaL_setfuncs(L, lnl_createFuncs, 0);
   luaL_setfuncs(L, lnl_compareFuncs, 0);
   luaL_setfuncs(L, lnl_viewFuncs, 0);
   luaL_setfuncs(L, lnl_copyFuncs, 0);
+  luaL_setfuncs(L, lnl_joinFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */

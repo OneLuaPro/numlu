@@ -57,6 +57,11 @@ int lnl_error(lua_State *L, const char *fname, const char *fmt, ...);
    ignored (G92) */
 void lnl_noArguments(lua_State *L, const char *fname, const char *hint);
 
+/* The integer at argument arg (an axis, a diagonal, a number of parts): a
+   Lua number with an integer value, else Lua's own error; a string is
+   refused too, which luaL_checkinteger alone would convert */
+lua_Integer lnl_checkInteger(lua_State *L, int arg);
+
 /* Pushes v as text in the shortest form that reads back exactly ("2.5",
    "0.1", "1e+300", "nan", "inf", "-inf"), independent of the locale, and
    returns it */

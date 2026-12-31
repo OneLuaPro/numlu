@@ -93,13 +93,14 @@ describe("require 'numlu'", function()
          fields[#fields + 1] = tostring(k)
       end
       table.sort(fields)
-      assert.equals("_BACKEND _VERSION __array_mt allclose array astype "
-                       .. "blas complex copy diag diagonal equal expand eye "
-                       .. "features fft flip full gcoptions imag io isarray "
-                       .. "isclose iscontiguous isfortran lapack linalg "
-                       .. "linspace memstats nan ones permute random ravel "
-                       .. "readonly real reshape seq signal split squeeze "
-                       .. "stats totable transpose zeros",
+      assert.equals("_BACKEND _VERSION __array_mt adjoint allclose array "
+                       .. "astype blas complex concat copy diag diagonal "
+                       .. "equal expand eye features fft flip full "
+                       .. "gcoptions imag io isarray isclose iscontiguous "
+                       .. "isfortran lapack linalg linspace memstats nan "
+                       .. "ones permute random ravel readonly real reshape "
+                       .. "seq signal split squeeze stack stats totable "
+                       .. "transpose tril triu zeros",
                     table.concat(fields, " "))
    end)
 end)

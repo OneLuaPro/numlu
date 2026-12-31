@@ -66,6 +66,15 @@ extern const nl_IterRunFn nl_kernConvert[NL_NDTYPES][NL_NDTYPES];
    allows (assign), NULL elsewhere; none of them can fail */
 extern const nl_IterRunFn nl_kernConvertMask[NL_NDTYPES][NL_NDTYPES];
 
+/* ---- Conjugate (adjoint, conj) ------------------------------------------
+** p[0] the target, p[1] the source of the same dtype; ctx is not used.
+** The real part is copied, the sign of the imaginary part turned, also of
+** a zero. */
+
+/* [dtype]: the complex dtypes, NULL elsewhere (a real element is its own
+   conjugate; the caller takes nl_kernConvert[dtype][dtype]) */
+extern const nl_IterRunFn nl_kernConj[NL_NDTYPES];
+
 /* ---- Fill ---------------------------------------------------------------
 ** p[0] the target; with a mask p[1]. ctx is the address of one element
 ** of the target's dtype, the value already converted and checked by the

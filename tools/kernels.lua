@@ -21,6 +21,8 @@
 --   convert{mask = true}  nl_kernConvertMask: assign with a mask; the
 --                         pairs of same_kind (the same dtype, or no
 --                         storage type and the kind not lower)
+--   conj{}                nl_kernConj: adjoint (later conj), the complex
+--                         conjugate; the complex dtypes
 --   fill{}                nl_kernFill: fill, one value into every
 --                         element; every dtype
 --   fill{mask = true}     nl_kernFillMask: fill with a mask
@@ -34,10 +36,11 @@
 -- gen-base (phase 1) makes the kernels without computation; gen-math
 -- (phase 2) adds the elementwise mathematics.
 
--- luacheck: read globals convert fill equal isclose
+-- luacheck: read globals convert conj fill equal isclose
 
 convert{}
 convert{mask = true}
+conj{}
 fill{}
 fill{mask = true}
 equal{}

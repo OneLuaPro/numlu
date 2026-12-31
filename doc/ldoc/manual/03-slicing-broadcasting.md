@@ -8,9 +8,10 @@ shapes combine in elementwise operations.
 designed; the reference lists the functions that exist today. `A(...)` with
 indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
 `assign` and `fill` work, and so do all views, `copy`, `astype`, `ravel`,
-`totable` and `equal`, `allclose` and `isclose`; `assign`, `allclose` and
-`isclose` with broadcasting. The option `{mask = M}` of `assign` and `fill`
-arrives with a later task.
+`totable`, `triu`, `tril`, `adjoint`, `concat` and `stack`, `equal`,
+`allclose` and `isclose`; `assign`, `allclose` and `isclose` with
+broadcasting. The option `{mask = M}` of `assign` and `fill` arrives with a
+later task.
 
 ## Memory order
 
@@ -171,6 +172,42 @@ copy out in row order; it stays the same array for every function of numlu,
 that an integer dtype cannot hold is an error that names the element
 (`A(3, 1) is 300, outside the range of uint8`). A complex array becomes a
 real one through `A:real()`, `A:imag()` or `A:abs()`.
+
+```lua
+local U = A:triu()                      -- 0 below the main diagonal
+local L = A:tril(-1)                    -- only what lies below it
+local H = A:adjoint()                   -- conjugate transpose, a copy
+```
+
+`triu(k)` and `tril(k)` count the diagonals as `diagonal(k)` does, but every
+`k` is allowed: beyond the corners nothing or everything is left. `adjoint`
+copies real arrays too, so that its result never shares memory; for real
+arrays `A:transpose()` is the same matrix as a view.
+
+## Joining
+
+`concat` joins the arrays of a list along an axis they have, `stack` along a
+new one:
+
+```lua
+local A = numlu.array{{1, 2}, {3, 4}}
+local v = numlu.array{5, 6}
+numlu.concat({A, v:expand(1)})          -- 3 x 2: v is the last row
+numlu.concat({A, v:expand(2)}, 2)       -- 2 x 3: v is the last column
+numlu.stack({v, v})                     -- 2 x 2: every column is v
+numlu.stack({A, A})                     -- 2 x 2 x 2: S(":", ":", k)
+```
+
+- Without an axis `concat` joins along axis 1, `stack` appends the new axis
+  at the end; `numlu.stack(t, k)` puts it at position k.
+- Nothing is broadcast: `concat` needs the same number of axes and the same
+  lengths except along the axis, `stack` the same shape. Errors name the
+  array: `numlu.concat: t[1] has shape 2x3, t[3] 3x3; ...`.
+- The result has the dtype all arrays fit into (`bool`, `int64`, `float64`,
+  `complex128`, in this order). A storage type joins only its own dtype.
+- Both copy all elements. A loop that appends to an array in every step
+  copies it every time; collect the parts in a Lua table and join them once
+  after the loop.
 
 ## Writing
 

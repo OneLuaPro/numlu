@@ -164,6 +164,12 @@ function env.convert(t)
    addFamily(t.mask and "convertMask" or "convert", line)
 end
 
+function env.conj(t)
+   local line = debug.getinfo(2, "l").currentline
+   checkKeys(t, line, {})
+   addFamily("conj", line)
+end
+
 function env.fill(t)
    local line = debug.getinfo(2, "l").currentline
    checkKeys(t, line, {mask = "boolean"})
@@ -218,8 +224,8 @@ do
 end
 
 -- Every family of nlkernel.h must be declared: its table is extern there
-for _, name in ipairs{"convert", "convertMask", "fill", "fillMask",
-                      "equal", "isclose"} do
+for _, name in ipairs{"convert", "convertMask", "conj", "fill",
+                      "fillMask", "equal", "isclose"} do
    if not families[name] then
       fail(tablePath .. ":1: the table of nlkernel.h for '" .. name
               .. "' is not declared")
@@ -439,6 +445,27 @@ local function convertKernel(from, to, masked, line, out)
    return "conv" .. (masked and "Mask" or "") .. from.id .. "To" .. to.id
 end
 
+-- ---- Conjugate -----------------------------------------------------
+
+-- complex128 through nl_cconj (G69); complex64 has no arithmetic of its
+-- own, turning a sign computes nothing
+local function conjKernel(d, line, out)
+   local name = "conj" .. d.id
+   kernel({
+      name = name, line = line, what = "conjugate " .. d.name,
+      ops = {operand(d, false), operand(d, true)}, ctx = {"(void)ctx;"},
+      body = function(ind, ref)
+         emit(out, ind, "const " .. d.ctype .. " x = " .. ref(1) .. ";")
+         if d.part == "double" then
+            emit(out, ind, ref(0) .. " = nl_cconj(x);")
+            return
+         end
+         emit(out, ind, ref(0) .. ".re = x.re;")
+         emit(out, ind, ref(0) .. ".im = -x.im;")
+      end}, out)
+   return name
+end
+
 -- ---- Fill ----------------------------------------------------------
 
 local function fillKernel(d, masked, line, out)
@@ -604,10 +631,11 @@ local function table2(out, name, made)
    out[#out + 1] = ""
 end
 
+-- A table [d] of the names in made, NULL elsewhere
 local function table1(out, name, made)
    out[#out + 1] = "const nl_IterRunFn " .. name .. "[NL_NDTYPES] = {"
    for _, d in ipairs(dtypes) do
-      out[#out + 1] = "  " .. made[d.code] .. ","
+      out[#out + 1] = "  " .. (made[d.code] or "NULL") .. ","
    end
    out[#out + 1] = "};"
    out[#out + 1] = ""
@@ -642,6 +670,14 @@ do
       table2(out, masked and "nl_kernConvertMask" or "nl_kernConvert",
              made)
    end
+   local made = {}
+   for _, d in ipairs(dtypes) do
+      if d.kind == "complex" then
+         made[d.code] = conjKernel(d, families.conj, out)
+         count = count + 1
+      end
+   end
+   table1(out, "nl_kernConj", made)
    files["nlgen_convert.c"] = out
 end
 

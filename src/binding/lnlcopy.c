@@ -7,12 +7,15 @@
 
 /*
 ** lnlcopy.c - copies of an array in another layout, dtype or shape and as
-** Lua tables, and the questions about its layout: copy, astype, ravel,
-** totable, isfortran, iscontiguous (task api-copy; design sections 5 to 8,
-** #33, #34, #61, #78, #151, #164, #173, #179, #205, #240, #242, #263; G93)
+** Lua tables, copies of a triangle and the adjoint, and the questions
+** about its layout: copy, astype, ravel, triu, tril, adjoint, totable,
+** isfortran, iscontiguous (tasks api-copy and api-join; design sections 5
+** to 8, #33, #34, #61, #78, #91, #100, #151, #164, #173, #179, #205, #222,
+** #240, #242, #263, #264; G93, G94)
 **
-** copy, astype and ravel make a new array and walk it with the kernels
-** nl_kernConvert (nlkernel.h). astype is the only function whose kernels
+** copy, astype, ravel, triu and tril make a new array and walk it with the
+** kernels nl_kernConvert (nlkernel.h), adjoint of a complex array with
+** nl_kernConj. astype is the only function whose kernels
 ** may refuse an element. totable allocates through Lua while it reads the
 ** elements, so it reads them through a view of its own that no script can
 ** release.
@@ -43,26 +46,12 @@
 Copies and conversions.
 Functions that return the elements of an array in memory of their own, in
 another dtype or as Lua tables, and two questions about the memory layout
-(API catalog section 3). `copy`, `astype` and `ravel` always copy, whatever
-the layout and the dtype of their argument; the result can be written, also
+(API catalog section 3). All but the questions and `totable` make a new
+array in memory of its own, whatever the layout and the dtype of their
+argument; the result can be written, also
 if the argument is read-only.
 @section copies
 */
-
-/* Writes the elements of from into to, a new array or a view of one, of
-   the same shape; the pair of dtypes has a kernel. Returns the status of
-   nl_iterInit, which is NL_OK: memory of its own shares nothing, so no
-   copy of the source is needed. */
-static int convertAll(lnl_Call *call, const nl_Array *to,
-                      const nl_Array *from, nl_ConvCtx *ctx) {
-  nl_Iter it;
-  int rc = nl_iterInit(&it, to, 1, &from, 0, &call->lowMemory);
-  if (rc == NL_OK) {
-    nl_iterRuns(&it, nl_kernConvert[from->dtype][to->dtype], ctx);
-    nl_iterFree(&it);
-  }
-  return rc;
-}
 
 /* ---- copy --------------------------------------------------------------- */
 
@@ -113,7 +102,7 @@ static int l_copy(lua_State *L) {
   if (order.type != 0 && order.i == 1)
     nl_arrayRowOrder(r);
   lnl_callHold(&call, 1, args, ops);
-  rc = convertAll(&call, r, ops[0], &ctx);      /* refuses no element */
+  rc = lnl_convertInto(&call, r, ops[0], &ctx); /* refuses no element */
   lnl_callDrop(&call);
   if (rc != NL_OK)                              /* never */
     return lnl_error(L, fname, "not enough memory");
@@ -242,7 +231,7 @@ static int l_astype(lua_State *L) {
   ndim = a->ndim;
   r = lnl_newArray(&call, to, ndim, nl_arrayShape(a), 0);
   lnl_callHold(&call, 1, args, ops);
-  rc = convertAll(&call, r, ops[0], &ctx);
+  rc = lnl_convertInto(&call, r, ops[0], &ctx);
   if (ctx.bad != NULL) {
     nl_arrayRelease(r);                         /* no script has seen it */
     found = findRefused(ops[0], to, idx, &e);
@@ -299,8 +288,170 @@ static int l_ravel(lua_State *L) {
   rc = nl_arrayView(&shaped.a, r->buffer, r->offset, r->dtype, ops[0]->ndim,
                     nl_arrayShape(ops[0]), NULL, 0);
   if (rc == NL_OK)
-    rc = convertAll(&call, &shaped.a, ops[0], &ctx);  /* refuses none */
+    rc = lnl_convertInto(&call, &shaped.a, ops[0], &ctx); /* refuses none */
   nl_arrayRelease(&shaped.a);
+  lnl_callDrop(&call);
+  if (rc != NL_OK)                              /* never */
+    return lnl_error(L, fname, "not enough memory");
+  return 1;
+}
+
+/* ---- triu, tril --------------------------------------------------------- */
+
+/* triu and tril: a copy of the matrix at argument 1 in which the elements
+   below (upper != 0) or above diagonal k are 0. The whole matrix is
+   copied, by the walk that suits its layout, and the other triangle is
+   then set to zero column by column; 0 bytes are 0 in every dtype. */
+static int triangle(lua_State *L, const char *fname, int upper) {
+  static const int args[1] = {1};
+  lnl_Call call;
+  const nl_Array *a;
+  nl_Array *r;
+  nl_ArrayStore held;
+  nl_Array *const ops[1] = {&held.a};
+  nl_ConvCtx ctx = {NULL};
+  lua_Integer k = 0;
+  int64_t m, n, j;
+  int rc;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  lnl_checkMatrix(L, fname, a, "", "");
+  if (!lua_isnoneornil(L, 2))
+    k = lnl_checkInteger(L, 2);
+  r = lnl_newArray(&call, a->dtype, 2, nl_arrayShape(a), 0);
+  lnl_callHold(&call, 1, args, ops);
+  rc = lnl_convertInto(&call, r, ops[0], &ctx); /* refuses no element */
+  lnl_callDrop(&call);
+  if (rc != NL_OK)                              /* never */
+    return lnl_error(L, fname, "not enough memory");
+  if (nl_arrayCount(r) == 0)
+    return 1;
+  m = nl_arrayShape(r)[0];
+  n = nl_arrayShape(r)[1];
+  if (k < -m)                                   /* beyond the corners every
+                                                   k gives the same, and
+                                                   j - k fits */
+    k = -m;
+  if (k > n)
+    k = n;
+  for (j = 0; j < n; j++) {
+    /* rows and columns from 0: diagonal k meets column j in row j - k; the
+       rows from ... to - 1 become 0 */
+    int64_t row = j - (int64_t)k + (upper ? 1 : 0);
+    int64_t from = 0, to = m;
+    row = row < 0 ? 0 : row > m ? m : row;
+    if (upper)
+      from = row;
+    else
+      to = row;
+    memset(nl_arrayData(r) + from * nl_arrayStrides(r)[0]
+           + j * nl_arrayStrides(r)[1], 0,
+           (size_t)((to - from) * nl_arrayStrides(r)[0]));
+  }
+  return 1;
+}
+
+/***
+Copies the upper triangle of a matrix.
+The elements on diagonal `k` and above it are those of `A`, the others 0
+(`false` for bool). `k = 0`, the default, is the main diagonal, `k > 0` one
+above it, `k < 0` one below it (a negative `k` does not count from the
+end). Beyond the corners of the matrix nothing or everything is left, which
+is no error: `A:triu(A:size(2))` is zero everywhere. The matrix need not be
+square.
+Also available as method `A:triu(k)`.
+NumPy: `np.triu(a, k)` · Fortran: –
+@function triu
+@param A a 2-D array (`numlu.array`)
+@int[opt=0] k the lowest diagonal that is kept
+@return a new array (`numlu.array`) of the shape and dtype of `A`
+@raise an `error()` for another number of axes
+@usage local A = numlu.array{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}
+local U = A:triu()            -- 1 2 3 / 0 5 6 / 0 0 9
+print(U(2, 1), U(2, 3))       --> 0.0  6.0
+print(A:triu(1)(2, 2))        --> 0.0
+*/
+static int l_triu(lua_State *L) {
+  return triangle(L, "numlu.triu", 1);
+}
+
+/***
+Copies the lower triangle of a matrix.
+The elements on diagonal `k` and below it are those of `A`, the others 0
+(`false` for bool); `k` counts as in `triu`. `A:tril(-1)` is the part below
+the main diagonal, which an LU factorization keeps its factors in.
+Also available as method `A:tril(k)`.
+NumPy: `np.tril(a, k)` · Fortran: –
+@function tril
+@param A a 2-D array (`numlu.array`)
+@int[opt=0] k the highest diagonal that is kept
+@return a new array (`numlu.array`) of the shape and dtype of `A`
+@raise an `error()` for another number of axes
+@usage local A = numlu.array{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}
+local L = A:tril()            -- 1 0 0 / 4 5 0 / 7 8 9
+print(L(1, 2), L(2, 1))       --> 0.0  4.0
+print(A:tril(-1)(1, 1))       --> 0.0
+*/
+static int l_tril(lua_State *L) {
+  return triangle(L, "numlu.tril", 0);
+}
+
+/* ---- adjoint ------------------------------------------------------------ */
+
+/***
+Returns the conjugate transpose of a matrix.
+Element `(i, j)` of the result is the complex conjugate of element `(j, i)`
+of `A`. For a real array that is the transpose, and it is copied too, so
+that the result does not depend on the dtype: always a new array in column
+order. Where a view is enough, take `A:transpose()`. A 1-D array is neither
+row nor column: `v:expand(2):adjoint()` is the row for the column `v`.
+Also available as method `A:adjoint()`.
+NumPy: `a.conj().T` · Fortran: `conjg(transpose(A))` (MATLAB `A'`)
+@function adjoint
+@param A a 2-D array (`numlu.array`)
+@return a new array (`numlu.array`) of the dtype of `A`
+@raise an `error()` for another number of axes and for further arguments
+@usage local cmplx = numlu.complex.cmplx
+local Z = numlu.array{{cmplx(1, 2), cmplx(3, 4)}}   -- 1 x 2
+print(Z:adjoint()(2, 1) == cmplx(3, -4))            --> true
+*/
+static int l_adjoint(lua_State *L) {
+  static const char fname[] = "numlu.adjoint";
+  static const int args[1] = {1};
+  lnl_Call call;
+  const nl_Array *a;
+  nl_Array *r;
+  nl_ArrayStore held, turned;
+  nl_Array *const ops[1] = {&held.a};
+  const nl_Array *const in[1] = {&turned.a};
+  nl_ConvCtx ctx = {NULL};
+  nl_Iter it;
+  int64_t shape[2], strides[2];
+  int rc;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  lnl_noArguments(L, fname, "it swaps the two axes of a matrix");
+  lnl_checkMatrix(L, fname, a, "; use v:expand(1) for a row or v:expand(2) "
+                  "for a column", "; A:permute(p...) reorders the axes of "
+                  "any array");
+  shape[0] = nl_arrayShape(a)[1];
+  shape[1] = nl_arrayShape(a)[0];
+  r = lnl_newArray(&call, a->dtype, 2, shape, 0);
+  lnl_callHold(&call, 1, args, ops);
+  strides[0] = nl_arrayStrides(ops[0])[1];
+  strides[1] = nl_arrayStrides(ops[0])[0];
+  /* the transposed view of the operand; without elements any strides */
+  rc = nl_arrayView(&turned.a, ops[0]->buffer, ops[0]->offset, r->dtype, 2,
+                    shape, nl_arrayCount(r) > 0 ? strides : NULL, 0);
+  if (rc == NL_OK)
+    rc = nl_iterInit(&it, r, 1, in, 0, &call.lowMemory);
+  if (rc == NL_OK) {
+    /* a real element is its own conjugate */
+    nl_iterRuns(&it, nl_kernConj[r->dtype] != NULL ? nl_kernConj[r->dtype]
+                : nl_kernConvert[r->dtype][r->dtype], &ctx);
+    nl_iterFree(&it);
+  }
+  nl_arrayRelease(&turned.a);
   lnl_callDrop(&call);
   if (rc != NL_OK)                              /* never */
     return lnl_error(L, fname, "not enough memory");
@@ -411,11 +562,14 @@ static int l_iscontiguous(lua_State *L) {
 }
 
 const luaL_Reg lnl_copyFuncs[] = {
+  {"adjoint", l_adjoint},
   {"astype", l_astype},
   {"copy", l_copy},
   {"iscontiguous", l_iscontiguous},
   {"isfortran", l_isfortran},
   {"ravel", l_ravel},
   {"totable", l_totable},
+  {"tril", l_tril},
+  {"triu", l_triu},
   {NULL, NULL}
 };

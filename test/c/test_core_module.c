@@ -57,8 +57,9 @@ static const char *const hidden[] = {
   "nl_arrayNew", "nl_arrayClone", "nl_arrayRelease", "nl_arrayCount",
   "nl_arrayIsFortran", "nl_arrayIsContiguous", "nl_iterBroadcastShape",
   "nl_iterOverlap", "nl_iterInit", "nl_iterRuns", "nl_iterBlocks",
-  "nl_iterFree", "nl_kernConvert", "nl_kernConvertMask", "nl_kernFill",
-  "nl_kernFillMask", "nl_kernEqual", "nl_kernIsclose", "nl_kernCount"
+  "nl_iterFree", "nl_kernConvert", "nl_kernConvertMask", "nl_kernConj",
+  "nl_kernFill", "nl_kernFillMask", "nl_kernEqual", "nl_kernIsclose",
+  "nl_kernCount"
 };
 
 /* ---- Loading the module ------------------------------------------------- */

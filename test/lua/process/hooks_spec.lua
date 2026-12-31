@@ -12,7 +12,8 @@
 -- emergency collection runs makes the retry fail too. The finalizers of
 -- that collection also run inside the core call of assign (task
 -- api-write, #107, #261). copy, astype and ravel make their result like
--- diag (task api-copy, #263).
+-- diag (task api-copy, #263), and so do concat, stack, triu, tril and
+-- adjoint (task api-join, #264).
 
 require "nlspec"
 local numlu = require "numlu"
@@ -129,6 +130,16 @@ describe("not enough memory", function()
           return A:astype("int16") end, numlu.ones(2, 3)},
       {"ravel", "shape 6 of float64", function(A)
           return A:ravel() end, numlu.ones(2, 3)},
+      {"concat", "shape 4x3 of float64", function(A)
+          return numlu.concat{A, A} end, numlu.ones(2, 3)},
+      {"stack", "shape 2x3x2 of float64", function(A)
+          return numlu.stack{A, A} end, numlu.ones(2, 3)},
+      {"triu", "shape 2x3 of float64", function(A)
+          return A:triu() end, numlu.ones(2, 3)},
+      {"tril", "shape 2x3 of float64", function(A)
+          return A:tril() end, numlu.ones(2, 3)},
+      {"adjoint", "shape 3x2 of float64", function(A)
+          return A:adjoint() end, numlu.ones(2, 3)},
    }
    for _, c in ipairs(cases) do
       it("in numlu." .. c[1] .. " after the emergency collection",
@@ -171,6 +182,9 @@ describe("a finalizer of the emergency collection", function()
                copy = function(A) return A:copy{order = "C"} end,
                astype = function(A) return A:astype("int8") end,
                ravel = function(A) return A:ravel() end,
+               triu = function(A) return A:triu() end,
+               tril = function(A) return A:tril(-1) end,
+               adjoint = function(A) return A:adjoint() end,
             } do
                local A = numlu.ones(2, 3)
                garbage(function() free(A) end)
@@ -178,6 +192,35 @@ describe("a finalizer of the emergency collection", function()
                usage("numlu." .. name .. ": argument #1 is an array that "
                         .. "has been released (A:free(), <close> or its "
                         .. "finalizer)", function() return call(A) end)
+            end
+            collectgarbage()
+            assert.equals(base, numlu.memstats().live_bytes)
+         end)
+
+      it("that releases an array of a list gives it too (" .. mode .. ")",
+         function()
+            collectgarbage(mode)
+            local base = numlu.memstats().live_bytes
+            for _, name in ipairs{"concat", "stack"} do
+               local t = {numlu.ones(2, 3), numlu.ones(2, 3),
+                          numlu.ones(2, 3)}
+               local third = t[3]
+               -- the list is empty then, its arrays are on Lua's stack
+               garbage(function()
+                  free(third)
+                  t[1], t[2], t[3] = nil, nil, nil
+               end)
+               failAlloc(1)              -- the buffer of the result
+               usage("numlu." .. name .. ": t[3] is an array that has been "
+                        .. "released (A:free(), <close> or its finalizer)",
+                     function() return numlu[name](t) end)
+               -- without the release the result is complete
+               t = {numlu.ones(2, 3), numlu.ones(2, 3)}
+               garbage(function() t[1], t[2] = nil, nil end)
+               failAlloc(1)
+               local R = numlu[name](t)
+               assert.is_nil(t[1])
+               assert.is_true(R:equal(numlu.ones(R.shape)))
             end
             collectgarbage()
             assert.equals(base, numlu.memstats().live_bytes)

@@ -226,7 +226,7 @@ static int compareClose(lua_State *L, const char *fname, int all) {
   c.all = all;
   c.differ = 0;
   if (n == 2) {
-    lnl_checkPromote(L, fname, in[0], in[1]);
+    lnl_checkPromote(L, fname, "", in[0], in[1]);
     c.kern = nl_kernIsclose[in[0]->dtype][in[1]->dtype];
   } else {
     prepareValue(L, &c, in[0], c.valueAt, o[c.valueAt - 1].kind);
@@ -378,7 +378,7 @@ static int l_equal(lua_State *L) {
   a = lnl_checkArray(L, 1, FNAME);
   b = lnl_checkArray(L, 2, FNAME);
   lnl_checkOptions(L, 3, FNAME, opts, &v);
-  lnl_checkPromote(L, FNAME, a, b);             /* an error whatever the
+  lnl_checkPromote(L, FNAME, "", a, b);         /* an error whatever the
                                                    shapes are */
   if (a->ndim != b->ndim || !hasShape(a, nl_arrayShape(b))) {
     lua_pushboolean(L, 0);

@@ -16,7 +16,8 @@
 -- A:size(k), two lanes on one array (numlu.__testrefs counts the
 -- references to its buffer) and read-only arrays (A:readonly()), and the
 -- same of set, assign and fill (task api-write, #261), of the views (task
--- api-views, #262) and of the copies (task api-copy, #263).
+-- api-views, #262), of the copies (task api-copy, #263) and of concat,
+-- stack, triu, tril and adjoint (task api-join, #264).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -238,6 +239,24 @@ describe("the charge of a received array", function()
          assert.same({own + result, result},
                      {charged("return " .. call, "return " .. call)}, call)
       end
+   end)
+
+   it("is charged by triu, tril and adjoint and, once, in the list of "
+         .. "concat and stack", function()
+      local own = charge(1000)
+      for call, result in pairs{
+         ["nl.concat({B, B})"] = charge(2000),
+         ["nl.stack({B, B, B}, 1)"] = charge(3000),
+         ["B:expand(1):triu()"] = own + 128,       -- the view, the result
+         ["B:expand(1):tril()"] = own + 128,
+         ["B:expand(1):adjoint()"] = own + 128,
+      } do
+         assert.same({own + result, result},
+                     {charged("return " .. call, "return " .. call)}, call)
+      end
+      -- a list that is refused charges what it has read
+      assert.same({own, 0}, {charged("return pcall(nl.concat, {B, 1})",
+                                     "return B[1]")})
    end)
 
    it("is charged by a function that raises on it", function()

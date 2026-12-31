@@ -9,9 +9,10 @@
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, the checks of two operands, and Lua values as elements
 ** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear,
-** api-compare and api-write; design sections 5 to 9, #17, #64, #92, #98,
-** #164, #192, #196, #200, #202, #205, #217, #222, #252, #253, #254, #258,
-** #259, #260, #261; G82, G83, G84, G88, G89, G90, G91)
+** api-compare, api-write and api-join; design sections 5 to 9, #17, #64,
+** #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252, #253,
+** #254, #258, #259, #260, #261, #264; G82, G83, G84, G88, G89, G90, G91,
+** G94)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -25,8 +26,9 @@
 ** ndim and the methods, which live in the metatable under their names:
 ** free, size, the writing methods assign, fill and set (lnlwrite.c), and
 ** those that are functions of numlu too: allclose, equal, isclose, the
-** functions of views (lnlviews.c), astype, copy, iscontiguous, isfortran,
-** ravel and totable (lnlcopy.c), from later tasks the others),
+** functions of views (lnlviews.c), adjoint, astype, copy, iscontiguous,
+** isfortran, ravel, totable, tril and triu (lnlcopy.c), from later tasks
+** the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
 ** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone and
 ** __len (#A, the number of elements). Element access, size and fields take
@@ -55,6 +57,7 @@
 #include "lnlcall.h"
 #include "nlarray.h"
 #include "nlcomplex.h"
+#include "nlkernel.h"
 
 /* One element of any dtype, aligned for every dtype; the bytes of the
    element are at the start (u.bytes) */
@@ -84,6 +87,11 @@ typedef union lnl_Element {
    __lanesclone, __len, __newindex, __pairs and the methods (called by
    luaopen_numlu on the table of LNL_ARRAY_MT) */
 void lnl_arrayMeta(lua_State *L, int mt);
+
+/* What every use of an array without a buffer says of it: "the array "
+   LNL_RELEASED */
+#define LNL_RELEASED \
+  "has been released (A:free(), <close> or its finalizer)"
 
 /* Pushes a new array of dtype and shape, column-major on a buffer of its
    own; zero != 0 sets every element to 0 bytes, otherwise the elements
@@ -133,14 +141,32 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    (lnl_callReceived). */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
 
+/* Writes the elements of from into to with nl_kernConvert: a new array or
+   a view of one, of the same shape, for a pair of dtypes that has a
+   kernel (every pair but complex to a dtype that is not complex). The
+   operand is held (lnl_callHold). A refused element is in ctx->bad
+   afterwards, which the caller set to NULL (nlkernel.h; only the integer
+   targets refuse any). Returns the status of nl_iterInit, which is NL_OK:
+   memory of its own shares nothing, so no copy of the source is needed
+   (borrows to and from). */
+int lnl_convertInto(lnl_Call *call, const nl_Array *to,
+                    const nl_Array *from, nl_ConvCtx *ctx);
+
+/* Raises "numlu.<name>: a 2-D array is needed, got shape 3<hint>" unless a
+   is a matrix: hint1 for a 1-D array, hintN for three or more axes, each
+   beginning with "; " or empty (borrows a) */
+void lnl_checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
+                     const char *hint1, const char *hintN);
+
 /* The dtype two array operands are combined in (nl_dtypePromote). Raises
-   "numlu.<name>: dtypes int16 and float64 cannot be combined: a storage
+   "numlu.<name>: <where>dtypes int16 and float64 cannot be combined: a storage
    type meets only its own dtype; convert int16 with
    A:astype("float64")" for a pair that design section 7 refuses (#179)
    ("convert both with ..." for two storage types), so that the caller
-   never meets a NULL entry of a kernel table (borrows a and b). */
-int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
-                     const nl_Array *b);
+   never meets a NULL entry of a kernel table. where names the two for a
+   list ("t[1] and t[3]: "), otherwise it is "" (borrows a and b). */
+int lnl_checkPromote(lua_State *L, const char *fname, const char *where,
+                     const nl_Array *a, const nl_Array *b);
 
 /* The shape of an elementwise result over the arrays in[0 ... n-1], n 1
    or 2, by nl_iterBroadcastShape (design section 9, strict): writes *ndim

@@ -37,9 +37,6 @@
 #include "nliter.h"
 #include "nlkernel.h"
 
-/* The text of every use of an array without a buffer */
-#define RELEASED "has been released (A:free(), <close> or its finalizer)"
-
 /* ---- The userdata ------------------------------------------------------- */
 
 /* The header of the userdata at idx if it has the metatable of the arrays
@@ -72,13 +69,13 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   }
   if (a->buffer == NULL) {
     if (fname == NULL)                          /* A(...) */
-      lnl_error(L, NULL, "the array " RELEASED);
+      lnl_error(L, NULL, "the array " LNL_RELEASED);
     if (strncmp(fname, "A:", 2) == 0) {         /* a method */
       if (arg == 1)
-        lnl_error(L, fname, "the array " RELEASED);
+        lnl_error(L, fname, "the array " LNL_RELEASED);
       arg--;
     }
-    lnl_error(L, fname, "argument #%d is an array that " RELEASED, arg);
+    lnl_error(L, fname, "argument #%d is an array that " LNL_RELEASED, arg);
   }
   lnl_callReceived(L, a);                       /* an array inside a
                                                    table too (#254) */
@@ -134,10 +131,29 @@ nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
   return a;
 }
 
-/* ---- Two operands of one call ------------------------------------------- */
+int lnl_convertInto(lnl_Call *call, const nl_Array *to,
+                    const nl_Array *from, nl_ConvCtx *ctx) {
+  nl_Iter it;
+  int rc = nl_iterInit(&it, to, 1, &from, 0, &call->lowMemory);
+  if (rc == NL_OK) {
+    nl_iterRuns(&it, nl_kernConvert[from->dtype][to->dtype], ctx);
+    nl_iterFree(&it);
+  }
+  return rc;
+}
 
-int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
-                     const nl_Array *b) {
+/* ---- Shapes and dtypes of the operands ---------------------------------- */
+
+void lnl_checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
+                     const char *hint1, const char *hintN) {
+  if (a->ndim != 2)
+    lnl_error(L, fname, "a 2-D array is needed, got shape %s%s",
+              lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
+              a->ndim == 1 ? hint1 : hintN);
+}
+
+int lnl_checkPromote(lua_State *L, const char *fname, const char *where,
+                     const nl_Array *a, const nl_Array *b) {
   const nl_DType *da = nl_dtype(a->dtype), *db = nl_dtype(b->dtype);
   int to = nl_dtypePromote(da->code, db->code);
   int both, kind;
@@ -147,9 +163,9 @@ int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
      and no kind is lost: the default dtype of the higher kind */
   kind = da->kind > db->kind ? da->kind : db->kind;
   both = da->cls == NL_CLASS_STORAGE && db->cls == NL_CLASS_STORAGE;
-  return lnl_error(L, fname, "dtypes %s and %s cannot be combined: a "
+  return lnl_error(L, fname, "%sdtypes %s and %s cannot be combined: a "
                    "storage type meets only its own dtype; convert %s with "
-                   "A:astype(\"%s\")", da->name, db->name,
+                   "A:astype(\"%s\")", where, da->name, db->name,
                    both ? "both"
                    : da->cls == NL_CLASS_STORAGE ? da->name : db->name,
                    nl_dtype(nl_dtypeOfKind(kind))->name);
@@ -378,7 +394,7 @@ nl_Array *lnl_selfArray(lua_State *L) {
   if (a == NULL)
     luaL_typeerror(L, 1, "numlu.array");
   if (a->buffer == NULL)
-    lnl_error(L, NULL, "the array " RELEASED);
+    lnl_error(L, NULL, "the array " LNL_RELEASED);
   return a;
 }
 
@@ -814,9 +830,9 @@ supported: it ends with the error of `A[#A + 1]`.
     end
     print(A(2, 1))              --> 20.0
 
-The functions of the sections "Views" and "Comparing arrays" are methods
-as well: `A:transpose()` is `numlu.transpose(A)`, `A:equal(B)` is
-`numlu.equal(A, B)`.
+The functions of the sections "Views", "Copies and conversions" and
+"Comparing arrays" are methods as well: `A:transpose()` is
+`numlu.transpose(A)`, `A:equal(B)` is `numlu.equal(A, B)`.
 
 NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
 `pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,

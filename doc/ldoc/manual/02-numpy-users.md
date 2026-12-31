@@ -94,7 +94,8 @@ carried-over code against this list.
 - **`rng:integers(lo, hi)` includes `hi`**, as `math.random` and MATLAB's
   `randi` do (a die is `rng:integers(1, 6, 100)`); NumPy excludes it.
 - **`stack` without an axis appends the new axis at the end**: two 1-D
-  arrays of length n give n × 2 (NumPy: 2 × n).
+  arrays of length n give n × 2 (NumPy: 2 × n; `np.column_stack` gives
+  n × 2 as well).
 - **`io.loadtxt` of one column gives an n × 1 array** (NumPy: 1-D).
 - **`fft2` and `ifft2` transform axes 1 and 2** (NumPy: the last two). For
   an array with more than two axes carried over from NumPy write
@@ -189,6 +190,8 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   indices, and returns the parts as single results (`{A:split(n)}` is a
   table); **`diagonal(k)` must exist** (`-m … n` for an m × n matrix, empty
   at both ends), and the matrix can be written through it.
+- **`triu`, `tril` and `adjoint` need a matrix**: NumPy's `triu` takes the
+  last two axes of any array.
 - **`matmul` of two 1-D arrays is an error** with a hint to `dot`. One 1-D
   operand is a row on the left and a column on the right.
 - **There are no 0-D arrays**: a reduction over all elements returns a Lua
@@ -219,7 +222,13 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
 <tr><td><code>np.argmax</code>, <code>np.argmin</code></td>
 <td><code>A:maxloc()</code>, <code>A:minloc()</code> (1-based, Fortran's
 <code>MAXLOC</code>)</td></tr>
-<tr><td><code>np.concatenate</code></td><td><code>numlu.concat</code></td></tr>
+<tr><td><code>np.concatenate((a, b), axis=1)</code></td>
+<td><code>numlu.concat({A, B}, 2)</code></td></tr>
+<tr><td><code>np.vstack((a, b))</code>, <code>np.hstack((a, b))</code> of
+matrices</td>
+<td><code>numlu.concat({A, B})</code>, <code>numlu.concat({A, B},
+2)</code></td></tr>
+<tr><td><code>a.conj().T</code></td><td><code>A:adjoint()</code></td></tr>
 <tr><td><code>np.frombuffer</code></td><td><code>numlu.io.frombytes</code></td></tr>
 <tr><td><code>np.linalg.matrix_rank</code></td><td><code>numlu.linalg.rank</code></td></tr>
 <tr><td><code>np.trapezoid</code></td>

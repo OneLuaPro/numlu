@@ -20,7 +20,8 @@
 ** values beyond float32), one at a time and in one call, contiguous and
 ** with gaps and reversed strides; a refused conversion stops at the
 ** right element and writes nothing after it; masks write exactly the
-** chosen elements; fill writes every element. isclose is also checked
+** chosen elements; conj copies the real part and turns one sign bit; fill
+** writes every element. isclose is also checked
 ** against fixed results from NumPy 2.5. A few walks through the iterator
 ** (transposed views, stretched inputs, NL_ITER_NOWRITE) show that the
 ** kernels fit nl_iterRuns.
@@ -305,10 +306,12 @@ static void call(nl_IterRunFn f, void *ctx, int64_t n, char *p0,
 /* ---- Tables ------------------------------------------------------------- */
 
 static void testTables(void) {
-  int a, b, n = 0, nm = 0, ne = 0, nc = 0;
+  int a, b, n = 0, nm = 0, nj = 0, ne = 0, nc = 0;
   for (a = 0; a < NL_NDTYPES; a++) {
     NL_CHECK(nl_kernFill[a] != NULL);
     NL_CHECK(nl_kernFillMask[a] != NULL);
+    NL_CHECK((nl_kernConj[a] != NULL) == (kindOf(a) == NL_KIND_COMPLEX));
+    nj += nl_kernConj[a] != NULL;
     for (b = 0; b < NL_NDTYPES; b++) {
       int conv = !(kindOf(a) == NL_KIND_COMPLEX
                    && kindOf(b) != NL_KIND_COMPLEX);
@@ -330,8 +333,10 @@ static void testTables(void) {
   }
   NL_CHECK_I64(n, ==, 124);
   NL_CHECK_I64(nm, ==, 18);
+  NL_CHECK_I64(nj, ==, 2);
   NL_CHECK_I64(ne, ==, 24);
-  NL_CHECK_I64(nl_kernCount, ==, n + nm + 2 * NL_NDTYPES + ne + nc);
+  NL_CHECK_I64(nl_kernCount, ==, n + nm + nj + 2 * NL_NDTYPES + ne
+               + nc);
 }
 
 /* ---- Conversions -------------------------------------------------------- */
@@ -542,6 +547,40 @@ static void testConvertMask(void) {
                    nl_dtype(from)->name, nl_dtype(to)->name, wrong);
     }
   NL_CHECK_I64(pairs, ==, 18);
+}
+
+/* ---- Conjugate ---------------------------------------------------------- */
+
+/* The reference is the source with the sign bit of the imaginary part
+   turned (little endian, as every system of numlu), NaN included */
+static void testConj(void) {
+  static char src[ROOM], dst[ROOM], ref[ROOM];
+  static const int types[2] = {NL_COMPLEX64, NL_COMPLEX128};
+  int t;
+  for (t = 0; t < 2; t++) {
+    int d = types[t], m = values(d, src), wrong = 0;
+    int64_t es = esOf(d), k;
+    nl_IterRunFn f = nl_kernConj[d];
+    memcpy(ref, src, (size_t)(m * es));
+    for (k = 0; k < m; k++)
+      ref[k * es + es - 1] = (char)((unsigned char)ref[k * es + es - 1]
+                                    ^ 0x80u);
+    call(f, NULL, m, dst, es, src, es, NULL, 0);
+    for (k = 0; k < m; k++)
+      wrong += !sameElement(d, dst + k * es, ref + k * es);
+    /* with gaps and reversed */
+    sentinel(dst, 2 * m * es);
+    call(f, NULL, m, dst + 2 * (m - 1) * es, -2 * es, src, es, NULL, 0);
+    for (k = 0; k < m; k++)
+      wrong += !sameElement(d, dst + 2 * (m - 1 - k) * es, ref + k * es)
+        || !isSentinel(dst + (2 * (m - 1 - k) + 1) * es, es);
+    /* in place */
+    call(f, NULL, m, src, es, src, es, NULL, 0);
+    for (k = 0; k < m; k++)
+      wrong += !sameElement(d, src + k * es, ref + k * es);
+    NL_CHECK(m > 10);
+    NL_CHECK_MSG(wrong == 0, "conj %s: %d wrong", nl_dtype(d)->name, wrong);
+  }
 }
 
 /* ---- Fill --------------------------------------------------------------- */
@@ -989,6 +1028,7 @@ int main(void) {
   NL_RUN(testTables);
   NL_RUN(testConvert);
   NL_RUN(testConvertMask);
+  NL_RUN(testConj);
   NL_RUN(testFill);
   NL_RUN(testCompare);
   NL_RUN(testEqualRuns);
