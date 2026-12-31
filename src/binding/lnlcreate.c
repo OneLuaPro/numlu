@@ -58,71 +58,7 @@ static double checkNumber(lua_State *L, int arg) {
   return (double)lua_tonumber(L, arg);
 }
 
-/* ---- Shapes ------------------------------------------------------------- */
-
-/* The length at idx for axis (from 1): a Lua number with an integer value,
-   not negative */
-static int64_t checkLength(lua_State *L, const char *fname, int idx,
-                           int axis) {
-  int isnum;
-  lua_Integer n = lua_tointegerx(L, idx, &isnum);
-  if (!isnum)
-    lnl_error(L, fname, "length %s of axis %d has no integer "
-              "representation", lnl_pushNumber(L, (double)lua_tonumber(L,
-                                                                    idx)),
-              axis);
-  if (n < 0)
-    lnl_error(L, fname, "length %I of axis %d is negative", (LUAI_UACINT)n,
-              axis);
-  return (int64_t)n;
-}
-
-/* Reads shape... from the arguments first ... last (last >= first): a
-   shape table alone, or one or more lengths (API catalog, "how to
-   read"); stores ndim and the lengths */
-static void checkShape(lua_State *L, const char *fname, int first,
-                       int last, int32_t *ndim, int64_t *shape) {
-  int i;
-  if (lua_type(L, first) == LUA_TTABLE) {
-    lua_Integer n = (lua_Integer)lua_rawlen(L, first);
-    if (last > first)
-      lnl_error(L, fname, "a shape table and further lengths; give the "
-                "shape either as a table or as lengths");
-    if (lnl_strayKey(L, first, n)) {
-      const char *key = lnl_pushKey(L, -1);
-      if (lua_type(L, -2) == LUA_TSTRING)
-        lnl_error(L, fname, "the shape table has %s; the options table "
-                  "follows the shape (%s({3, 4}, {dtype = ...}))", key,
-                  fname);
-      lnl_error(L, fname, "the shape table has %s besides its lengths 1 "
-                "to %I", key, (LUAI_UACINT)n);
-    }
-    if (n == 0)
-      lnl_error(L, fname, "the shape table is empty; an array has at "
-                "least one axis");
-    if (n > NL_MAXDIM)
-      lnl_error(L, fname, "the shape table has %I lengths; an array has at "
-                "most %d axes", (LUAI_UACINT)n, NL_MAXDIM);
-    for (i = 1; i <= (int)n; i++) {
-      if (lua_rawgeti(L, first, i) != LUA_TNUMBER)
-        lnl_error(L, fname, "length %d of the shape table is %s, not a "
-                  "number", i, luaL_typename(L, -1));
-      shape[i - 1] = checkLength(L, fname, -1, i);
-      lua_pop(L, 1);
-    }
-    *ndim = (int32_t)n;
-    return;
-  }
-  if (last - first + 1 > NL_MAXDIM)
-    lnl_error(L, fname, "%d lengths; an array has at most %d axes",
-              last - first + 1, NL_MAXDIM);
-  for (i = first; i <= last; i++) {
-    if (lua_type(L, i) != LUA_TNUMBER)
-      luaL_typeerror(L, i, i == first ? "number or table" : "number");
-    shape[i - first] = checkLength(L, fname, i, i - first + 1);
-  }
-  *ndim = (int32_t)(last - first + 1);
-}
+/* ---- Arguments ---------------------------------------------------------- */
 
 /* The arguments of zeros, ones, full and eye: shape... from argument 1 on,
    then nvalues more values (full: the value), then an optional options
@@ -483,7 +419,7 @@ static int l_zeros(lua_State *L) {
   int last, opts, dtype;
   lnl_callBegin(L, &call, "numlu.zeros");
   opts = splitArgs(L, "numlu.zeros", 0, &last);
-  checkShape(L, "numlu.zeros", 1, last, &ndim, shape);
+  lnl_checkShape(L, "numlu.zeros", 1, last, 1, &ndim, shape);
   dtype = optDtype(L, opts, "numlu.zeros", NL_FLOAT64);
   lnl_newArray(&call, dtype, ndim, shape, 1);
   return 1;
@@ -518,7 +454,7 @@ static int l_ones(lua_State *L) {
   lnl_Element e;
   lnl_callBegin(L, &call, "numlu.ones");
   opts = splitArgs(L, "numlu.ones", 0, &last);
-  checkShape(L, "numlu.ones", 1, last, &ndim, shape);
+  lnl_checkShape(L, "numlu.ones", 1, last, 1, &ndim, shape);
   dtype = optDtype(L, opts, "numlu.ones", NL_FLOAT64);
   oneOf(L, dtype, &e);
   return filled(&call, dtype, ndim, shape, &e);
@@ -553,7 +489,7 @@ static int l_full(lua_State *L) {
   lnl_callBegin(L, &call, "numlu.full");
   opts = splitArgs(L, "numlu.full", 1, &last);
   value = last + 1;
-  checkShape(L, "numlu.full", 1, last, &ndim, shape);
+  lnl_checkShape(L, "numlu.full", 1, last, 1, &ndim, shape);
   switch (lnl_valueKind(L, value)) {
   case NL_KIND_BOOL:
     dtype = NL_BOOL;
@@ -606,7 +542,7 @@ static int l_eye(lua_State *L) {
   lnl_Element e;
   lnl_callBegin(L, &call, "numlu.eye");
   opts = splitArgs(L, "numlu.eye", 0, &last);
-  checkShape(L, "numlu.eye", 1, last, &ndim, shape);
+  lnl_checkShape(L, "numlu.eye", 1, last, 1, &ndim, shape);
   if (ndim > 2)
     return lnl_error(L, "numlu.eye", "%d lengths; eye takes m or m, n",
                      (int)ndim);

@@ -14,8 +14,9 @@
 -- of lnl_lanesRefuse. Also what of linear access (task api-linear, #259)
 -- needs lanes or the test copy: the charge by A[k] = v, pairs(A) and
 -- A:size(k), two lanes on one array (numlu.__testrefs counts the
--- references to its buffer) and read-only arrays (numlu.__testreadonly),
--- and the same of set, assign and fill (task api-write, #261).
+-- references to its buffer) and read-only arrays (A:readonly()), and the
+-- same of set, assign and fill (task api-write, #261) and of the views
+-- (task api-views, #262).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -204,6 +205,26 @@ describe("the charge of a received array", function()
       assert.same({charge(1000), 0},
                   {charged("return nl.__testuse({B})",
                            "return nl.__testuse(B)")})
+   end)
+
+   it("is charged by the functions of views, once for itself and 128 bytes "
+         .. "for each view", function()
+      for call, views in pairs{
+         ["B:transpose()"] = 1, ["B:permute(2, 1)"] = 1,
+         ["B:reshape(1000)"] = 1, ["B:squeeze()"] = 1, ["B:expand(1)"] = 1,
+         ["B:diagonal()"] = 1, ["B:flip(1)"] = 1, ["B:real()"] = 1,
+         ["B:readonly()"] = 1, ["B:split(4)"] = 4,
+      } do
+         local r = table.pack(gen("return function(B) "
+            .. "local nl = require 'numlu' "
+            .. "local s0 = nl.memstats().since_gc "
+            .. "local v = {" .. call .. "} "
+            .. "local s1 = nl.memstats().since_gc "
+            .. "return #v, s1 - s0, v[1][1] end")(
+               numlu.ones(100, 10)):join())
+         assert.same({n = 4, true, views, charge(1000) + 128 * views, 1.0},
+                     r, call)
+      end
    end)
 
    it("is charged by a function that raises on it", function()
@@ -459,13 +480,41 @@ describe("one array in several lanes", function()
    end)
 end)
 
+describe("the views of an array in several lanes", function()
+   it("write into the memory of the array", function()
+      -- one part of a split per lane, and a view that a lane returns
+      local A = numlu.zeros(100, 8)
+      local writer = gen([[
+         return function(V, i)
+            V:transpose():flip(2)(":", 1):fill(i)     -- the last row
+            V:diagonal():fill(-i)
+            return V:permute(2, 1)
+         end]])
+      local hs = {}
+      for i, part in ipairs{A:split(4, 2)} do
+         hs[i] = writer(part, i)
+      end
+      for i, h in ipairs(hs) do
+         local ok, V = h:join()
+         assert.is_true(ok)
+         assert.same({2, 100}, V.shape)
+         assert.equals(1.0 * i, V(1, 100))
+         assert.equals(-1.0 * i, A(1, 2 * i - 1))
+         assert.equals(-1.0 * i, A(2, 2 * i))
+         assert.equals(1.0 * i, A(100, 2 * i))
+         V(1, ":"):fill(9)
+         assert.equals(9.0, A(50, 2 * i - 1))
+      end
+   end)
+end)
+
 describe("a read-only array", function()
    local refused = "the array is read-only; A:copy() gives one that can "
       .. "be written"
 
    it("can be read but not written, also through a slice", function()
       local A = numlu.ones(2, 3)
-      local R = numlu.__testreadonly(A)
+      local R = A:readonly()
       for _, V in ipairs{R, R(1, ":"), R({2, 1, -1}, ":")} do
          local ok, msg = pcall(function() V[1] = 5 end)
          assert.is_false(ok)
@@ -488,7 +537,7 @@ describe("a read-only array", function()
       function()
          local A = numlu.ones(2, 3)
          local B = numlu.zeros(2, 3)
-         local R = numlu.__testreadonly(A)
+         local R = A:readonly()
          for name, f in pairs{
             ["A:set: "] = function() R:set(1, 1, 5) end,
             ["A:assign: "] = function() R(":", {1, 2}):assign(
@@ -515,7 +564,7 @@ describe("a read-only array", function()
 
    it("can be compared", function()
       local A = numlu.ones(3)
-      local R = numlu.__testreadonly(A)
+      local R = A:readonly()
       assert.is_true(R:equal(A))
       assert.is_true(R:equal(R))
       assert.is_true(R:allclose(1))
@@ -525,7 +574,7 @@ describe("a read-only array", function()
    end)
 
    it("stays read-only in a lane", function()
-      local R = numlu.__testreadonly(numlu.ones(3))
+      local R = numlu.ones(3):readonly()
       local r = table.pack(gen([[
          return function(B)
             local ok, msg = pcall(function() B[1] = 5 end)

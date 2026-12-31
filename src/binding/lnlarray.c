@@ -771,6 +771,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   luaL_setfuncs(L, lnl_writeMethods, 0);
   luaL_setfuncs(L, lnl_compareFuncs, 0);        /* the same functions as
                                                    numlu.equal ... */
+  luaL_setfuncs(L, lnl_viewFuncs, 0);
   lua_pop(L, 1);
 }
 
@@ -810,8 +811,9 @@ supported: it ends with the error of `A[#A + 1]`.
     end
     print(A(2, 1))              --> 20.0
 
-`equal`, `allclose` and `isclose` are methods as well as functions:
-`A:equal(B)` is `numlu.equal(A, B)`.
+The functions of the sections "Views" and "Comparing arrays" are methods
+as well: `A:transpose()` is `numlu.transpose(A)`, `A:equal(B)` is
+`numlu.equal(A, B)`.
 
 NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
 `pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,

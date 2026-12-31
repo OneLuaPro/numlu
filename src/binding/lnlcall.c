@@ -354,20 +354,6 @@ static int l_testrefs(lua_State *L) {
   return 1;
 }
 
-/* numlu.__testreadonly(A), only in the test copy: a read-only view of the
-   whole array, as A:readonly() of the task api-views will give it (task
-   api-linear, #259) */
-static int l_testreadonly(lua_State *L) {
-  static const char fname[] = "numlu.__testreadonly";
-  lnl_Call call;
-  const nl_Array *a;
-  lnl_callBegin(L, &call, fname);
-  a = lnl_checkArray(L, 1, fname);
-  lnl_newView(&call, 1, a->offset, a->dtype, a->ndim, nl_arrayShape(a),
-              nl_arrayStrides(a), NL_ARRAY_READONLY);
-  return 1;
-}
-
 /* numlu.__testinternal(), only in the test copy: a new userdata of the
    kind "numlu test object" whose metatable has the __lanesconvert of
    lnl_lanesRefuse, as the internal userdata of later tasks (random
@@ -412,7 +398,6 @@ const luaL_Reg lnl_callFuncs[] = {
   {"__testfailalloc", l_testfailalloc},
   {"__testinternal", l_testinternal},
   {"__testprocess", l_testprocess},
-  {"__testreadonly", l_testreadonly},
   {"__testrefs", l_testrefs},
   {"__testuse", l_testuse},
 #endif

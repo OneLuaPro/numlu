@@ -46,10 +46,13 @@
    after coreFuncs of lnlmodule.c: lnl_createFuncs in lnlcreate.c (array,
    zeros, ones, full, eye, diag, seq, linspace; #252), lnl_compareFuncs in
    lnlcompare.c (allclose, equal, isclose, which are methods of the arrays
-   too; #260), then lnl_callFuncs in lnlcall.c (gcoptions, memstats;
+   too; #260), lnl_viewFuncs in lnlviews.c (diagonal, expand, flip, imag,
+   permute, readonly, real, reshape, split, squeeze, transpose, methods
+   too; #262), then lnl_callFuncs in lnlcall.c (gcoptions, memstats;
    declared in lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
+extern const luaL_Reg lnl_viewFuncs[];
 
 /* The functions of the submodules, each list in the file of its
    submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the

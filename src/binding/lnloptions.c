@@ -6,8 +6,9 @@
 */
 
 /*
-** lnloptions.c - options tables, dtype names, axis numbers and the form
-** of usage errors (task bind-options; see lnloptions.h)
+** lnloptions.c - options tables, dtype names, shapes, axis numbers and the
+** form of usage errors (tasks bind-options and api-views; see
+** lnloptions.h)
 */
 
 #include "lnloptions.h"
@@ -20,6 +21,7 @@
 #include "lnlcomplex.h"
 #include "lnlhint.h"
 #include "lnlmodule.h"
+#include "nlarray.h"
 #include "nldtype.h"
 
 /* ---- Usage errors ------------------------------------------------------- */
@@ -483,6 +485,70 @@ int lnl_checkDtype(lua_State *L, const char *fname, const char *name,
   luaL_pushresult(&b);
   return lnl_error(L, fname, "unknown dtype '%s' (%s)", shown,
                    lua_tostring(L, -1));
+}
+
+/* ---- Shapes ------------------------------------------------------------- */
+
+/* The length at idx for axis (from 1): a Lua number with an integer value;
+   a negative one only if refuse is 0 */
+static int64_t checkLength(lua_State *L, const char *fname, int idx,
+                           int axis, int refuse) {
+  int isnum;
+  lua_Integer n = lua_tointegerx(L, idx, &isnum);
+  if (!isnum)
+    lnl_error(L, fname, "length %s of axis %d has no integer "
+              "representation", lnl_pushNumber(L, (double)lua_tonumber(L,
+                                                                    idx)),
+              axis);
+  if (n < 0 && refuse)
+    lnl_error(L, fname, "length %I of axis %d is negative", (LUAI_UACINT)n,
+              axis);
+  return (int64_t)n;
+}
+
+void lnl_checkShape(lua_State *L, const char *fname, int first, int last,
+                    int creates, int32_t *ndim, int64_t *shape) {
+  int i;
+  if (lua_type(L, first) == LUA_TTABLE) {
+    lua_Integer n = (lua_Integer)lua_rawlen(L, first);
+    if (last > first)
+      lnl_error(L, fname, "a shape table and further %s; give the shape "
+                "either as a table or as lengths",
+                creates ? "lengths" : "arguments");
+    if (lnl_strayKey(L, first, n)) {
+      const char *key = lnl_pushKey(L, -1);
+      if (creates && lua_type(L, -2) == LUA_TSTRING)
+        lnl_error(L, fname, "the shape table has %s; the options table "
+                  "follows the shape (%s({3, 4}, {dtype = ...}))", key,
+                  fname);
+      lnl_error(L, fname, "the shape table has %s besides its lengths 1 "
+                "to %I", key, (LUAI_UACINT)n);
+    }
+    if (n == 0)
+      lnl_error(L, fname, "the shape table is empty; an array has at "
+                "least one axis");
+    if (n > NL_MAXDIM)
+      lnl_error(L, fname, "the shape table has %I lengths; an array has at "
+                "most %d axes", (LUAI_UACINT)n, NL_MAXDIM);
+    for (i = 1; i <= (int)n; i++) {
+      if (lua_rawgeti(L, first, i) != LUA_TNUMBER)
+        lnl_error(L, fname, "length %d of the shape table is %s, not a "
+                  "number", i, luaL_typename(L, -1));
+      shape[i - 1] = checkLength(L, fname, -1, i, creates);
+      lua_pop(L, 1);
+    }
+    *ndim = (int32_t)n;
+    return;
+  }
+  if (last - first + 1 > NL_MAXDIM)
+    lnl_error(L, fname, "%d lengths; an array has at most %d axes",
+              last - first + 1, NL_MAXDIM);
+  for (i = first; i <= last; i++) {
+    if (lua_type(L, i) != LUA_TNUMBER)
+      luaL_typeerror(L, i, i == first ? "number or table" : "number");
+    shape[i - first] = checkLength(L, fname, i, i - first + 1, creates);
+  }
+  *ndim = (int32_t)(last - first + 1);
 }
 
 /* ---- Axis numbers ------------------------------------------------------- */

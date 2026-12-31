@@ -6,9 +6,10 @@
 */
 
 /*
-** lnloptions.h - options tables, dtype names, axis numbers and the form
-** of usage errors (task bind-options; design sections 8, 11 and 13, #25,
-** #63, #151, #216, #217, #222, #251; G19, G21, G81)
+** lnloptions.h - options tables, dtype names, shapes, axis numbers and the
+** form of usage errors (tasks bind-options and api-views; design sections
+** 8, 11 and 13, #25, #63, #151, #200, #216, #217, #222, #251, #262; G19,
+** G21, G81)
 **
 ** Every binding function that takes an options table checks it with
 ** lnl_checkOptions against its allow list, which also checks the types
@@ -160,6 +161,22 @@ void lnl_pushOption(lua_State *L, int arg, const char *name);
    and without any "(dtypes: bool, int8, ...)" with all twelve. */
 int lnl_checkDtype(lua_State *L, const char *fname, const char *name,
                    size_t len);
+
+/* ---- Shapes ------------------------------------------------------------- */
+
+/* Reads shape... from the arguments first ... last (last >= first): one
+   shape table alone, read raw, or one or more lengths (API catalog, "how
+   to read"); stores *ndim and the lengths (room for NL_MAXDIM). Raises
+   "numlu.zeros: length 2.5 of axis 1 has no integer representation", "...
+   the shape table is empty; an array has at least one axis" and so on, and
+   for an argument that is no number Lua's own error. creates != 0 for the
+   functions that make a new array: they refuse a negative length ("length
+   -1 of axis 2 is negative") and point to the options table that follows
+   the shape; with creates 0 (reshape) a negative length is stored and the
+   caller refuses it. Whether the shape fits into int64 is the caller's
+   check (nl_arrayCheckShape). */
+void lnl_checkShape(lua_State *L, const char *fname, int first, int last,
+                    int creates, int32_t *ndim, int64_t *shape);
 
 /* ---- Axis numbers (design sections 8 and 11, #216, #217, #222) --------
 ** Axis numbers are 1 ... ndim (ndim 1 ... NL_MAXDIM); nothing counts from

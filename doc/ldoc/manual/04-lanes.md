@@ -10,8 +10,8 @@ lane.
 
 **Status:** numlu is under development. This page describes numlu as it is
 designed. Arrays pass between lanes, and are counted as described below,
-since the task `bind-lanes`; functions such as `A:sum()`, `A:copy()` and
-`A:readonly()` in the examples arrive with later tasks.
+since the task `bind-lanes`; functions such as `A:sum()` and `A:copy()` in
+the examples arrive with later tasks.
 
 numlu needs the lanes of OneLuaPro, the fork
 [OneLuaPro/lanes](https://github.com/OneLuaPro/lanes): it frees the copy that

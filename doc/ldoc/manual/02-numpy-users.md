@@ -174,9 +174,17 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
 - **`reshape` returns a view or raises an error**: a view when
   `A:isfortran()` holds, otherwise an error with the hint
   `A:copy():reshape(...)`. NumPy silently copies when it must. There is no
-  open axis (`-1`); write the length out.
+  open axis (`-1`); the error names the length to write.
 - **`transpose` of a 1-D array is an error**: a 1-D array is neither row nor
   column. `v:expand(1)` is a 1 × n row, `v:expand(2)` an n × 1 column.
+  `transpose` is only for two axes and takes no order; `np.transpose(a, p)`
+  is `A:permute(p...)` with axes from 1.
+- **`imag` of a real array is an error**, where NumPy gives read-only zeros.
+- **`squeeze` takes no axis** and leaves at least one; **`flip` reverses one
+  axis**, not all; **`split` takes a number of parts**, not a list of
+  indices, and returns the parts as single results (`{A:split(n)}` is a
+  table); **`diagonal(k)` must exist** (`-m … n` for an m × n matrix, empty
+  at both ends), and the matrix can be written through it.
 - **`matmul` of two 1-D arrays is an error** with a hint to `dot`. One 1-D
   operand is a row on the left and a column on the right.
 - **There are no 0-D arrays**: a reduction over all elements returns a Lua
@@ -214,6 +222,13 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
 <td><code>numlu.trapz</code> (MATLAB's name)</td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
+<tr><td><code>np.transpose(a, (2, 0, 1))</code></td>
+<td><code>A:permute(3, 1, 2)</code></td></tr>
+<tr><td><code>np.expand_dims(a, 0)</code>, <code>a[None]</code></td>
+<td><code>A:expand(1)</code></td></tr>
+<tr><td><code>a.flags.writeable = False</code></td>
+<td><code>A:readonly()</code> (a view, <code>A</code> stays
+writable)</td></tr>
 <tr><td><code>a.real</code>, <code>a.imag</code></td>
 <td><code>A:real()</code>, <code>A:imag()</code> (views)</td></tr>
 <tr><td><code>a.size</code></td><td><code>#A</code> or <code>A:size()</code></td></tr>

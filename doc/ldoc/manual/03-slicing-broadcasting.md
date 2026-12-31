@@ -7,9 +7,10 @@ shapes combine in elementwise operations.
 **Status:** numlu is under development. This page describes numlu as it is
 designed; the reference lists the functions that exist today. `A(...)` with
 indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
-`assign` and `fill` work, and so do `equal`, `allclose` and `isclose`;
-`assign`, `allclose` and `isclose` with broadcasting. The other views and
-the option `{mask = M}` of `assign` and `fill` arrive with later tasks.
+`assign` and `fill` work, and so do all views and `equal`, `allclose` and
+`isclose`; `assign`, `allclose` and `isclose` with broadcasting. Copies
+(`A:copy()`) and the option `{mask = M}` of `assign` and `fill` arrive with
+later tasks.
 
 ## Memory order
 
@@ -120,8 +121,8 @@ loop over columns is the faster one.
 The rule is fixed and does not depend on the layout:
 
 - **Always a view:** slicing with `A(...)`, `transpose`, `permute`,
-  `squeeze`, `expand`, `diagonal`, `flip`, `real` and `imag` of complex
-  arrays, `reshape`, `readonly` and `split`.
+  `squeeze`, `expand`, `diagonal`, `flip`, `real`, `imag` (complex arrays
+  only), `reshape`, `readonly` and `split`.
 - **Always a copy:** everything else: arithmetic and the mathematical
   functions, `copy`, `astype`, `ravel`, `concat`, `triu`, `adjoint` and so
   on.
@@ -134,9 +135,24 @@ otherwise, with the hint `A:copy():reshape(...)`; it never copies silently.
 `numlu.lapack`; results of computations are in column order too, also for
 transposed inputs.
 
+```lua
+local A = numlu.seq(1, 6):reshape(2, 3) -- rows 1 3 5 and 2 4 6
+local T = A:transpose()                 -- 3 x 2, T(j, i) is A(i, j)
+A:diagonal():fill(0)                    -- the main diagonal
+local up = A:flip(1)                    -- the rows upside down
+local l, m, r = A:split(3, 2)           -- the three columns, each 2 x 1
+local B = numlu.zeros(2, 3, 4):permute(3, 1, 2)  -- 4 x 2 x 3
+local Z = numlu.zeros(4, {dtype = "complex128"})
+Z:imag():fill(1)                        -- writes the imaginary parts
+```
+
 `transpose` of a 1-D array is an error. A row is `v:expand(1)` (1 × n), a
 column `v:expand(2)` (n × 1); `expand` is always a view. `squeeze` leaves at
-least one axis, because there are no 0-D arrays.
+least one axis, because there are no 0-D arrays. `flip` needs the axis for
+two or more axes. `diagonal(k)` counts from the main diagonal, `k > 0` lies
+above it; a `k` beyond the corners of the matrix is an error. `split` needs
+a number of parts that divides the length; parts of other lengths are
+slices. Nothing can be written through `A:readonly()` or a view of it.
 
 ## Writing
 

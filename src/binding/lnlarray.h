@@ -24,16 +24,16 @@
 ** A:free()), __index (A[k] in column order, the fields shape, dtype,
 ** ndim and the methods, which live in the metatable under their names:
 ** free, size, the writing methods assign, fill and set (lnlwrite.c), and
-** those that are functions of numlu too: allclose, equal, isclose, from
-** later tasks the others), __newindex (A[k] = v;
-** every other assignment is an error), __pairs (k and A[k] in column
-** order), __call (A(...), lnlindex.h), __lanesclone and __len (#A, the
-** number of elements). Element access, size and fields take no reference to the
-** buffer and allocate nothing while they hold the data pointer: they read
-** the element or the shape into C variables first, and A[k] = v converts
-** the value without a call that could run a finalizer (design section 6);
-** on a received array they first charge it and run the threshold test
-** once (lnl_exemptArray).
+** those that are functions of numlu too: allclose, equal, isclose, the
+** functions of views (lnlviews.c), from later tasks the others),
+** __newindex (A[k] = v; every other assignment is an error), __pairs (k
+** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone and
+** __len (#A, the number of elements). Element access, size and fields take
+** no reference to the buffer and allocate nothing while they hold the data
+** pointer: they read the element or the shape into C variables first, and
+** A[k] = v converts the value without a call that could run a finalizer
+** (design section 6); on a received array they first charge it and run the
+** threshold test once (lnl_exemptArray).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua

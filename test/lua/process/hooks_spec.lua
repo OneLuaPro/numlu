@@ -157,6 +157,24 @@ describe("a finalizer of the emergency collection", function()
          end)
    end
 
+   it("never runs in a function of views, which allocates no buffer",
+      function()
+         -- so the release of the operand while a view is created is tested
+         -- with Lua's collector in views_spec.lua (#262)
+         local ran = false
+         local Z = numlu.zeros(2, 2, {dtype = "complex128"})
+         garbage(function() ran = true end)
+         failAlloc(1)
+         local views = {Z:transpose(), Z:permute(2, 1), Z:reshape(4),
+                        Z:squeeze(), Z:expand(1), Z:diagonal(), Z:flip(1),
+                        Z:real(), Z:imag(), Z:readonly(), Z(":", 1),
+                        Z:split(2)}
+         assert.equals(13, #views)
+         assert.is_false(ran)
+         assert.equals(3, #numlu.zeros(3))      -- meets the switch
+         assert.is_true(ran)
+      end)
+
    it("that changes the table of array is caught by the second walk",
       function()
          local t = {{1, 2}, {3, 4}}
@@ -258,7 +276,7 @@ describe("a finalizer inside assign", function()
    it("is not needed for a source with memory of its own", function()
       local A = counted(4)
       failAlloc(1)                       -- no allocation meets the switch
-      A:assign(numlu.__testreadonly(A))
+      A:assign(A:readonly())
       A({1, 2}):assign(A({3, 4}))
       A:fill(1)
       local ran = false

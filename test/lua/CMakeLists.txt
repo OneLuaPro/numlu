@@ -28,6 +28,15 @@
 # module numlu in the directory <cmod> and numlu/testing.lua under
 # <lmod>. A run without a success or with a pending test fails
 # (NUMLU_BUSTED_FAIL); exit code 77 is a skipped test.
+# Under TSan a process gets slower with every error numlu raised in it:
+# the error leaves the C functions by a jump that TSan does not see, their
+# frames stay in its call stack, and it walks that stack at every
+# allocation (measured with gcc 13, design #262). The main suite raises
+# thousands of errors, so the tests get more time there.
+set(NUMLU_BUSTED_TIMEOUT 120)
+if("thread" IN_LIST NUMLU_SANITIZE)
+  set(NUMLU_BUSTED_TIMEOUT 600)
+endif()
 function(numlu_busted_test name spec cmod lmod)
   add_test(NAME ${name}
     COMMAND ${NUMLU_BUSTED_COMMAND} --output=plainTerminal --no-recursive
@@ -38,8 +47,8 @@ function(numlu_busted_test name spec cmod lmod)
     "NUMLU_TEST_VERSION=numlu ${PROJECT_VERSION}"
     "NUMLU_TEST_BACKEND=MKL ${NUMLU_MKL_MAJOR_UPDATE}"
     ${NUMLU_LUA_TEST_ENV})
-  set_tests_properties(${name} PROPERTIES LABELS lua TIMEOUT 120
-    SKIP_RETURN_CODE 77
+  set_tests_properties(${name} PROPERTIES LABELS lua
+    TIMEOUT ${NUMLU_BUSTED_TIMEOUT} SKIP_RETURN_CODE 77
     FAIL_REGULAR_EXPRESSION "${NUMLU_BUSTED_FAIL}"
     ENVIRONMENT "${env}" ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
 endfunction()

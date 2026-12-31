@@ -143,8 +143,8 @@ void lnl_callDrop(lnl_Call *call);
 
 /* The functions gcoptions and memstats (and, in the test copy of the
    module built with LNL_TEST_HOOKS, __testfailalloc, __testinternal,
-   __testprocess, __testreadonly, __testrefs and __testuse), ended by
-   {NULL, NULL}; luaopen_numlu puts them into the core table */
+   __testprocess, __testrefs and __testuse), ended by {NULL, NULL};
+   luaopen_numlu puts them into the core table */
 extern const luaL_Reg lnl_callFuncs[];
 
 #endif /* LNLCALL_H */
