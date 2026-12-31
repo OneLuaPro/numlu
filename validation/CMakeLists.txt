@@ -4,57 +4,142 @@
 # See LICENSE for the full text.
 
 # ------------------------------------------------------------------------------
-# Phase-0 validation programs (NUMLU_BUILD_VALIDATION)
+# Validation (design section 16, #80, #269)
 # ------------------------------------------------------------------------------
-# Prototypes, not tests (PLAN.md, phase 0; design section 16): each val-*
-# task adds its programs under templates/ and a run target here; val-port
-# moves them onto numlu and into CTest. The run targets use the Lua
-# interpreter of the install prefix, where lanes and lcomplex are installed
-# (LUA_INSTALLED_EXECUTABLE, top-level CMakeLists.txt), and print their
-# results to the console:
-#   cmake --build <build> --target val-lanes   (val-gc, val-mkl-link,
-#   val-submodule, val-lcomplex, val-strides, val-foreign, val-iter,
-#   val-gen, val-mkl-threads, val-nan, val-vml-mode, val-require,
-#   val-lapack-nan)
+# Two kinds of programs, one per val-* task of PLAN.md:
+# - Regression tests of the properties that design section 16 lists for
+#   the finished numlu (NUMLU_BUILD_TESTS, task val-port): the files in this
+#   directory, tests val_* of CTest with the label validation.
+#     ctest --test-dir <build> -L validation --output-on-failure
+#   They take short loops; with NUMLU_VAL_FULL=1 in the environment they
+#   run the long measurements of phase 0 (a few minutes):
+#     NUMLU_VAL_FULL=1 ctest --test-dir <build> -L validation -V
+# - Tests of a tool (MKL, the compiler, CMake) and what still waits for a
+#   later task (NUMLU_BUILD_VALIDATION): the files in templates/, run
+#   targets that print their results to the console, to repeat after an
+#   update of the tool:
+#     cmake --build <build> --target val-mkl-link   (val-lcomplex,
+#     val-strides, val-gen, val-mkl-threads, val-nan, val-vml-mode,
+#     val-lapack-nan)
+# Both use the Lua interpreter of the install prefix, where lanes and
+# lcomplex are installed (LUA_INSTALLED_EXECUTABLE, top-level
+# CMakeLists.txt).
 
-# rbuf: the minimal array userdata that stands in for numlu (see
-# templates/rbuf.c). It is built like the numlu module: binding layer
-# (Lua) and numlu::module (Linux: --exclude-libs, -z nodelete). The empty
-# generator expression keeps multi-config generators from adding a
-# per-configuration subdirectory, so the run targets know the directory.
-add_library(rbuf MODULE templates/rbuf.c)
-target_link_libraries(rbuf PRIVATE numlu::layer_binding numlu::module)
-set_target_properties(rbuf PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+# numlu_val_module(<name> <source>...): a Lua module in this directory of
+# the build tree, built like numlu: binding layer (Lua) and numlu::module
+# (Linux: --exclude-libs, -z nodelete). The empty generator expression
+# keeps multi-config generators from adding a per-configuration
+# subdirectory, so the tests and run targets know the directory.
+function(numlu_val_module name)
+  add_library(${name} MODULE ${ARGN})
+  target_link_libraries(${name} PRIVATE numlu::layer_binding numlu::module)
+  set_target_properties(${name} PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+endfunction()
 
-# LUA_CPATH_5_5 for the run targets: rbuf from this directory, then Lua's
-# default path (";;"), native separators for LoadLibraryExA on Windows
+# valmod: threads with Lua states of their own, arrays from closed states,
+# the modules of the process and a clock for the scripts of both kinds
+find_package(Threads REQUIRED)
+numlu_val_module(valmod valmod.c valimage.c)
+target_link_libraries(valmod PRIVATE Threads::Threads)
+
+# ------------------------------------------------------------------------------
+# Regression tests (NUMLU_BUILD_TESTS)
+# ------------------------------------------------------------------------------
+if(NUMLU_BUILD_TESTS)
+  # fowner: a foreign module that hands its own memory to numlu through
+  # the C API. Deliberately not numlu::module: it must be unloaded when
+  # the last state that loaded it closes, unless numlu pinned it. On Linux
+  # the rest of numlu::module without -z nodelete: icx's own libraries
+  # statically, so that the module loads without icx's library path, and
+  # --exclude-libs, so that it exports none of their functions.
+  add_library(fowner MODULE fowner.c)
+  target_include_directories(fowner PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  target_link_libraries(fowner PRIVATE numlu::options liblua)
+  set_target_properties(fowner PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(fowner PRIVATE LINKER:--exclude-libs,ALL)
+    if(NUMLU_ICX)
+      target_link_options(fowner PRIVATE -static-intel
+        -no-intel-lib=libimf)
+    endif()
+  endif()
+
+  # numlu_val_test(<name> <command>...): a Lua test with the label validation
+  # and the settings of the Lua tests (test/busted.cmake)
+  function(numlu_val_test name)
+    add_test(NAME ${name} COMMAND ${ARGN}
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set(env "NUMLU_VAL_CMOD=$<TARGET_FILE_DIR:numlu>"
+      "NUMLU_VAL_HOOKS=$<TARGET_FILE_DIR:test_numlu_hooks>"
+      "NUMLU_VAL_FAILSTEP=$<TARGET_FILE_DIR:test_numlu_failstep>"
+      "NUMLU_VAL_LMOD=${PROJECT_SOURCE_DIR}/lua"
+      "NUMLU_VAL_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      ${NUMLU_LUA_TEST_ENV})
+    set_tests_properties(${name} PROPERTIES LABELS validation
+      TIMEOUT 900 SKIP_RETURN_CODE 77
+      ENVIRONMENT "${env}" ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
+  endfunction()
+
+  # val_iter: VML and own kernels on strided views through the iterator of
+  # the core, bit for bit against contiguous calls (sections 9 and 10), a C
+  # program like those of test/c; also with MKL's code path for every CPU
+  # and with the one for AVX2. val_iter time prints run times.
+  add_executable(val_iter val_iter.c)
+  target_include_directories(val_iter PRIVATE "${PROJECT_SOURCE_DIR}/test/c")
+  target_link_libraries(val_iter PRIVATE numlu::layer_backend numlu::backend)
+  add_test(NAME val_iter COMMAND val_iter)
+  add_test(NAME val_iter_cbwr COMMAND val_iter)
+  add_test(NAME val_iter_avx2 COMMAND val_iter)
+  set_tests_properties(val_iter val_iter_cbwr val_iter_avx2 PROPERTIES
+    LABELS validation)
+  set_tests_properties(val_iter_cbwr PROPERTIES
+    ENVIRONMENT "MKL_CBWR=COMPATIBLE")
+  set_tests_properties(val_iter_avx2 PROPERTIES
+    ENVIRONMENT "MKL_ENABLE_INSTRUCTIONS=AVX2")
+
+  # The runners start every case in a process of its own through a shell,
+  # which crashes with the preloaded runtime of ThreadSanitizer
+  # (test/busted.cmake); there only the case runs that has threads of its
+  # own and no lanes, which are not instrumented (#233).
+  if("thread" IN_LIST NUMLU_SANITIZE)
+    numlu_val_test(val_require "${LUA_INSTALLED_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/require_once.lua" threads)
+  else()
+    # val_lanes: arrays between lanes, directly and through a Linda, error
+    # paths, loading orders, process exit (design section 6)
+    # val_gc: the threshold GC in the main state and in lanes (section 6)
+    # val_submodule: numlu and its submodules from one module file, also in
+    # lanes, and files that hide them (section 4)
+    # val_lcomplex: lcomplex with numlu: loading, elements, lanes (sections
+    # 2, 4 and 6); the arithmetic follows with ops-map (below)
+    # val_foreign: memory of a foreign module, also after the module's last
+    # state has closed (sections 4 and 6)
+    # val_require: simultaneous require of numlu in lanes, threads and
+    # several lanes universes, and a process-wide step that fails (section 6)
+    foreach(name IN ITEMS lanes gc submodule lcomplex foreign require)
+      numlu_val_test(val_${name} "${LUA_INSTALLED_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/val_${name}.lua")
+    endforeach()
+  endif()
+endif()
+
+# ------------------------------------------------------------------------------
+# Tests of tools and open prototypes (NUMLU_BUILD_VALIDATION)
+# ------------------------------------------------------------------------------
+if(NOT NUMLU_BUILD_VALIDATION)
+  return()
+endif()
+
+# LUA_CPATH_5_5 for the run targets: the modules from this directory, then
+# Lua's default path (";;"), native separators for LoadLibraryExA on
+# Windows
 file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/" NUMLU_VAL_DIR)
 set(NUMLU_VAL_CPATH
   "${NUMLU_VAL_DIR}?${CMAKE_SHARED_MODULE_SUFFIX}$<SEMICOLON>$<SEMICOLON>")
-
-# val-lanes: lanes with the patched fork (PLAN.md val-lanes; design
-# section 6, #105, #201-#203); about 20 s
-add_custom_target(val-lanes
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lanes.lua"
-  DEPENDS rbuf
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-lanes: lanes measurements with rbuf")
-
-# val-gc: the threshold GC of the own memory accounting in the main state
-# and in lanes (PLAN.md val-gc; design section 6, #54, #200); about 70 s
-add_custom_target(val-gc
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_gc.lua"
-  DEPENDS rbuf
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-gc: threshold GC measurements with rbuf")
 
 # mklval: the val-mkl-link prototype, linked as numlu.dll will be: the MKL
 # calls in a static library on the backend layer (the only one that sees
@@ -66,12 +151,9 @@ add_library(mklval_backend STATIC templates/mklval_backend.c)
 target_link_libraries(mklval_backend PRIVATE numlu::layer_backend)
 set_target_properties(mklval_backend PROPERTIES
   POSITION_INDEPENDENT_CODE ON)
-add_library(mklval MODULE templates/mklval.c templates/mklval_image.c)
-target_link_libraries(mklval PRIVATE
-  numlu::layer_binding numlu::module mklval_backend)
-set_target_properties(mklval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+numlu_val_module(mklval templates/mklval.c valimage.c)
+target_include_directories(mklval PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(mklval PRIVATE mklval_backend)
 
 # With Ninja the runner shows the link command of mklval (ninja -t
 # commands); other generators: cmake --build <build> --target mklval -v
@@ -88,49 +170,25 @@ add_custom_target(val-mkl-link
     "${LUA_INSTALLED_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_mkl_link.lua"
     "${NUMLU_VAL_NINJA}" "${CMAKE_BINARY_DIR}"
-  DEPENDS rbuf mklval
+  DEPENDS valmod mklval
   USES_TERMINAL
   VERBATIM
   COMMENT "val-mkl-link: static MKL in a module")
 
-# subval: the val-submodule prototype, one module file with the core and
-# two submodules (luaopen_subval, luaopen_subval_linalg,
-# luaopen_subval_fft), built like numlu; the image reader of mklval lists
-# its exports
-add_library(subval MODULE templates/subval.c templates/mklval_image.c)
-target_link_libraries(subval PRIVATE numlu::layer_binding numlu::module)
-set_target_properties(subval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
-
-# val-submodule: submodules from the one module file through the
-# all-in-one searcher of require, also in lanes (PLAN.md val-submodule;
-# design section 4, #58, #87, #164); a few seconds
-add_custom_target(val-submodule
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_submodule.lua"
-  DEPENDS subval
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-submodule: submodules from one module file")
-
 # cval: the val-lcomplex prototype, a complex128 array with numlu's struct
 # formulas (plain multiplication, Smith division, abs through hypot),
-# built like numlu, so that its kernels get numlu's floating-point switches
-add_library(cval MODULE templates/cval.c)
-target_link_libraries(cval PRIVATE numlu::layer_binding numlu::module)
-set_target_properties(cval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+# built like numlu, so that its kernels get numlu's floating-point
+# switches; it stands in for numlu's operators until ops-map
+numlu_val_module(cval templates/cval.c)
 
-# val-lcomplex: lcomplex with numlu: delegation, elements, lanes, 10^6
-# random products, quotients and absolute values bit for bit (PLAN.md
-# val-lcomplex; design sections 2 and 9, #47, #177, #184); about 30 s
+# val-lcomplex: the arithmetic of lcomplex with numlu: delegation, special
+# values, 10^6 random products, quotients and absolute values bit for bit
+# (PLAN.md val-lcomplex; design sections 2 and 9, #47, #177, #184); about
+# 30 s
 add_custom_target(val-lcomplex
   COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
     "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lcomplex.lua"
+    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lcomplex_ops.lua"
   DEPENDS cval
   USES_TERMINAL
   VERBATIM
@@ -161,73 +219,6 @@ add_custom_target(val-strides
   USES_TERMINAL
   VERBATIM
   COMMENT "val-strides: BLAS and VML with negative and large increments")
-
-# fval: the val-foreign prototype, numlu's foreign buffers with the C API
-# entries fromForeign, info and lowMemory (fval_capi.h), built like numlu
-# (pinned, Linux: -z nodelete). _GNU_SOURCE for dladdr of glibc, only in
-# this file; dlopen pins the owner module.
-add_library(fval MODULE templates/fval.c)
-target_link_libraries(fval PRIVATE
-  numlu::layer_binding numlu::module ${CMAKE_DL_LIBS})
-set_target_properties(fval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  set_source_files_properties(templates/fval.c PROPERTIES
-    COMPILE_DEFINITIONS _GNU_SOURCE)
-endif()
-
-# fowner: a foreign module that hands its own memory to fval through the
-# C API. Deliberately not numlu::module: it must be unloaded when the
-# last state that loaded it closes, unless fval pinned it. On Linux the
-# rest of numlu::module without -z nodelete: icx's own libraries
-# statically, so that the module loads without icx's library path, and
-# --exclude-libs, so that it exports none of their functions.
-add_library(fowner MODULE templates/fowner.c)
-target_link_libraries(fowner PRIVATE numlu::layer_binding)
-set_target_properties(fowner PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_options(fowner PRIVATE LINKER:--exclude-libs,ALL)
-  if(NUMLU_ICX)
-    target_link_options(fowner PRIVATE -static-intel)
-  endif()
-endif()
-
-# val-foreign: foreign buffers with a release callback, the owner module
-# unloaded before the last reference (PLAN.md val-foreign; design
-# sections 4 and 6, #56, #108, #192, #195); about 10 s
-add_custom_target(val-foreign
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_foreign.lua"
-  DEPENDS fval fowner
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-foreign: foreign buffers and unloaded owner modules")
-
-# iter: the val-iter program, elementwise functions on strided N-D views
-# through the prototype of the iterator (planMake, planEach, the buffered
-# walk): VML directly, through a buffer or after a copy, and the own
-# kernels; a plain program on the backend layer like strides (the
-# iterator belongs to the core, which is tested without Lua).
-add_executable(iter templates/iter.c)
-target_link_libraries(iter PRIVATE numlu::layer_backend)
-set_target_properties(iter PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
-
-# val-iter: strided views through the iterator, bits and run times of
-# the three ways to VML and of the own kernels (PLAN.md val-iter; design
-# sections 9 and 10, #80, #165, #225); about 2 min
-add_custom_target(val-iter
-  COMMAND "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_iter.lua"
-    "$<TARGET_FILE:iter>"
-  DEPENDS iter
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-iter: elementwise functions on strided views")
 
 # The prototype of the kernel generator: gen_kernels.lua writes the
 # kernels of kernels.lua into gen/ of this build directory through the
@@ -294,12 +285,8 @@ add_library(mtval_backend STATIC templates/mtval_backend.c)
 target_link_libraries(mtval_backend PRIVATE numlu::layer_backend)
 set_target_properties(mtval_backend PROPERTIES
   POSITION_INDEPENDENT_CODE ON)
-add_library(mtval MODULE templates/mtval.c)
-target_link_libraries(mtval PRIVATE
-  numlu::layer_binding numlu::module mtval_backend)
-set_target_properties(mtval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+numlu_val_module(mtval templates/mtval.c)
+target_link_libraries(mtval PRIVATE mtval_backend)
 
 # val-mkl-threads: many lanes started one after another compute with MKL
 # and end; mkl_mem_stat and the memory of the process per lane, with the
@@ -317,11 +304,7 @@ add_custom_target(val-mkl-threads
 # nanmod: the Lua module of val-nan, built like numlu, so its arithmetic
 # gets numlu's floating-point switches; val_nan.lua uses it in the main
 # state and in lanes
-add_library(nanmod MODULE templates/nanmod.c)
-target_link_libraries(nanmod PRIVATE numlu::layer_binding numlu::module)
-set_target_properties(nanmod PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+numlu_val_module(nanmod templates/nanmod.c)
 
 # What val_nan.lua needs to compile its programs itself with many sets of
 # switches: the compiler of this build, its syntax and numlu's own
@@ -372,12 +355,8 @@ add_library(vmlval_backend STATIC templates/vmlval_backend.c)
 target_link_libraries(vmlval_backend PRIVATE numlu::layer_backend)
 set_target_properties(vmlval_backend PROPERTIES
   POSITION_INDEPENDENT_CODE ON)
-add_library(vmlval MODULE templates/vmlval.c)
-target_link_libraries(vmlval PRIVATE
-  numlu::layer_binding numlu::module vmlval_backend)
-set_target_properties(vmlval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+numlu_val_module(vmlval templates/vmlval.c)
+target_link_libraries(vmlval PRIVATE vmlval_backend)
 
 # val-vml-mode: VML's mode, error status and error callback per thread in
 # the main thread, a native thread and lanes; which bits of a mode per
@@ -392,34 +371,6 @@ add_custom_target(val-vml-mode
   USES_TERMINAL
   VERBATIM
   COMMENT "val-vml-mode: VML modes per thread and per call")
-
-# reqval: the val-require prototype, linked like mklval (mkl_set_xerbla in
-# a static library on the backend layer, the binding with the once
-# function, native threads and the two modules reqval and reqval.tools
-# on the binding layer with numlu::module)
-add_library(reqval_backend STATIC templates/reqval_backend.c)
-target_link_libraries(reqval_backend PRIVATE numlu::layer_backend)
-set_target_properties(reqval_backend PROPERTIES
-  POSITION_INDEPENDENT_CODE ON)
-add_library(reqval MODULE templates/reqval.c)
-target_link_libraries(reqval PRIVATE
-  numlu::layer_binding numlu::module reqval_backend)
-set_target_properties(reqval PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
-
-# val-require: simultaneous require "numlu" in many lanes and in native
-# threads with their own Lua state; the process-wide step runs once and
-# is complete for every caller (PLAN.md val-require; design section 6,
-# #88, #91, #164); a few seconds
-add_custom_target(val-require
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_require.lua"
-  DEPENDS reqval
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-require: concurrent require and the once function")
 
 # lapacknan: the val-lapack-nan program, the LAPACK drivers of
 # numlu.linalg with NaN and Inf (mkl_nan.c) and the cause of the geev

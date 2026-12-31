@@ -35,6 +35,9 @@ field without an error. Only `numlu.features` is a plain table.
 
 #include <stdint.h>
 #include <string.h>
+#if defined(LNL_TEST_HOOKS)
+#include <time.h>
+#endif
 
 #include "bebase.h"
 #include "lnlarray.h"
@@ -81,6 +84,57 @@ static void processStep(void) {
   stepFailed = "the test step LNL_TEST_FAIL_STEP";
 #endif
 }
+
+#if defined(LNL_TEST_HOOKS)
+/* The test copy of the module counts what every luaopen_numlu and the
+   step do, for numlu.__teststep() (task val-port, val-require, #233,
+   #269). The step takes 50 ms longer there, so that simultaneous calls
+   really meet it unfinished. */
+static nl_AtomicI64 testRuns, testOpens, testInFlight, testMaxInFlight,
+  testIncomplete;
+static int testStepDone;        /* plain, like stepFailed: nl_once must
+                                   make it visible */
+
+static void testStep(void) {
+  struct timespec t0, t;
+  nl_atomicFetchAdd(&testRuns, 1);
+  (void)timespec_get(&t0, TIME_UTC);
+  do {
+    (void)timespec_get(&t, TIME_UTC);
+  } while ((double)(t.tv_sec - t0.tv_sec) * 1e3
+           + (double)(t.tv_nsec - t0.tv_nsec) * 1e-6 < 50.0);
+  processStep();
+  testStepDone = 1;
+}
+
+static void loadStep(void) {
+  int64_t now = nl_atomicFetchAdd(&testInFlight, 1) + 1;
+  int64_t most = nl_atomicLoad(&testMaxInFlight);
+  while (now > most
+         && !nl_atomicCompareExchange(&testMaxInFlight, &most, now)) {
+  }
+  nl_atomicFetchAdd(&testOpens, 1);
+  nl_once(&stepOnce, testStep);
+  if (!testStepDone)
+    nl_atomicFetchAdd(&testIncomplete, 1);
+  nl_atomicFetchAdd(&testInFlight, -1);
+}
+
+/* numlu.__teststep(), only in the test copy: runs of the process-wide
+   step, calls of luaopen_numlu, the most of them in the step at the same
+   time, and those that went on before the step was complete */
+static int l_teststep(lua_State *L) {
+  lua_pushinteger(L, (lua_Integer)nl_atomicLoad(&testRuns));
+  lua_pushinteger(L, (lua_Integer)nl_atomicLoad(&testOpens));
+  lua_pushinteger(L, (lua_Integer)nl_atomicLoad(&testMaxInFlight));
+  lua_pushinteger(L, (lua_Integer)nl_atomicLoad(&testIncomplete));
+  return 4;
+}
+#else
+static void loadStep(void) {
+  nl_once(&stepOnce, processStep);
+}
+#endif
 
 /* ---- Strict tables (design section 8, #25, #97, #159, #246) ------------ */
 
@@ -343,6 +397,9 @@ static int l_isarray(lua_State *L) {
 
 static const luaL_Reg coreFuncs[] = {
   {"isarray", l_isarray},
+#if defined(LNL_TEST_HOOKS)
+  {"__teststep", l_teststep},
+#endif
   {NULL, NULL}
 };
 
@@ -395,7 +452,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   uint64_t nanBits = UINT64_C(0x7FF8000000000000);
   double nan;
   int lcx, core, loaded, i;
-  nl_once(&stepOnce, processStep);
+  loadStep();
   if (stepFailed != NULL)
     return luaL_error(L, "numlu: loading failed in the process-wide step "
                       "(%s); it is not retried in this process",

@@ -9,8 +9,9 @@
 # Base from the task build-base: platform and compiler checks, options,
 # C runtime, C standard, floating-point model, warnings, and the interface
 # targets that carry them to every target of numlu; oneMKL from the task
-# build-mkl; Lua and the tools from build-tools; the phase-0 validation
-# programs in validation/ from val-lanes on; the C tests in test/c/ from
+# build-mkl; Lua and the tools from build-tools; the validation in
+# validation/ from val-lanes on, its regression tests part of CTest from
+# val-port on; the C tests in test/c/ from
 # test-c on; the portability layer in src/port/ from port-header on; the
 # kernel generator in tools/ from gen-base on; the sanitizers of the Linux
 # test stand from test-linux-core on; the backend in src/backend/ from
@@ -78,7 +79,7 @@ option(NUMLU_BUILD_DOC "Build the ldoc documentation (doc-base)" OFF)
 option(NUMLU_SMOKE_TEST "Smoke test after installation (test-smoke)" OFF)
 option(NUMLU_WITH_HDF5 "HDF5, io.h5read/h5write, MAT v7.3 (phase 6)" OFF)
 option(NUMLU_BUILD_VALIDATION
-  "Phase-0 validation programs and their run targets (val-*)" OFF)
+  "Validation programs of the tools, run targets val-*" OFF)
 set(NUMLU_SANITIZE "" CACHE STRING
   "Sanitizers on Linux (gcc, clang): list of address, undefined, thread")
 set(NUMLU_MKL_THREADING "sequential" CACHE STRING
@@ -455,17 +456,16 @@ if(NUMLU_BUILD_TESTS)
   # lcomplex and lanes are installed (test/lua/CMakeLists.txt, design
   # #247, #249)
   numlu_need_tool(LUACHECK_EXECUTABLE luacheck NUMLU_BUILD_TESTS)
-  # under the sanitizers that Lua runs busted's launcher itself
-  if(NUMLU_SANITIZE)
-    numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SANITIZE)
-  endif()
+  # that Lua itself runs the regression tests of validation/ and, under
+  # the sanitizers, busted's launcher
+  numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_BUILD_TESTS)
 endif()
 if(NUMLU_SMOKE_TEST)
   numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_SMOKE_TEST)
   numlu_need_tool(BUSTED_EXECUTABLE busted NUMLU_SMOKE_TEST)
 endif()
 if(NUMLU_BUILD_VALIDATION)
-  # The validation programs run where lanes and lcomplex are installed
+  # The programs of the tools run where lanes and lcomplex are installed
   numlu_need_tool(LUA_INSTALLED_EXECUTABLE lua NUMLU_BUILD_VALIDATION)
 endif()
 set(NUMLU_TOOLS_FOUND "")
@@ -661,9 +661,11 @@ if(NUMLU_SMOKE_TEST)
 endif()
 
 # ------------------------------------------------------------------------------
-# Phase-0 validation programs (PLAN.md, phase 0; design section 16)
+# Validation (design section 16): regression tests of numlu's properties
+# with NUMLU_BUILD_TESTS (label validation), programs that test the tools
+# with NUMLU_BUILD_VALIDATION (run targets val-*)
 # ------------------------------------------------------------------------------
-if(NUMLU_BUILD_VALIDATION)
+if(NUMLU_BUILD_TESTS OR NUMLU_BUILD_VALIDATION)
   add_subdirectory(validation)
 endif()
 

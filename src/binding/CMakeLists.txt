@@ -56,7 +56,8 @@ if(NUMLU_BUILD_TESTS)
   target_compile_definitions(test_numlu_failstep PRIVATE LNL_TEST_FAIL_STEP)
   # A test copy with the test switch of nl_alloc as the function
   # numlu.__testfailalloc(n) (lnlcall.c), for the emergency collection
-  # and the paths of "not enough memory" (bind-gc, design #253)
+  # and the paths of "not enough memory" (bind-gc, design #253), and with
+  # the counters of the process-wide step (lnlmodule.c, val-port, #269)
   numlu_binding_module(test_numlu_hooks "${CMAKE_CURRENT_BINARY_DIR}/hooks")
   target_compile_definitions(test_numlu_hooks PRIVATE LNL_TEST_HOOKS)
 endif()

@@ -18,8 +18,8 @@
 ** never stretched and must be writable (with NL_ITER_NOWRITE it is only
 ** read, gen-base).
 **
-** nl_iterInit makes the plan of the walk, as prototyped in val-iter
-** (validation/templates/iter.c): axes of length 1 dropped, an axis turned
+** nl_iterInit makes the plan of the walk, as prototyped and measured in
+** val-iter (#228): axes of length 1 dropped, an axis turned
 ** round where the output's stride is negative and no input's stride is
 ** positive, the axes sorted by the output's strides (so a new
 ** column-major result is written in column order) and neighbouring axes

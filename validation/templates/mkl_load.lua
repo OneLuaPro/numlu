@@ -4,7 +4,7 @@
 -- See LICENSE for the full text.
 
 -- val-mkl-link: load time and first MKL call of one process (run by
--- val_mkl_link.lua many times). Loads rbuf for its clock
+-- val_mkl_link.lua many times). Loads valmod for its clock
 -- (QueryPerformanceCounter or clock_gettime; luasystem's monotime ticks
 -- in 16 ms steps on Windows), then times require "lcomplex" (a small
 -- module without MKL, from the install prefix) and require "mklval", then
@@ -13,9 +13,9 @@
 --   LOAD <seconds lcomplex or -1> <seconds mklval>
 --   CALL <op> <seconds first call> <seconds second call>
 --
--- Usage: lua mkl_load.lua <op>    (rbuf and mklval on the C path)
+-- Usage: lua mkl_load.lua <op>    (valmod and mklval on the C path)
 
-local clock = require("rbuf").clock
+local clock = require("valmod").clock
 local op = assert(arg[1], "usage: lua mkl_load.lua <op>")
 local t0 = clock()
 local hasLcomplex = pcall(require, "lcomplex")

@@ -10,8 +10,9 @@
 ** of two views, temporary copies, the plan of the walk with tiles, and
 ** the walks per inner run and per contiguous block (task core-iter;
 ** design sections 5 and 9, #167, #197, #228, #241). The loop structure is
-** the one measured in val-iter (validation/templates/iter.c). Tested by
-** test_core_iter.c against an enumeration of every element and byte.
+** the one measured in val-iter (#228). Tested by test_core_iter.c against
+** an enumeration of every element and byte and by validation/val_iter.c
+** with VML and floating-point kernels.
 **
 ** Addresses inside a walk are kept as byte offsets (int64_t) from the
 ** first element of each operand; a pointer is formed only for an element

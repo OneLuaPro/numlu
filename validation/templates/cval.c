@@ -8,7 +8,9 @@
 /*
 ** cval: the prototype of val-lcomplex (PLAN.md, phase 0; design sections
 ** 2 and 9, #47, #91, #177, #184). A one-dimensional complex128 array
-** userdata that stands in for numlu where it meets lcomplex:
+** userdata that stands in for numlu's arithmetic with lcomplex until the
+** task ops-map; loading, elements and lanes are tested on numlu itself
+** (validation/val_lcomplex.lua):
 **
 ** - numlu's own struct {double re, im} with the written-out formulas of
 **   design section 2: plain multiplication, Smith division, abs through
@@ -27,8 +29,7 @@
 **   the parts where expected, and lcomplex reads a value made here.
 ** - cval.complex is the module of lcomplex: lanes.require "cval" then
 **   registers lcomplex's functions under cval's name, so lcomplex values
-**   pass between lanes without lanes.require "lcomplex". require
-**   "cval.bare" (luaopen_cval_bare) gives the module without the field.
+**   pass between lanes without lanes.require "lcomplex".
 **
 ** Real arrays (the result of abs) only exist to hold real results: A[k]
 ** returns a Lua number, nothing else works on them.
@@ -43,9 +44,8 @@
 **                              special values, half scaled by 2^-40 ..
 **                              2^40), "bits" (any 64-bit pattern)
 **   cval.hypot(x, y)           C hypot of the module, one call per value
-**   cval.udsize(v)             lua_rawlen of a full userdata, else nil
 **   cval.isarray(v)
-**   cval.complex               the module of lcomplex (not in cval.bare)
+**   cval.complex               the module of lcomplex
 **   A:mul(B), A:div(B), A:add(B), A:sub(B)
 **                              B an array of the same length, an lcomplex
 **                              value or a Lua number; same as A * B ...
@@ -567,13 +567,6 @@ static int l_hypot(lua_State *L) {
   return 1;
 }
 
-static int l_udsize(lua_State *L) {
-  if (lua_type(L, 1) != LUA_TUSERDATA)
-    return 0;
-  lua_pushinteger(L, (lua_Integer)lua_rawlen(L, 1));
-  return 1;
-}
-
 static int l_isarray(lua_State *L) {
   lua_pushboolean(L, luaL_testudata(L, 1, CVAL_MT) != NULL);
   return 1;
@@ -641,7 +634,6 @@ static const luaL_Reg moduleFuncs[] = {
   {"new", l_new},
   {"random", l_random},
   {"hypot", l_hypot},
-  {"udsize", l_udsize},
   {"isarray", l_isarray},
   {NULL, NULL}
 };
@@ -673,16 +665,13 @@ static const luaL_Reg metamethods[] = {
   {NULL, NULL}
 };
 
-/* withField: cval.complex = the value require "lcomplex" returned, so that
-   lanes.require "cval" registers lcomplex's functions too (cval.bare
-   leaves it out) */
-static CVAL_NOINLINE int openModule(lua_State *L, int withField) {
+/* cval.complex = the value require "lcomplex" returned, so that
+   lanes.require "cval" registers lcomplex's functions too */
+static CVAL_NOINLINE int openModule(lua_State *L) {
   checkLcomplex(L);             /* leaves the module of lcomplex */
   luaL_newlib(L, moduleFuncs);
-  if (withField) {
-    lua_pushvalue(L, -2);
-    lua_setfield(L, -2, "complex");
-  }
+  lua_pushvalue(L, -2);
+  lua_setfield(L, -2, "complex");
   if (luaL_newmetatable(L, CVAL_MT)) {
     luaL_setfuncs(L, metamethods, 0);
     luaL_newlib(L, methods);
@@ -694,9 +683,5 @@ static CVAL_NOINLINE int openModule(lua_State *L, int withField) {
 }
 
 CVAL_EXPORT int luaopen_cval(lua_State *L) {
-  return openModule(L, 1);
-}
-
-CVAL_EXPORT int luaopen_cval_bare(lua_State *L) {
-  return openModule(L, 0);
+  return openModule(L);
 }

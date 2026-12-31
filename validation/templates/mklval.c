@@ -8,7 +8,7 @@
 /*
 ** mklval: the Lua module of the val-mkl-link prototype (PLAN.md
 ** val-mkl-link; design sections 2, 6 and 14). It is linked as numlu.dll
-** will be: this binding file and mklval_image.c on numlu::layer_binding
+** will be: this binding file and valimage.c on numlu::layer_binding
 ** and numlu::module, the MKL calls in the static library mklval_backend
 ** on numlu::layer_backend, MKL statically, ILP64 and sequential, the C
 ** runtime statically (/MT). luaopen_mklval does what luaopen_numlu will
@@ -46,7 +46,7 @@
 #include "lauxlib.h"
 
 #include "mklval_backend.h"
-#include "mklval_image.h"
+#include "valimage.h"
 
 #if defined(_WIN32)
 #define MKLVAL_EXPORT __declspec(dllexport)
@@ -86,9 +86,9 @@ static int l_gemm(lua_State *L) {
   lua_Integer n = luaL_checkinteger(L, 1);
   double t0;
   luaL_argcheck(L, n >= 1 && n <= 20000, 1, "n out of range");
-  t0 = mvClock();
+  t0 = viClock();
   mvbGemmRun((int64_t)n);
-  lua_pushnumber(L, mvClock() - t0);
+  lua_pushnumber(L, viClock() - t0);
   return 1;
 }
 
@@ -147,26 +147,30 @@ static void collect(const char *name, void *ud) {
   lua_rawseti(c->L, -2, ++c->n);
 }
 
-static int pushList(lua_State *L, int (*walk)(mvImageFn, void *)) {
+/* An object inside this module; its address finds the image */
+static const char imageAnchor = 0;
+
+static int pushList(lua_State *L, int (*walk)(const void *, viNameFn,
+                                           void *)) {
   Collect c;
   c.L = L;
   c.n = 0;
   lua_newtable(L);
-  if (walk(collect, &c) < 0)
+  if (walk(&imageAnchor, collect, &c) < 0)
     return luaL_error(L, "mklval: the module image was not found");
   return 1;
 }
 
 static int l_imports(lua_State *L) {
-  return pushList(L, mvImageImports);
+  return pushList(L, viImports);
 }
 
 static int l_exports(lua_State *L) {
-  return pushList(L, mvImageExports);
+  return pushList(L, viExports);
 }
 
 static int l_clock(lua_State *L) {
-  lua_pushnumber(L, mvClock());
+  lua_pushnumber(L, viClock());
   return 1;
 }
 

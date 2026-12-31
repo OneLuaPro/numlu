@@ -13,7 +13,7 @@
 -- with code 0.
 --
 -- Usage: lua val_mkl_link.lua [<ninja> <build dir>]
--- rbuf and mklval must be on the C path, e.g.
+-- valmod and mklval must be on the C path, e.g.
 -- LUA_CPATH_5_5="<build>/validation/?.dll;;" (the CMake target
 -- val-mkl-link sets it and passes Ninja and the build directory, or "-"
 -- for other generators).
@@ -106,7 +106,7 @@ local function fileSize(path)
 end
 
 local mklvalPath = package.searchpath("mklval", package.cpath)
-local rbufPath = package.searchpath("rbuf", package.cpath)
+local valmodPath = package.searchpath("valmod", package.cpath)
 print(string.format("val-mkl-link: %s, %s", _VERSION,
                     windows and "Windows" or "POSIX"))
 print("  mklval     " .. tostring(mklvalPath))
@@ -166,12 +166,12 @@ end
 
 -- 2. Size
 print("-- size")
-local size, rsize = fileSize(mklvalPath), fileSize(rbufPath)
+local size, vsize = fileSize(mklvalPath), fileSize(valmodPath)
 check(size ~= nil, "mklval found on the C path")
 if size then
-   tagged("INFO", string.format("mklval %d bytes (%.1f MB), rbuf without "
+   tagged("INFO", string.format("mklval %d bytes (%.1f MB), valmod without "
                                    .. "MKL %d bytes", size,
-                                size / 2 ^ 20, rsize or -1))
+                                size / 2 ^ 20, vsize or -1))
 end
 
 -- 3. Checks in one process
