@@ -561,9 +561,9 @@ endif()
 # The portability layer (port-header), the core (from core-dtype on), the
 # backend (from be-base on) and the binding with the module numlu (from
 # bind-module on). The kernel generator
-# (gen-base) writes the kernels from tools/kernels.lua into gen/ of the
-# build directory; the target numlu_gen runs it, and the core compiles
-# numlu_gen_CORE.
+# (gen-base, gen-math) writes the kernels from tools/kernels.lua into gen/
+# of the build directory; the target numlu_gen runs it, the core compiles
+# numlu_gen_CORE and the backend numlu_gen_BACKEND.
 include(tools/gen_kernels.cmake)
 numlu_gen_kernels(numlu_gen "${PROJECT_BINARY_DIR}/gen"
   "${PROJECT_SOURCE_DIR}/tools/kernels.lua")

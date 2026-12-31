@@ -6,8 +6,8 @@
 */
 
 /*
-** bemkl.h - MKL in the backend (task be-base; design sections 2, 10 and
-** 14, #68, #164, #225, #228, #232, #245; G34, G64)
+** bemkl.h - MKL in the backend (tasks be-base and gen-math; design sections
+** 2, 10 and 14, #68, #164, #225, #228, #232, #245; G34, G64)
 **
 ** Only sources of the backend include this header: it brings mkl.h, which
 ** only numlu::layer_backend can find (the binding includes bebase.h). It
@@ -28,6 +28,9 @@
 **     vmdExp((MKL_INT)n, (const double *)p[1], (double *)p[0],
 **            BE_VML_MODE);
 **   }
+**
+** The elementwise functions have theirs from the generator (nlgen_vml.c,
+** tables in bevml.h, #270).
 **
 ** Scalars come through ctx (vmdPowx). Never an I variant (vmdExpI): they
 ** are slower than the buffer and the complex ones give other bits, the

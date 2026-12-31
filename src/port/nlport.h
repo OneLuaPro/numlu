@@ -87,6 +87,11 @@ _Static_assert(sizeof(size_t) == 8 && sizeof(void *) == 8,
    only outside strict C11, so numlu never uses it (G37) */
 #define NL_PI 3.141592653589793238462643383279502884
 
+/* log2(e), the double nearest to it (0x3FF71547652B82FE): the complex
+   log2 multiplies both parts of the natural logarithm by it, as NumPy
+   does (#184) */
+#define NL_LOG2E 1.442695040888963407359924681001892137
+
 /* ---- Atomics (design #45, #236) -----------------------------------------
 ** The C11 atomics of <stdatomic.h> on every platform, sequentially
 ** consistent; icx brings them on Windows too. Process-wide counters and

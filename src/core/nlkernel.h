@@ -7,10 +7,12 @@
 
 /*
 ** nlkernel.h - the tables of the generated kernels and the contexts they
-** take (task gen-base; design sections 7, 9 and 14, #229, #241, #242)
+** take (tasks gen-base and gen-math; design sections 7, 9 and 14, #229,
+** #241, #242, #270)
 **
 ** tools/gen_kernels.lua writes the kernels from tools/kernels.lua into
-** the build directory (nlgen_*.c, part of numlu::core); this header is
+** the build directory (nlgen_*.c, part of numlu::core; those that call
+** VML belong to numlu::backend, bevml.h); this header is
 ** the contract between them and their callers. Every kernel is a run
 ** function of nl_iterRuns (nliter.h): it gets its context, the n
 ** elements of one inner run, the address p[op] of the run's first element
@@ -28,7 +30,9 @@
 ** true and leaves the others.
 **
 ** Every result is exact in the sense of design section 16, first tier:
-** the same bits with every compiler and processor, NaN only as some NaN.
+** the same bits with every compiler and processor, NaN only as some NaN;
+** except where |z| of a complex value enters (abs, sign, isclose), which
+** is the C library's hypot (nlcomplex.h).
 */
 
 #ifndef NLKERNEL_H
@@ -125,7 +129,148 @@ typedef struct nl_CloseCtx {
    both NaN if equalNan. */
 extern const nl_IterRunFn nl_kernIsclose[NL_NDTYPES][NL_NDTYPES];
 
-/* The number of kernels in the tables, as the generator counted them */
+/* ---- Elementwise functions (gen-math) ------------------------------------
+** The functions of design section 9 with the result types of the API
+** catalog, section 21. Each has a code; two tables per number of inputs
+** answer what a caller asks, in this order:
+**   nl_kern...Result  the dtype of the result, NL_NOTYPE where the
+**                     catalog refuses the dtypes (the caller raises the
+**                     error)
+**   nl_kern...        the kernel of numlu's own, a run function; NULL if
+**                     the function goes through VML there: then the block
+**                     function is in the table of the same form in
+**                     bevml.h (design section 9, computation path)
+** So sqrt is an own kernel for real input and VML for complex128. The
+** computation is done in the dtype the operands promote to, float64 at
+** least where the function leads out of the integers; p[0] has the dtype
+** of the result ({out} and in place with another dtype convert behind
+** the kernel). In place p[0] may be an input. The operations themselves
+** are the functions of nlmath.h and nlcomplex.h. */
+
+/* One input (math-arith, math-own, math-vml, math-vml-complex) */
+#define NL_UN_NEG       0
+#define NL_UN_ABS       1
+#define NL_UN_SQUARE    2         /* pow(A, 2): x * x, in float64 for bool
+                                     and int64 */
+#define NL_UN_SQRT      3
+#define NL_UN_EXP       4
+#define NL_UN_LOG       5
+#define NL_UN_LOG10     6
+#define NL_UN_LOG2      7
+#define NL_UN_SIN       8
+#define NL_UN_COS       9
+#define NL_UN_TAN      10
+#define NL_UN_ASIN     11
+#define NL_UN_ACOS     12
+#define NL_UN_ATAN     13
+#define NL_UN_SINH     14
+#define NL_UN_COSH     15
+#define NL_UN_TANH     16
+#define NL_UN_ASINH    17
+#define NL_UN_ACOSH    18
+#define NL_UN_ATANH    19
+#define NL_UN_ERF      20
+#define NL_UN_ERFC     21
+#define NL_UN_FLOOR    22         /* the rounding functions copy integers */
+#define NL_UN_CEIL     23
+#define NL_UN_ROUND    24         /* halves away from zero */
+#define NL_UN_RINT     25         /* halves to even */
+#define NL_UN_TRUNC    26
+#define NL_UN_SIGN     27
+#define NL_UN_ANGLE    28
+#define NL_UN_LOGICAL_NOT 29      /* bool only */
+#define NL_UN_ISNAN    30         /* the last three: every dtype */
+#define NL_UN_ISINF    31
+#define NL_UN_ISFINITE 32
+#define NL_NUNARY      33
+
+/* Two inputs (math-arith, math-own, math-vml, math-compare) */
+#define NL_BIN_ADD      0
+#define NL_BIN_SUB      1
+#define NL_BIN_MUL      2
+#define NL_BIN_DIV      3
+#define NL_BIN_FLOORDIV 4         /* int64: check the divisor first */
+#define NL_BIN_MOD      5         /* (nl_kernZero) */
+#define NL_BIN_POW      6         /* a scalar exponent: be_vmlPowx */
+#define NL_BIN_HYPOT    7
+#define NL_BIN_ATAN2    8
+#define NL_BIN_MINIMUM  9
+#define NL_BIN_MAXIMUM 10
+#define NL_BIN_LOGICAL_AND 11     /* these three: bool only */
+#define NL_BIN_LOGICAL_OR  12
+#define NL_BIN_LOGICAL_XOR 13
+#define NL_BIN_EQ      14
+#define NL_BIN_NE      15
+#define NL_BIN_LT      16
+#define NL_BIN_LE      17
+#define NL_BIN_GT      18
+#define NL_BIN_GE      19
+#define NL_NBINARY     20
+
+/* [function][dtype]: p[0] the result, p[1] the input; ctx is not used */
+extern const signed char nl_kernUnaryResult[NL_NUNARY][NL_NDTYPES];
+extern const nl_IterRunFn nl_kernUnary[NL_NUNARY][NL_NDTYPES];
+
+/* [function][dtype of a][dtype of b]: p[0] the result, p[1] a, p[2] b;
+   ctx is not used. The result table answers for two arrays.
+   The comparisons hold more kernels than it allows, for an array of a
+   storage type against a Lua scalar (catalog section 21): an integer
+   storage type against int64 and float64 (both exact), and lt, le, gt,
+   ge of float32 against a scalar rounded to float32. The scalar is b;
+   the caller turns the comparison round if it stands on the left. */
+extern const signed char
+  nl_kernBinaryResult[NL_NBINARY][NL_NDTYPES][NL_NDTYPES];
+extern const nl_IterRunFn
+  nl_kernBinary[NL_NBINARY][NL_NDTYPES][NL_NDTYPES];
+
+/* clip, [dtype of A][dtype of lo and hi]: p[0] the result in the dtype
+   the two promote to (int64 for two bool), p[1] A, p[2] lo, p[3] hi:
+   the smaller of hi and the larger of A and lo, so hi wins where lo > hi,
+   and a NaN anywhere gives NaN (NumPy). Real computing and helper
+   types; NULL elsewhere */
+extern const nl_IterRunFn nl_kernClip[NL_NDTYPES][NL_NDTYPES];
+
+/* where(M, X, Y), [dtype of X][dtype of Y]: p[0] the result in the dtype
+   of nl_dtypePromote, p[1] the mask M, p[2] X, p[3] Y. The pairs that
+   nl_dtypePromote takes, a storage type with itself included; NULL
+   elsewhere */
+extern const nl_IterRunFn nl_kernWhere[NL_NDTYPES][NL_NDTYPES];
+
+/* The context of the search for a zero divisor: bad starts NULL; the
+   first element that is 0 sets it to its address, and every later call
+   returns at once */
+typedef struct nl_ZeroCtx {
+  const char *bad;
+} nl_ZeroCtx;
+
+/* [dtype]: bool and int64, the dtypes whose // and % compute in int64.
+   p[0] the divisor, only read: the walk is made with NL_ITER_NOWRITE and
+   the divisor as operand 0, before anything is computed (design section
+   7), so that nothing is half written when the caller raises the error.
+   floordiv and mod give 0 for a divisor 0 and never trap. */
+extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
+
+/* Lua scalars: the iterator walks arrays only, so a scalar reaches a
+   kernel as an operand of stride 0, which the kernels compute as fast as
+   a contiguous one. nl_kernScalar is the run function for that: it calls
+   run(ctx, ...) with the operands of the walk in their order and the
+   scalars put between them. value[k] is the address of the scalar that
+   is input k + 1 of the kernel (of the dtype the kernel was looked up
+   with), or NULL if that input is the next array of the walk; nin counts
+   the inputs of the kernel (1 ... NL_ITER_MAXIN). */
+typedef struct nl_ScalarCtx {
+  nl_IterRunFn run;
+  void *ctx;
+  int nin;
+  const void *value[NL_ITER_MAXIN];
+} nl_ScalarCtx;
+
+/* ctx is an nl_ScalarCtx (borrows it and the values) */
+void nl_kernScalar(void *ctx, int64_t n, char *const p[],
+                   const int64_t s[]);
+
+/* The number of kernels in the tables of this header, as the generator
+   counted them */
 extern const int nl_kernCount;
 
 #endif /* NLKERNEL_H */

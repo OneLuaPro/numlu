@@ -12,9 +12,13 @@
 # dependency, and the binding sources see neither mkl.h nor MKL_ILP64;
 # position-independent for numlu.so on Linux. It builds on the core (the
 # iterator, the status codes, the complex structs), which brings the
-# portability layer (the once function and the thread-exit hook).
-add_library(numlu_backend STATIC bebase.c bebase.h bemkl.h)
+# portability layer (the once function and the thread-exit hook). The
+# block functions that call VML come from the kernel generator
+# (numlu_gen_BACKEND, tables in bevml.h; gen-math, #270).
+add_library(numlu_backend STATIC bebase.c bebase.h bemkl.h bevml.c bevml.h
+  bevmlgen.h ${numlu_gen_BACKEND})
 add_library(numlu::backend ALIAS numlu_backend)
+add_dependencies(numlu_backend numlu_gen)
 target_link_libraries(numlu_backend PRIVATE numlu::layer_backend)
 target_link_libraries(numlu_backend PUBLIC numlu::core)
 set_target_properties(numlu_backend PROPERTIES POSITION_INDEPENDENT_CODE ON)

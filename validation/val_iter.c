@@ -7,19 +7,18 @@
 
 /*
 ** val_iter.c - elementwise functions on strided views through numlu's
-** iterator (tasks val-iter and val-port; design sections 9, 10 and 16,
-** #80, #165, #225, #228, #241, #269): whether VML through be_vmlRun (the
-** blocks and buffers of nl_iterBlocks) and own kernels through nl_iterRuns
-** give, bit for bit, what one call on contiguous copies of the same
-** values gives. A C program like those of test/c, because the iterator
-** belongs to the core, which is tested without Lua. test_core_iter tests
-** the walk itself with integers; here the results depend on how MKL and
-** the compiler's vector code treat length, alignment and remainder of a
-** block.
+** iterator (tasks val-iter, val-port and gen-math; design sections 9, 10 and
+** 16, #80, #165, #225, #228, #241, #269, #270): whether VML through be_vmlRun
+** (the blocks and buffers of nl_iterBlocks) and own kernels through
+** nl_iterRuns give, bit for bit, what one call on contiguous copies of the
+** same values gives. A C program like those of test/c, because the iterator
+** belongs to the core, which is tested without Lua. test_core_iter tests the
+** walk itself with integers; here the results depend on how MKL and the
+** compiler's vector code treat length, alignment and remainder of a block.
 **
-** The own kernels are those of this file (with the complex formulas of
-** nlcomplex.h) until the generator writes numlu's; each has a loop of its
-** own for contiguous runs, as the generated ones do.
+** The functions are numlu's: the kernels and VML block functions that the
+** generator writes (gen-math, #270). The hashes of the exact results are
+** those that phase 0 measured with kernels written by hand.
 **
 ** Every operand is a view into a region filled with a filler value; a
 ** call must change exactly the elements it writes (the whole region is
@@ -40,8 +39,9 @@
 #endif
 
 #include "bebase.h"
-#include "bemkl.h"
+#include "bevml.h"
 #include "nliter.h"
+#include "nlkernel.h"
 #include "nltest.h"
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -82,102 +82,15 @@ static double now(void) {
 #endif
 }
 
-/* ---- Own kernels -------------------------------------------------------- */
+/* ---- The functions ------------------------------------------------------- */
 
-#define D(p) (*(double *)(p))
-#define Z(p) (*(nl_Complex *)(p))
-
-/* A kernel of nl_iterRuns with two inputs or one; TR and T are the C types
-   of the output and the inputs, EXPR uses a and b */
-#define KERNEL2(name, TR, T, EXPR)                                      \
-  static void name(void *ctx, int64_t n, char *const p[],               \
-                   const int64_t s[]) {                                 \
-    int64_t i;                                                          \
-    (void)ctx;                                                          \
-    if (s[0] == (int64_t)sizeof(TR) && s[1] == (int64_t)sizeof(T)       \
-        && s[2] == (int64_t)sizeof(T)) {                                \
-      for (i = 0; i < n; i++) {                                         \
-        T a = ((const T *)p[1])[i], b = ((const T *)p[2])[i];           \
-        ((TR *)p[0])[i] = EXPR;                                         \
-      }                                                                 \
-    } else {                                                            \
-      for (i = 0; i < n; i++) {                                         \
-        T a = *(const T *)(p[1] + i * s[1]);                            \
-        T b = *(const T *)(p[2] + i * s[2]);                            \
-        *(TR *)(p[0] + i * s[0]) = EXPR;                                \
-      }                                                                 \
-    }                                                                   \
-  }
-
-#define KERNEL1(name, TR, T, EXPR)                                      \
-  static void name(void *ctx, int64_t n, char *const p[],               \
-                   const int64_t s[]) {                                 \
-    int64_t i;                                                          \
-    (void)ctx;                                                          \
-    if (s[0] == (int64_t)sizeof(TR) && s[1] == (int64_t)sizeof(T)) {    \
-      for (i = 0; i < n; i++) {                                         \
-        T a = ((const T *)p[1])[i];                                     \
-        ((TR *)p[0])[i] = EXPR;                                         \
-      }                                                                 \
-    } else {                                                            \
-      for (i = 0; i < n; i++) {                                         \
-        T a = *(const T *)(p[1] + i * s[1]);                            \
-        *(TR *)(p[0] + i * s[0]) = EXPR;                                \
-      }                                                                 \
-    }                                                                   \
-  }
-
-KERNEL2(kAdd, double, double, a + b)
-KERNEL2(kDiv, double, double, a / b)
-KERNEL1(kSqrt, double, double, sqrt(a))
-KERNEL2(kZmul, nl_Complex, nl_Complex, nl_cmul(a, b))
-KERNEL2(kZdiv, nl_Complex, nl_Complex, nl_cdiv(a, b))
-KERNEL1(kZabs, double, nl_Complex, nl_cabs(a))
-
-/* ---- VML ---------------------------------------------------------------- */
-
-/* Block functions as bemkl.h describes them */
-#define VML_D1(f)                                                       \
-  static void b_##f(void *ctx, int64_t n, char *const p[]) {            \
-    (void)ctx;                                                          \
-    f((MKL_INT)n, (const double *)p[1], (double *)p[0], BE_VML_MODE);   \
-  }
-#define VML_D2(f)                                                       \
-  static void b_##f(void *ctx, int64_t n, char *const p[]) {            \
-    (void)ctx;                                                          \
-    f((MKL_INT)n, (const double *)p[1], (const double *)p[2],           \
-      (double *)p[0], BE_VML_MODE);                                     \
-  }
-#define VML_Z1(f)                                                       \
-  static void b_##f(void *ctx, int64_t n, char *const p[]) {            \
-    (void)ctx;                                                          \
-    f((MKL_INT)n, (const MKL_Complex16 *)p[1], (MKL_Complex16 *)p[0],   \
-      BE_VML_MODE);                                                     \
-  }
-
-VML_D1(vmdExp)
-VML_D1(vmdLn)
-VML_D1(vmdLog10)
-VML_D1(vmdSin)
-VML_D1(vmdCos)
-VML_D1(vmdTanh)
-VML_D1(vmdAtan)
-VML_D1(vmdErf)
-VML_D1(vmdCbrt)
-VML_D2(vmdPow)
-VML_D2(vmdAtan2)
-VML_Z1(vmzExp)
-VML_Z1(vmzLn)
-VML_Z1(vmzSqrt)
-VML_Z1(vmzSin)
-
-/* A function: a kernel (run) or a VML block function (block), its inputs,
-   its dtypes and the range of its random arguments (blo, bhi: of the
-   second input) */
+/* A function: its entry in the tables of nlkernel.h (run) or bevml.h
+   (block), its inputs, its dtypes and the range of its random arguments
+   (blo, bhi: of the second input) */
 typedef struct Fun {
   const char *name;
-  nl_IterRunFn run;
-  nl_IterBlockFn block;
+  const nl_IterRunFn *run;
+  const nl_IterBlockFn *block;
   int nin, tout, tin;
   double lo, hi, blo, bhi;
   uint64_t hash;                /* of the results in testHash; 0: any */
@@ -186,31 +99,36 @@ typedef struct Fun {
 #define F8 NL_FLOAT64
 #define C16 NL_COMPLEX128
 
+#define OWN1(f, d) &nl_kernUnary[NL_UN_##f][d], NULL
+#define OWN2(f, d) &nl_kernBinary[NL_BIN_##f][d][d], NULL
+#define VML1(f, d) NULL, &be_vmlUnary[NL_UN_##f][d]
+#define VML2(f, d) NULL, &be_vmlBinary[NL_BIN_##f][d][d]
+
 static const Fun FUNS[] = {
-  {"add", kAdd, NULL, 2, F8, F8, -100, 100, -100, 100,
+  {"add", OWN2(ADD, F8), 2, F8, F8, -100, 100, -100, 100,
    0x54fdb6673a512041u},
-  {"div", kDiv, NULL, 2, F8, F8, 0.5, 100, 0.5, 100, 0x8d17b596628ff83du},
-  {"sqrt", kSqrt, NULL, 1, F8, F8, 0, 1000, 0, 0, 0x7c0278f5f8c46dc2u},
-  {"zmul", kZmul, NULL, 2, C16, C16, -100, 100, -100, 100,
+  {"div", OWN2(DIV, F8), 2, F8, F8, 0.5, 100, 0.5, 100, 0x8d17b596628ff83du},
+  {"sqrt", OWN1(SQRT, F8), 1, F8, F8, 0, 1000, 0, 0, 0x7c0278f5f8c46dc2u},
+  {"zmul", OWN2(MUL, C16), 2, C16, C16, -100, 100, -100, 100,
    0xac581c3682fc88b2u},
-  {"zdiv", kZdiv, NULL, 2, C16, C16, -100, 100, -100, 100,
+  {"zdiv", OWN2(DIV, C16), 2, C16, C16, -100, 100, -100, 100,
    0xccefb1dd63d052bfu},
-  {"zabs", kZabs, NULL, 1, F8, C16, -100, 100, 0, 0, 0},
-  {"vmdExp", NULL, b_vmdExp, 1, F8, F8, -20, 20, 0, 0, 0},
-  {"vmdLn", NULL, b_vmdLn, 1, F8, F8, 0.001, 1000, 0, 0, 0},
-  {"vmdLog10", NULL, b_vmdLog10, 1, F8, F8, 0.001, 1000, 0, 0, 0},
-  {"vmdSin", NULL, b_vmdSin, 1, F8, F8, -100, 100, 0, 0, 0},
-  {"vmdCos", NULL, b_vmdCos, 1, F8, F8, -100, 100, 0, 0, 0},
-  {"vmdTanh", NULL, b_vmdTanh, 1, F8, F8, -10, 10, 0, 0, 0},
-  {"vmdAtan", NULL, b_vmdAtan, 1, F8, F8, -100, 100, 0, 0, 0},
-  {"vmdErf", NULL, b_vmdErf, 1, F8, F8, -5, 5, 0, 0, 0},
-  {"vmdCbrt", NULL, b_vmdCbrt, 1, F8, F8, -1000, 1000, 0, 0, 0},
-  {"vmdPow", NULL, b_vmdPow, 2, F8, F8, 0.1, 10, -5, 5, 0},
-  {"vmdAtan2", NULL, b_vmdAtan2, 2, F8, F8, -10, 10, -10, 10, 0},
-  {"vmzExp", NULL, b_vmzExp, 1, C16, C16, -20, 20, 0, 0, 0},
-  {"vmzLn", NULL, b_vmzLn, 1, C16, C16, -100, 100, 0, 0, 0},
-  {"vmzSqrt", NULL, b_vmzSqrt, 1, C16, C16, -100, 100, 0, 0, 0},
-  {"vmzSin", NULL, b_vmzSin, 1, C16, C16, -10, 10, 0, 0, 0},
+  {"zabs", OWN1(ABS, C16), 1, F8, C16, -100, 100, 0, 0, 0},
+  {"vmdExp", VML1(EXP, F8), 1, F8, F8, -20, 20, 0, 0, 0},
+  {"vmdLn", VML1(LOG, F8), 1, F8, F8, 0.001, 1000, 0, 0, 0},
+  {"vmdLog10", VML1(LOG10, F8), 1, F8, F8, 0.001, 1000, 0, 0, 0},
+  {"vmdSin", VML1(SIN, F8), 1, F8, F8, -100, 100, 0, 0, 0},
+  {"vmdCos", VML1(COS, F8), 1, F8, F8, -100, 100, 0, 0, 0},
+  {"vmdTanh", VML1(TANH, F8), 1, F8, F8, -10, 10, 0, 0, 0},
+  {"vmdAtan", VML1(ATAN, F8), 1, F8, F8, -100, 100, 0, 0, 0},
+  {"vmdErf", VML1(ERF, F8), 1, F8, F8, -5, 5, 0, 0, 0},
+  {"vmdErfc", VML1(ERFC, F8), 1, F8, F8, -5, 5, 0, 0, 0},
+  {"vmdPow", VML2(POW, F8), 2, F8, F8, 0.1, 10, -5, 5, 0},
+  {"vmdAtan2", VML2(ATAN2, F8), 2, F8, F8, -10, 10, -10, 10, 0},
+  {"vmzExp", VML1(EXP, C16), 1, C16, C16, -20, 20, 0, 0, 0},
+  {"vmzLn", VML1(LOG, C16), 1, C16, C16, -100, 100, 0, 0, 0},
+  {"vmzSqrt", VML1(SQRT, C16), 1, C16, C16, -100, 100, 0, 0, 0},
+  {"vmzSin", VML1(SIN, C16), 1, C16, C16, -10, 10, 0, 0, 0},
 };
 
 /* Runs f through the iterator; returns the status */
@@ -221,9 +139,9 @@ static int runFun(const Fun *f, const nl_Array *out,
                            f->block != NULL ? NL_ITER_BLOCKS : 0u, NULL);
   if (status == NL_OK) {
     if (f->block != NULL)
-      status = be_vmlRun(&it, f->block, NULL);
+      status = be_vmlRun(&it, *f->block, NULL);
     else
-      nl_iterRuns(&it, f->run, NULL);
+      nl_iterRuns(&it, *f->run, NULL);
   }
   nl_iterFree(&it);
   return status;
@@ -367,9 +285,9 @@ static void reference(const Fun *f, const Call *c, char *r) {
     gather(c->in[k], c->out, p[k + 1]);
   }
   if (n > 0 && f->block != NULL)
-    f->block(NULL, n, p);
+    (*f->block)(NULL, n, p);
   else if (n > 0)
-    f->run(NULL, n, p, strides);
+    (*f->run)(NULL, n, p, strides);
   for (k = 0; k < f->nin; k++)
     free(p[k + 1]);
 }

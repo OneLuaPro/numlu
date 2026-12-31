@@ -100,4 +100,33 @@ static inline double nl_cabs(nl_Complex z) {
   return hypot(z.re, z.im);
 }
 
+/* isnan, isinf and isfinite of math.h for the kernels, 0 or 1. Written as
+   comparisons, because icx vectorizes no loop with the macros isnan and
+   isinf (measured: 4 to 10 times slower, #270) */
+static inline int nl_isnan(double x) {
+  return x != x;
+}
+
+static inline int nl_isinf(double x) {
+  return fabs(x) == INFINITY;
+}
+
+static inline int nl_isfinite(double x) {
+  return fabs(x) < INFINITY;
+}
+
+/* A complex value is NaN or infinite if one of its parts is, and finite
+   if both are (as in NumPy); each returns 0 or 1 */
+static inline int nl_cisnan(nl_Complex z) {
+  return nl_isnan(z.re) | nl_isnan(z.im);
+}
+
+static inline int nl_cisinf(nl_Complex z) {
+  return nl_isinf(z.re) | nl_isinf(z.im);
+}
+
+static inline int nl_cisfinite(nl_Complex z) {
+  return nl_isfinite(z.re) & nl_isfinite(z.im);
+}
+
 #endif /* NLCOMPLEX_H */

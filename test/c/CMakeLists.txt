@@ -192,6 +192,13 @@ set_property(TEST test_core_iter APPEND PROPERTY ENVIRONMENT
 numlu_c_test(test_core_kernel SOURCES test_core_kernel.c
   LIBS numlu::layer_core numlu::core)
 
+# The elementwise functions numlu computes itself (gen-math): the result
+# dtypes against section 21 of the API catalog, every kernel on all pairs
+# of the edge values against references written another way, in every
+# layout, the exact results as one hash, and scalars through the iterator
+numlu_c_test(test_core_math SOURCES test_core_math.c
+  LIBS numlu::layer_core numlu::core)
+
 # The core as a whole in a module built like numlu.so (test-linux-core):
 # its one NL_EXPORT function walks the core, nothing of the core or of the
 # portability layer is visible; on Linux -z nodelete keeps it loaded, and
@@ -254,6 +261,13 @@ set_tests_properties(test_backend_xerbla_default PROPERTIES
   PASS_REGULAR_EXPRESSION
   "${NUMLU_MKL_XERBLA_RE} DGESV.*nltest: [0-9]+ checks passed")
 
+# The generated VML block functions (gen-math): with the own kernels they
+# answer every pair of dtypes of the API catalog exactly once, give what
+# one direct VML call gives in every layout and in place, and match the C
+# library and NumPy
+numlu_c_test(test_backend_vml SOURCES test_backend_vml.c
+  LIBS numlu::layer_backend numlu::backend Threads::Threads)
+
 # The backend in a module built like numlu.so (G56): bemod.c on the
 # binding layer, which sees no MKL, the backend and the backend half
 # bemodbe.c as static libraries; one NL_EXPORT function, nothing of the
@@ -278,7 +292,8 @@ if(NOT WIN32)
     TIMEOUT 120)
 endif()
 
-# bebase.h stands alone without MKL's include path, as the binding sees it
+# bebase.h and bevml.h stand alone without MKL's include path, as the
+# binding sees them
 if(NUMLU_MSVC_SYNTAX)
   set(NUMLU_SYNTAX_BACKEND "/I${NUMLU_INC_BACKEND}")
 else()

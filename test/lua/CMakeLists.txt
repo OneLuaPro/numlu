@@ -19,9 +19,9 @@
 # tests of test/smoke), so that only these are found. busted runs with
 # the Lua of the install prefix, where lcomplex and lanes are installed
 # (bind-lcomplex, #247).
-# Besides: luacheck over every Lua file of the repository, the check of
-# the reference data in test/data and of the installation, and nm on
-# numlu.so.
+# Besides: luacheck over every Lua file of the repository, the checks of
+# the kernel generator, of the reference data in test/data and of the
+# installation, and nm on numlu.so.
 
 # numlu_busted_test(<name> <spec> <cmod> <lmod>): busted runs <spec> (a
 # spec file, or the directory test/lua for the main suite) against the
@@ -212,6 +212,18 @@ add_test(NAME test_luacheck
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 set_tests_properties(test_luacheck PROPERTIES LABELS lua TIMEOUT 120
   ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
+
+# The kernel generator (gen-math, #270): the table of the repository gives
+# the files the CMake rule lists, a doc text reaches nlgen_doc.c, and
+# every error names its line and writes nothing. In one process of the
+# Lua that runs the generator in the build; nothing is written to disk.
+set(files ${numlu_gen_CORE} ${numlu_gen_BACKEND} ${numlu_gen_DOC})
+list(TRANSFORM files REPLACE "^.*/" "")
+add_test(NAME test_generator
+  COMMAND "${LUA_EXECUTABLE}" -E
+    "${CMAKE_CURRENT_SOURCE_DIR}/check_generator.lua"
+    "${PROJECT_SOURCE_DIR}/tools" ${files})
+set_tests_properties(test_generator PROPERTIES LABELS lua TIMEOUT 120)
 
 # The reference data in test/data against their manifest (#249)
 add_test(NAME test_reference_data

@@ -17,6 +17,7 @@
 #include "nldtype.h"
 #include "nliter.h"
 #include "nlkernel.h"
+#include "nlmath.h"
 #include "nlstatus.h"
 
 int coreHeaderAlone(void);
@@ -33,5 +34,7 @@ int coreHeaderAlone(void) {
          && f.liveBuffers >= 0 && NL_OK == 0
          && sizeof(nl_Iter) > sizeof(nl_IterPlan) && NL_EBROADCAST == 4
          && NL_ITER_NOWRITE == 2 && sizeof(nl_ConvCtx) > 0
-         && nl_kernConvert[NL_BOOL][NL_BOOL] != NULL;
+         && nl_kernConvert[NL_BOOL][NL_BOOL] != NULL
+         && nl_kernUnaryResult[NL_UN_NEG][NL_BOOL] == NL_INT64
+         && nl_imod(-7, 2) == 1;
 }
