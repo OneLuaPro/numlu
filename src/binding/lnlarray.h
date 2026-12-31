@@ -8,10 +8,10 @@
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, the checks of two operands, and Lua values as elements
-** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear and
-** api-compare; design sections 5 to 9, #17, #64, #92, #98, #164, #192,
-** #196, #200, #202, #205, #217, #222, #252, #253, #254, #258, #259,
-** #260; G82, G83, G84, G88, G89, G90)
+** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear,
+** api-compare and api-write; design sections 5 to 9, #17, #64, #92, #98,
+** #164, #192, #196, #200, #202, #205, #217, #222, #252, #253, #254, #258,
+** #259, #260, #261; G82, G83, G84, G88, G89, G90, G91)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -23,8 +23,9 @@
 ** reference: the header goes to the state "no buffer", as after
 ** A:free()), __index (A[k] in column order, the fields shape, dtype,
 ** ndim and the methods, which live in the metatable under their names:
-** free, size, and those that are functions of numlu too: allclose,
-** equal, isclose, from later tasks the others), __newindex (A[k] = v;
+** free, size, the writing methods assign, fill and set (lnlwrite.c), and
+** those that are functions of numlu too: allclose, equal, isclose, from
+** later tasks the others), __newindex (A[k] = v;
 ** every other assignment is an error), __pairs (k and A[k] in column
 ** order), __call (A(...), lnlindex.h), __lanesclone and __len (#A, the
 ** number of elements). Element access, size and fields take no reference to the
@@ -125,7 +126,9 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    and "numlu.<name>: argument #arg is an array that has been released
    (A:free(), <close> or its finalizer)" for an array without a
    buffer ("the array has been released ..." with fname NULL, for A(...),
-   whose array is argument 1). Charges a received array to the state
+   whose array is argument 1; for a method, fname "A:assign", argument 1 is
+   "the array" too and the others count from it, as Lua counts them in "bad
+   argument": argument 2 is #1). Charges a received array to the state
    (lnl_callReceived). */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
 
@@ -149,16 +152,47 @@ void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
                         const nl_Array *const in[], int32_t *ndim,
                         int64_t *shape);
 
+/* The dtype of an array that is written into another one (assign; later in
+   place and {out}): the same dtype, or same_kind without a storage type
+   (nl_dtypeSameKind, design section 7, #179). Raises "A:assign: dtype
+   float64 does not go into int64; convert B with B:astype("int64")",
+   "... dtype int16 does not go into float64: a storage type meets only
+   its own dtype; convert B with ..." or "... dtype complex128 does not go
+   into float64; use B:real() or B:abs()"; after it the entry of
+   nl_kernConvert from b to a exists and refuses no element (borrows a, the
+   target, and b, the source). */
+void lnl_checkSameKind(lua_State *L, const char *fname, const nl_Array *a,
+                       const nl_Array *b);
+
+/* The shape of a source that is stretched over a target (design section
+   9; the target itself is never stretched): the same ndim, and on every
+   axis the length of the target or 1. Raises "A:assign: shape 5x4 does
+   not fit into 3x4" or, for another number of axes, the message of
+   lnl_checkBroadcast (borrows a, the target, and b, the source). */
+void lnl_checkStretch(lua_State *L, const char *fname, const nl_Array *a,
+                      const nl_Array *b);
+
+/* If a must not be written, raises "the array is read-only; A:copy()
+   gives one that can be written", with fname ("A:set: ") in front if it
+   is given (G89). Every function that writes into an array of the script
+   calls it before the first write. */
+void lnl_checkWritable(lua_State *L, const char *fname, const nl_Array *a);
+
+/* The methods assign, fill and set in lnlwrite.c, ended by {NULL, NULL};
+   lnl_arrayMeta puts them into the metatable */
+extern const luaL_Reg lnl_writeMethods[];
+
 /* The header of argument 1 of a metamethod or an exempt access: an array
    with a buffer, else an error without a function name ("the array has
    been released ..."). The metatable is reachable through
    numlu.__array_mt, so a script can call a metamethod with anything. */
 nl_Array *lnl_selfArray(lua_State *L);
 
-/* The start of an exempt access (A[k], A[k] = v, A(i, j), #A, a step of
-   pairs(A), A:size(k), the fields) to the array a of lnl_selfArray: an
-   array received from another lane and not charged yet is charged now,
-   and the threshold test runs once, as at the start of every other
+/* The start of an exempt access (A[k], A[k] = v, A(i, j), A:set(i, j, v),
+   #A, a step of pairs(A), A:size(k), the fields) to the array a of
+   lnl_selfArray: an array received from another lane and not charged yet
+   is charged now, and the threshold test runs once, as at the start of
+   every other
    function; the header is then checked again, because the collection may
    have run a finalizer that released the array (design section 6, #202,
    #254). Returns a. */

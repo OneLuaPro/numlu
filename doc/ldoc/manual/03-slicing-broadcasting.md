@@ -6,10 +6,10 @@ shapes combine in elementwise operations.
 
 **Status:** numlu is under development. This page describes numlu as it is
 designed; the reference lists the functions that exist today. `A(...)` with
-indices and slices, `A[k]`, `A[k] = v`, `pairs(A)` and `A:size(k)` work,
-and so do `equal`, `allclose` and `isclose`, the last two with
-broadcasting; `set`, `assign`, `fill` and the other views arrive with later
-tasks.
+indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
+`assign` and `fill` work, and so do `equal`, `allclose` and `isclose`;
+`assign`, `allclose` and `isclose` with broadcasting. The other views and
+the option `{mask = M}` of `assign` and `fill` arrive with later tasks.
 
 ## Memory order
 
@@ -140,10 +140,13 @@ least one axis, because there are no 0-D arrays.
 
 ## Writing
 
-- One element: `A:set(i, j, v)` or `A[k] = v`.
+- One element: `A:set(i, j, v)` or `A[k] = v`; the last argument of `set`
+  is the value.
 - A part: through its view, which shares the memory:
   `A({2, 5}, ":"):assign(B)` copies `B` in (with broadcasting),
-  `A({2, 5}, ":"):fill(0)` sets every element.
+  `A({2, 5}, ":"):fill(0)` sets every element. `assign` stretches axes of
+  length 1 of `B`, never the target; an array goes into `assign`, a single
+  value into `fill`.
 - Every assignment with a string key is an error: `A.shape = {2, 3}` with a
   hint to `reshape`, `A.dtype = "int64"` with a hint to `astype`.
 - An array does not grow: `A[#A + 1] = v` is an error.

@@ -226,22 +226,26 @@ static void checkCount(lua_State *L, const nl_Array *a) {
             given < a->ndim ? " (a whole axis is \":\")" : "");
 }
 
-/* A(i, j): the element, an exempt access (design section 6, #164): no
-   reference, no frame; the element is read into a C variable before
-   anything is pushed (lnl_pushElement). The indices are all checked
-   before the first is multiplied by a stride: on an array without
-   elements one of them raises. */
-static int elementAt(lua_State *L, const nl_Array *a) {
+/* The indices are all checked before the first is multiplied by a stride:
+   on an array without elements one of them raises */
+char *lnl_indexElement(lua_State *L, const char *fname, nl_Array *a) {
   const int64_t *strides = nl_arrayStrides(a);
   int64_t i[NL_MAXDIM], offset = 0;
   int k;
-  checkCount(L, a);
   for (k = 0; k < a->ndim; k++)
-    i[k] = lnl_checkIndex(L, NULL, a, k + 2, k);
+    i[k] = lnl_checkIndex(L, fname, a, k + 2, k);
   for (k = 0; k < a->ndim; k++)
     offset += i[k] * strides[k];                /* fits: inside the
                                                    checked view */
-  lnl_pushElement(L, a->dtype, nl_arrayData(a) + offset);
+  return nl_arrayData(a) + offset;
+}
+
+/* A(i, j): the element, an exempt access (design section 6, #164): no
+   reference, no frame; the element is read into a C variable before
+   anything is pushed (lnl_pushElement) */
+static int elementAt(lua_State *L, nl_Array *a) {
+  checkCount(L, a);
+  lnl_pushElement(L, a->dtype, lnl_indexElement(L, NULL, a));
   return 1;
 }
 

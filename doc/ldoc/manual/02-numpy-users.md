@@ -122,6 +122,12 @@ Carried-over code stops with a message, which names the numlu way.
 <td>slices are tables <code>{start, stop}</code> or
 <code>{start, stop, step}</code>, the stop included; the whole axis is the
 string <code>":"</code></td></tr>
+<tr><td><code>a[i, j] = v</code>, <code>a[1:3, :] = 0</code>,
+<code>a[1:3, :] = b</code></td>
+<td><code>A:set(i + 1, j + 1, v)</code>, <code>A({2, 3}, ":"):fill(0)</code>,
+<code>A({2, 3}, ":"):assign(B)</code></td>
+<td>Lua has no assignment to a call; a slice is written through its
+view</td></tr>
 <tr><td><code>a[2:]</code></td><td><code>x({3, #x})</code></td>
 <td><code>{3}</code> alone is an error with a hint that names the length</td></tr>
 <tr><td><code>a[-1]</code>, <code>a[-k:]</code></td>
@@ -239,6 +245,11 @@ once: numlu has no aliases.
   arithmetic function on them is an error with a hint to `astype`. A
   comparison (`equal`, `allclose`, `isclose`) of two arrays needs the same
   dtype if one of them is a storage type. There is no uint64.
+- **Writing never drops a part of a value**: `assign` of a float64 array
+  into an int64 array and `fill(2.5)` on int64 are errors, where NumPy's
+  `a[:] = b` truncates; a value outside the range of an integer dtype is an
+  error, and Booleans go only into bool arrays, which take nothing else.
+  A bool array may still be assigned to int64, float64 and complex128.
 - **`astype` checks the values**: NaN, Inf and values outside the range of
   an integer target are an error (NumPy wraps or gives undefined values),
   and complex to real is an error with a hint to `real()` or `abs()` (NumPy

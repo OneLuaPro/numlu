@@ -14,6 +14,7 @@
 ** an exempt access without a frame, like A[k] (design section 6, #164).
 ** With a slice {a, b}, {a, b, s} or ":" on at least one axis: a view, made
 ** in an lnl_Call by lnl_newView; an axis with an index is dropped.
+** A:set(i, j, v) (lnlwrite.c) finds its element with the same functions.
 **
 ** The messages name no function, like those of A[k] (#252), but the axis:
 ** "index 4 on axis 2: the axis has length 3".
@@ -38,6 +39,13 @@
    axis 2 is not an integer", with fname as lnl_error takes it. */
 int64_t lnl_checkIndex(lua_State *L, const char *fname, const nl_Array *a,
                        int idx, int axis);
+
+/* The address of the element of a at the indices in the arguments 2 ...
+   ndim + 1, all of them Lua numbers (the caller checked their number and
+   types), each checked by lnl_checkIndex with its messages. Allocates
+   nothing (A(i, j) and A:set(i, j, v) take no reference). The address is
+   inside the memory of a (borrows a). */
+char *lnl_indexElement(lua_State *L, const char *fname, nl_Array *a);
 
 /* __call of the metatable of the arrays */
 int lnl_arrayCall(lua_State *L);

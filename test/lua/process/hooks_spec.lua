@@ -9,7 +9,9 @@
 -- LNL_TEST_HOOKS (src/binding/hooks/), which has the test switch of
 -- nl_alloc as numlu.__testfailalloc(n): the n-th allocation attempt from
 -- now on fails once. A finalizer that sets the switch again while the
--- emergency collection runs makes the retry fail too.
+-- emergency collection runs makes the retry fail too. The finalizers of
+-- that collection also run inside the core call of assign (task
+-- api-write, #107, #261).
 
 require "nlspec"
 local numlu = require "numlu"
@@ -164,4 +166,105 @@ describe("a finalizer of the emergency collection", function()
          assert.matches("numlu.array: t[2] has 1 element, t[1] has 2", msg,
                         1, true)
       end)
+end)
+
+-- assign holds its operands while the copy of a source that shares memory
+-- with the target is allocated, the only allocation inside a core call so
+-- far (task api-write, design section 6, rule (1), #107, #200, #261)
+describe("a finalizer inside assign", function()
+   local refs = numlu.__testrefs
+
+   local function counted(n)
+      local A = numlu.zeros(n)
+      for k = 1, n do
+         A[k] = k
+      end
+      return A
+   end
+
+   local function list(A)
+      local t = {}
+      for k = 1, #A do
+         t[k] = A[k]
+      end
+      return t
+   end
+
+   for _, mode in ipairs{"incremental", "generational"} do
+      it("may release both operands (" .. mode .. ")", function()
+         collectgarbage(mode)
+         local base = numlu.memstats().live_bytes
+         local A = counted(6)
+         local V, W = A({2, 6}), A({1, 5})
+         local held
+         garbage(function()
+            free(V)
+            free(W)
+            held = refs(A)
+         end)
+         failAlloc(1)                    -- the copy of the source
+         V:assign(W)
+         assert.equals(3, held, "A and the two operands of the call")
+         assert.equals(1, refs(A))
+         assert.same({1.0, 1.0, 2.0, 3.0, 4.0, 5.0}, list(A))
+         -- nothing in Lua refers to the memory any more: only the call
+         V, W = A({2, 6}), A({1, 5})
+         local last = {}
+         garbage(function()
+            last[1], last[2], last[3] = free(A), free(V), free(W)
+         end)
+         failAlloc(1)
+         V:assign(W)
+         assert.same({false, false, false}, last)
+         collectgarbage()
+         assert.equals(base, numlu.memstats().live_bytes)
+      end)
+
+      it("may use numlu, also the same arrays (" .. mode .. ")", function()
+         collectgarbage(mode)
+         local A, B = counted(6), counted(70)
+         local ran
+         garbage(function()
+            B({2, 70}):assign(B({1, 69}))    -- a copy inside the copy
+            A:set(6, 60)
+            A({1, 1}):fill(10)
+            ran = A({1, 5}):equal(A({1, 5})) and #numlu.zeros(1000)
+         end)
+         failAlloc(1)
+         A({2, 5}):assign(A({1, 4}))
+         assert.equals(1000, ran)
+         assert.same({10.0, 10.0, 2.0, 3.0, 4.0, 60.0}, list(A))
+         assert.equals(1.0, B[2])
+         assert.equals(69.0, B[70])
+      end)
+   end
+
+   it("cannot help if there is no memory: nothing is written", function()
+      local A = counted(6)
+      local V, W = A({2, 6}), A({1, 5})
+      local base = numlu.memstats()
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("A:assign: not enough memory for a copy of the source, which "
+               .. "shares memory with the target (shape 5 of float64)",
+            function() V:assign(W) end)
+      assert.same({1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, list(A))
+      assert.equals(3, refs(A))
+      assert.equals(base.live_bytes, numlu.memstats().live_bytes)
+      V:assign(W)
+      assert.same({1.0, 1.0, 2.0, 3.0, 4.0, 5.0}, list(A))
+   end)
+
+   it("is not needed for a source with memory of its own", function()
+      local A = counted(4)
+      failAlloc(1)                       -- no allocation meets the switch
+      A:assign(numlu.__testreadonly(A))
+      A({1, 2}):assign(A({3, 4}))
+      A:fill(1)
+      local ran = false
+      garbage(function() ran = true end)
+      local B = numlu.zeros(1)           -- this one does
+      assert.is_true(ran)
+      assert.equals(1, #B)
+   end)
 end)

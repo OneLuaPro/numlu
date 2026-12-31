@@ -14,7 +14,8 @@
 -- of lnl_lanesRefuse. Also what of linear access (task api-linear, #259)
 -- needs lanes or the test copy: the charge by A[k] = v, pairs(A) and
 -- A:size(k), two lanes on one array (numlu.__testrefs counts the
--- references to its buffer) and read-only arrays (numlu.__testreadonly).
+-- references to its buffer) and read-only arrays (numlu.__testreadonly),
+-- and the same of set, assign and fill (task api-write, #261).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -186,6 +187,17 @@ describe("the charge of a received array", function()
       local n = 1000 + 128
       assert.same({charge(1000) + n, n},
                   {charged("return B:isclose(1)", "return B:isclose(B)")})
+   end)
+
+   it("is charged by set, assign and fill", function()
+      assert.same({charge(1000), 0},
+                  {charged("B:set(5, 2)", "B:set(6, 2)")})
+      assert.same({charge(1000), 0}, {charged("B:fill(2)", "B[1] = 3")})
+      assert.same({charge(1000), 0}, {charged("B:assign(B)", "B:fill(1)")})
+      -- as the source; the other array is made in the lane
+      assert.same({2 * charge(1000), charge(1000)},
+                  {charged("nl.zeros(1000):assign(B)",
+                           "nl.zeros(1000):assign(B)")})
    end)
 
    it("is charged when the call reaches it inside a table", function()
@@ -426,6 +438,25 @@ describe("one array in several lanes", function()
       end
       A:free()
    end)
+
+   it("shows what lanes wrote with set, assign and fill", function()
+      local A, B = numlu.zeros(300, 3), numlu.seq(1, 300)
+      local function writer(code)
+         return gen("return function(V, B) for _ = 1, 50 do " .. code
+                       .. " end return true end")
+      end
+      local hs = {
+         writer("V:fill(7)")(A(":", 1)),
+         writer("V:assign(B)")(A(":", 2), B),
+         writer("for i = 1, #V do V:set(i, B(i)) end")(A(":", 3), B),
+      }
+      for _, h in ipairs(hs) do
+         assert.same({n = 2, true, true}, table.pack(h:join()))
+      end
+      assert.is_true(A(":", 1):allclose(7))
+      assert.is_true(A(":", 2):equal(B))
+      assert.is_true(A(":", 3):equal(B))
+   end)
 end)
 
 describe("a read-only array", function()
@@ -452,6 +483,35 @@ describe("a read-only array", function()
       local _, msg = pcall(function() R[0] = 5 end)
       assert.matches("index 0: indices count from 1", msg, 1, true)
    end)
+
+   it("is refused by set, assign and fill, but is a source (#261)",
+      function()
+         local A = numlu.ones(2, 3)
+         local B = numlu.zeros(2, 3)
+         local R = numlu.__testreadonly(A)
+         for name, f in pairs{
+            ["A:set: "] = function() R:set(1, 1, 5) end,
+            ["A:assign: "] = function() R(":", {1, 2}):assign(
+                  B(":", {1, 2})) end,
+            ["A:fill: "] = function() R:fill(5) end,
+         } do
+            local ok, msg = pcall(f)
+            assert.is_false(ok)
+            assert.matches("received_spec%.lua:%d+: A:", msg)
+            assert.equals(name .. refused, msg:sub(-#refused - #name))
+         end
+         -- a wrong index is named before, a wrong value after it
+         local _, msg = pcall(R.set, R, 3, 1, 5)
+         assert.matches("A:set: index 3 on axis 1", msg, 1, true)
+         _, msg = pcall(R.set, R, 1, 1, true)
+         assert.matches(refused, msg, 1, true)
+         assert.is_true(A:allclose(1))
+         local a, b = numlu.__testrefs(A), numlu.__testrefs(B)
+         B:assign(R)
+         assert.is_true(B:equal(A))
+         assert.equals(a, numlu.__testrefs(A), "no reference is left")
+         assert.equals(b, numlu.__testrefs(B), "no reference is left")
+      end)
 
    it("can be compared", function()
       local A = numlu.ones(3)

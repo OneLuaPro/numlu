@@ -9,9 +9,10 @@
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
 ** size, pairs, free and <close>, __lanesclone, views, Lua values as
 ** elements, and the checks of two operands (tasks api-create, bind-gc,
-** bind-lanes, api-index, api-linear and api-compare; see lnlarray.h;
-** A(...) is in lnlindex.c, the methods that are functions of numlu too
-** are in the files of the functions)
+** bind-lanes, api-index, api-linear, api-compare and api-write; see
+** lnlarray.h; A(...) is in lnlindex.c, set, assign and fill are in
+** lnlwrite.c, the methods that are functions of numlu too in the files of
+** the functions)
 */
 
 /***
@@ -72,6 +73,11 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   if (a->buffer == NULL) {
     if (fname == NULL)                          /* A(...) */
       lnl_error(L, NULL, "the array " RELEASED);
+    if (strncmp(fname, "A:", 2) == 0) {         /* a method */
+      if (arg == 1)
+        lnl_error(L, fname, "the array " RELEASED);
+      arg--;
+    }
     lnl_error(L, fname, "argument #%d is an array that " RELEASED, arg);
   }
   lnl_callReceived(L, a);                       /* an array inside a
@@ -149,16 +155,10 @@ int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
                    nl_dtype(nl_dtypeOfKind(kind))->name);
 }
 
-void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
-                        const nl_Array *const in[], int32_t *ndim,
-                        int64_t *shape) {
-  const nl_Array *a = in[0], *b = in[n - 1];
-  if (nl_iterBroadcastShape(n, in, ndim, shape) == NL_OK)
-    return;
-  if (a->ndim == b->ndim)
-    lnl_error(L, fname, "shapes %s and %s not broadcastable",
-              lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
-              lnl_pushShape(L, b->ndim, nl_arrayShape(b)));
+/* The numbers of axes of a and b differ: broadcasting is strict (design
+   section 9) */
+static void ndimDiffers(lua_State *L, const char *fname, const nl_Array *a,
+                        const nl_Array *b) {
   if (a->ndim + b->ndim == 3)                   /* a matrix and a vector */
     lnl_error(L, fname, "ndim %d and %d differ; use v:expand(1) for a row "
               "or v:expand(2) for a column", (int)a->ndim, (int)b->ndim);
@@ -166,6 +166,56 @@ void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
             "A:expand(k) adds an axis of length 1", (int)a->ndim,
             (int)b->ndim, lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
             lnl_pushShape(L, b->ndim, nl_arrayShape(b)));
+}
+
+void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
+                        const nl_Array *const in[], int32_t *ndim,
+                        int64_t *shape) {
+  const nl_Array *a = in[0], *b = in[n - 1];
+  if (nl_iterBroadcastShape(n, in, ndim, shape) == NL_OK)
+    return;
+  if (a->ndim != b->ndim)
+    ndimDiffers(L, fname, a, b);
+  lnl_error(L, fname, "shapes %s and %s not broadcastable",
+            lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
+            lnl_pushShape(L, b->ndim, nl_arrayShape(b)));
+}
+
+/* ---- Writing into an array ---------------------------------------------- */
+
+void lnl_checkWritable(lua_State *L, const char *fname, const nl_Array *a) {
+  if (nl_arrayReadOnly(a))
+    lnl_error(L, fname, "the array is read-only; A:copy() gives one that can "
+              "be written");
+}
+
+void lnl_checkSameKind(lua_State *L, const char *fname, const nl_Array *a,
+                       const nl_Array *b) {
+  const nl_DType *to = nl_dtype(a->dtype), *from = nl_dtype(b->dtype);
+  int storage;
+  if (nl_dtypeSameKind(from->code, to->code))
+    return;
+  if (from->kind == NL_KIND_COMPLEX && to->kind != NL_KIND_COMPLEX)
+    lnl_error(L, fname, "dtype %s does not go into %s; use B:real() or "
+              "B:abs()", from->name, to->name); /* astype refuses it too */
+  storage = from->cls == NL_CLASS_STORAGE || to->cls == NL_CLASS_STORAGE;
+  lnl_error(L, fname, "dtype %s does not go into %s%s; convert B with "
+            "B:astype(\"%s\")", from->name, to->name,
+            storage ? ": a storage type meets only its own dtype" : "",
+            to->name);
+}
+
+void lnl_checkStretch(lua_State *L, const char *fname, const nl_Array *a,
+                      const nl_Array *b) {
+  const int64_t *to = nl_arrayShape(a), *from = nl_arrayShape(b);
+  int32_t k;
+  if (a->ndim != b->ndim)
+    ndimDiffers(L, fname, a, b);
+  for (k = 0; k < a->ndim; k++)
+    if (from[k] != to[k] && from[k] != 1)
+      lnl_error(L, fname, "shape %s does not fit into %s",
+                lnl_pushShape(L, b->ndim, from),
+                lnl_pushShape(L, a->ndim, to));
 }
 
 /* ---- Lua values and elements ------------------------------------------- */
@@ -649,9 +699,7 @@ static int m_newindex(lua_State *L) {
     return notAssignable(L);
   a = lnl_exemptArray(L, a);
   k = checkLinear(L, a);
-  if ((a->flags & NL_ARRAY_READONLY) != 0)
-    return lnl_error(L, NULL, "the array is read-only; A:copy() gives one "
-                     "that can be written");
+  lnl_checkWritable(L, NULL, a);
   code = lnl_toElement(L, 3, a->dtype, elementAddress(a, k));
   if (code != LNL_ELEM_OK)
     return lnl_elementError(L, NULL, code, 3, a->dtype,
@@ -720,6 +768,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   mt = lua_absindex(L, mt);
   lua_pushvalue(L, mt);
   luaL_setfuncs(L, metas, 0);
+  luaL_setfuncs(L, lnl_writeMethods, 0);
   luaL_setfuncs(L, lnl_compareFuncs, 0);        /* the same functions as
                                                    numlu.equal ... */
   lua_pop(L, 1);
@@ -839,6 +888,66 @@ NumPy: `a.shape[k - 1]`, `a.size` · Fortran: `size(A, k)`, `size(A)`
 `A.ndim`
 @usage local A = numlu.zeros(2, 3)
 print(A:size(1), A:size(2), A:size()) --> 2  3  6
+*/
+
+/***
+Writes one element at one index per axis.
+`A:set(i, j, …, v)` is `A[k] = v` with an index for every axis in place
+of the linear one: the value is converted by the same rule, the indices
+count from 1 as in `A(i, j)`, and an error leaves the array as it was. A
+slice is written through its view, with `assign` or `fill`.
+NumPy: `a[i - 1, j - 1] = v` · Fortran: `A(i, j) = v`
+@function array:set
+@param ... one integer per axis, then the value: a number, a Boolean (only
+into a bool array, which takes nothing else) or an lcomplex value (only
+into a complex array)
+@raise an `error()` for another number of arguments, an index outside
+`1 … n`, a value the dtype cannot hold and a read-only array
+@usage local A = numlu.zeros(2, 3)
+A:set(2, 3, 7)      -- row 2, column 3
+print(A(2, 3))      --> 7.0
+*/
+
+/***
+Copies the elements of another array into this one.
+Written for views, which share the memory of their array:
+`A({2, 5}, ":"):assign(B)` replaces the rows 2 to 5 of `A`. `B` has the
+same number of axes; an axis of length 1 is stretched, the target never.
+`B` may share memory with the target: the result is that of reading all
+of `B` first (numlu then works through a temporary copy).
+
+The dtype of `B` is that of the target or of a lower kind (bool, integer,
+float, complex): int64 goes into float64, float64 not into int64. A
+storage type (int8 to uint32, float32, complex64) meets only its own
+dtype. Convert with `B:astype(…)` otherwise. One value for all elements is
+`fill`.
+NumPy: `a[1:5, :] = b` (it casts float to int silently and aligns
+missing axes) · Fortran: `A(2:5, :) = B`
+@function array:assign
+@param B the source, an array (`numlu.array`)
+@raise an `error()` for shapes that do not match, a dtype that does not go
+into the target and a read-only target; the target is then unchanged
+@usage local A = numlu.zeros(3, 4)
+A(2, ":"):assign(numlu.array{1, 2, 3, 4})        -- row 2
+A(":", {3, 4}):assign(numlu.array{{7}, {8}, {9}}) -- columns 3 and 4
+print(A(2, 1), A(3, 4)) --> 1.0  9.0
+*/
+
+/***
+Writes one value into every element.
+Written for views, which share the memory of their array:
+`A({2, 5}, ":"):fill(0)` sets the rows 2 to 5 of `A` to 0. The value is
+converted once, by the rule of `A[k] = v`; an error leaves the array as it
+was. The elements of an array are written with `assign`.
+NumPy: `a[1:5, :] = 0`, `a.fill(0)` · Fortran: `A(2:5, :) = 0`
+@function array:fill
+@param x a number, a Boolean (only into a bool array, which takes nothing
+else) or an lcomplex value (only into a complex array)
+@raise an `error()` for a value the dtype cannot hold and a read-only
+array
+@usage local A = numlu.ones(3, 3)
+A(":", 2):fill(0)       -- column 2
+print(A(1, 1), A(1, 2)) --> 1.0  0.0
 */
 
 /***
