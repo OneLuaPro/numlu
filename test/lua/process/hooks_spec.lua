@@ -100,7 +100,8 @@ describe("the emergency collection", function()
 end)
 
 describe("not enough memory", function()
-   -- each function, the first allocation and its retry failing
+   -- each function, the first allocation and its retry failing; an
+   -- operand is made before the switch is set
    local cases = {
       {"zeros", "shape 2x3 of float64", function() return numlu.zeros(2, 3)
       end},
@@ -109,29 +110,25 @@ describe("not enough memory", function()
       {"full", "shape 2x2 of bool", function()
           return numlu.full(2, 2, true) end},
       {"eye", "shape 3x3 of float64", function() return numlu.eye(3) end},
-      {"diag", "shape 2x2 of float64", function()
-          return numlu.diag(numlu.ones(2)) end},
+      {"diag", "shape 2x2 of float64", function(A)
+          return numlu.diag(A) end, numlu.ones(2)},
       {"array", "shape 2x2 of float64", function()
           return numlu.array{{1, 2}, {3, 4}} end},
       {"seq", "shape 5 of int64", function()
           return numlu.seq(1, 5, 1, {dtype = "int64"}) end},
       {"linspace", "shape 7 of float64", function()
           return numlu.linspace(0, 1, 7) end},
+      {"isclose", "shape 3 of bool", function(A)
+          return numlu.isclose(A, 1) end, numlu.ones(3)},
    }
    for _, c in ipairs(cases) do
       it("in numlu." .. c[1] .. " after the emergency collection",
          function()
             local base = numlu.memstats()
-            local operand
-            if c[1] == "diag" then
-               operand = numlu.ones(2)     -- made before the switch is set
-               c[3] = function() return numlu.diag(operand) end
-            end
             garbage(function() failAlloc(1) end)
             failAlloc(1)
             usage("numlu." .. c[1] .. ": not enough memory for an array of "
-                     .. c[2], c[3])
-            operand = nil
+                     .. c[2], function() local R = c[3](c[4]) return R end)
             collectgarbage()
             local after = numlu.memstats()
             assert.equals(base.live_bytes, after.live_bytes)

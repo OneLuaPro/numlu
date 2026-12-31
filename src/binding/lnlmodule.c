@@ -408,6 +408,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   core = lua_gettop(L);
   luaL_setfuncs(L, coreFuncs, 0);
   luaL_setfuncs(L, lnl_createFuncs, 0);
+  luaL_setfuncs(L, lnl_compareFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */

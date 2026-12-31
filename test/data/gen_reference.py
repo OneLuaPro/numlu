@@ -163,7 +163,45 @@ def create_files(out):
         save(os.path.join(d, "linspace_%d.npy" % k), np.linspace(a, b, n))
 
 
-GROUPS = [npy_files, create_files]
+# ----------------------------------------------------------------------
+# compare/: isclose of numlu (compare_spec.lua)
+
+# (rtol, atol, equal_nan) of each file compare/<real|complex>_<k>.npy, k
+# from 1; compare_spec.lua has the same list
+CLOSE_OPTIONS = [
+    (1e-5, 1e-8, False),
+    (1e-5, 1e-8, True),
+    (0.0, 0.0, False),
+    (0.5, 0.0, False),
+    (0.0, 0.5, True),
+]
+
+CLOSE_REAL = [0.0, -0.0, 1.0, 1.0 + 1e-5, 1.0 + 1.1e-5, 1.0 - 0.9e-5,
+              1e-8, 1.1e-8, 0.5, 1.5, 2.0, -1.0, 5e-324, 1e308, -1e308,
+              INF, -INF, NAN]
+
+CLOSE_COMPLEX = [0j, 1 + 0j, 1 + 1e-5j, 1 + 2e-5j, 1 + 1j, 3 - 4j,
+                 3.000001 - 4j, -3 + 4j, 1e-9j, complex(INF, 0),
+                 complex(INF, 1), complex(0, INF), complex(-INF, INF),
+                 complex(NAN, 0), complex(0, NAN), complex(INF, NAN)]
+
+
+def compare_files(out):
+    """The values real.npy and complex.npy (1-D), and per entry of
+    CLOSE_OPTIONS np.isclose of every value a (row) with every value b
+    (column), bool, n x n."""
+    d = os.path.join(out, "compare")
+    for name, values in (("real", CLOSE_REAL), ("complex", CLOSE_COMPLEX)):
+        v = np.array(values)
+        save(os.path.join(d, name + ".npy"), v)
+        for k, (rtol, atol, equal_nan) in enumerate(CLOSE_OPTIONS, 1):
+            with np.errstate(all="ignore"):
+                r = np.isclose(v[:, None], v[None, :], rtol=rtol,
+                               atol=atol, equal_nan=equal_nan)
+            save(os.path.join(d, "%s_%d.npy" % (name, k)), r)
+
+
+GROUPS = [npy_files, create_files, compare_files]
 
 
 # ----------------------------------------------------------------------

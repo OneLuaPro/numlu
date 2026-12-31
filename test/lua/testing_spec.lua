@@ -3,14 +3,16 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- testing_spec.lua - the skeleton of numlu.testing (task test-lua, API
--- catalog section 17, design #87, #249): where it is loaded from, what
--- require returns, the registered assertions, their argument and option
--- checks. The comparisons follow with api-compare.
+-- testing_spec.lua - numlu.testing (tasks test-lua and api-compare, API
+-- catalog section 17, design #87, #249, #260): where it is loaded from,
+-- what require returns, the registered assertions, their argument and
+-- option checks, the comparisons and the messages of failed assertions.
 
 local nlspec = require "nlspec"
 local numlu = require "numlu"
 local testing = require "numlu.testing"
+
+local nan, inf = numlu.nan, math.huge
 
 -- an array to pass where the assertions take one
 local function anArray()
@@ -25,6 +27,23 @@ local function usage(text, f)
    msg = tostring(msg)
    assert.matches("^[^\n]*testing_spec%.lua:%d+: numlu%.testing: ", msg)
    assert.matches(text, msg, 1, true)
+end
+
+-- the assertion in f() must fail at the position of the call in this file
+-- with a message that begins with first and contains text
+local function fails(first, text, f)
+   local ok, msg = pcall(f)
+   assert.is_false(ok, "expected a failure")
+   msg = tostring(msg)
+   local rest = msg:match("^[^\n]*testing_spec%.lua:%d+: (.*)$")
+   assert.is_not_nil(rest, msg)
+   assert.equals(first, rest:match("^[^\n]*"))
+   assert.matches(text, rest, 1, true)
+end
+
+-- the address of an array as luassert prints it
+local function address(A)
+   return tostring(A):match("0?x?%x+$")
 end
 
 describe("require 'numlu.testing'", function()
@@ -62,10 +81,75 @@ describe("assert.array_equal", function()
             function() assert.is_not.array_equal(1, 2) end)
    end)
 
-   it("compares arrays only from api-compare on", function()
-      usage("assert.array_equal: comparing arrays comes with numlu.equal "
-               .. "(task api-compare)",
-            function() assert.array_equal(anArray(), anArray()) end)
+   it("compares shape and elements, NaN with NaN", function()
+      local A = numlu.array{{1, nan, 3}, {4, 5, inf}}
+      assert.array_equal(A, A)
+      assert.array_equal(A, numlu.array{{1, -nan, 3}, {4, 5, inf}})
+      assert.array_equal(numlu.zeros(0, 3), numlu.zeros(0, 3))
+      -- a dtype that the promotion table combines need not be the same
+      assert.array_equal(numlu.ones(2), numlu.ones(2, {dtype = "int64"}))
+      assert.is_not.array_equal(A, numlu.zeros(2, 3))
+      assert.is_not.array_equal(numlu.zeros(0, 3), numlu.zeros(3, 0))
+      assert.is_not.array_equal(numlu.ones(2), numlu.ones(2, 1))
+   end)
+
+   it("names the elements that differ", function()
+      local A = numlu.array{{1, nan, 3}, {4, 5, 6}}
+      local B = numlu.array{{1, nan, 3}, {4, 5.5, 7}}
+      fails("2 of 6 elements differ, first (2, 2): expected 5.0, got 5.5",
+            "Expected the arrays to be equal.",
+            function() assert.array_equal(A, B) end)
+      fails("1 of 2 elements differ, first (1): expected nan, got 1.0",
+            "Expected the arrays to be equal.",
+            function()
+               assert.array_equal(numlu.array{nan, 2}, numlu.array{1, 2})
+            end)
+      local C = numlu.zeros(2, 3, 4)
+      C[2 + 1 * 2 + 3 * 6] = 1                   -- C(2, 2, 4)
+      fails("1 of 24 elements differ, first (2, 2, 4): expected 0.0, "
+               .. "got 1.0", "Expected the arrays to be equal.",
+            function() assert.array_equal(numlu.zeros(2, 3, 4), C) end)
+      -- as numlu.equal compares, not Lua: 2^53 + 1 is 2^53 in float64
+      local big = numlu.array({(1 << 53) + 1, 2}, {dtype = "int64"})
+      fails("1 of 2 elements differ, first (2): expected 2, got 3.0",
+            "Expected the arrays to be equal.",
+            function()
+               assert.array_equal(big, numlu.array{1 << 53, 3})
+            end)
+   end)
+
+   it("names the shapes that differ, whatever the dtypes are", function()
+      fails("the shapes differ: expected 2x3, got 6",
+            "Expected the arrays to be equal.",
+            function()
+               assert.array_equal(numlu.zeros(2, 3),
+                                  numlu.zeros(6, {dtype = "int8"}))
+            end)
+   end)
+
+   it("shows the actual array as passed in", function()
+      local A, B = numlu.zeros(1), numlu.ones(1)
+      local _, msg = pcall(function() assert.array_equal(A, B) end)
+      assert.matches("Passed in:\n.-" .. address(B) .. ".-\nExpected:\n.-"
+                        .. address(A), msg)
+      fails("Expected the arrays to differ.", "Did not expect:",
+            function() assert.is_not.array_equal(A, A) end)
+   end)
+
+   it("raises for dtypes that numlu does not combine and for a released "
+         .. "array", function()
+      local I = numlu.ones(2, {dtype = "int16"})
+      local text = "dtypes float64 and int16 cannot be combined: a storage "
+         .. "type meets only its own dtype; convert int16 with "
+         .. 'A:astype("float64")'
+      usage("numlu.testing: assert.array_equal: " .. text,
+            function() assert.array_equal(anArray(), I) end)
+      usage("numlu.testing: assert.array_equal: " .. text,
+            function() assert.is_not.array_equal(anArray(), I) end)
+      local R = numlu.ones(2)
+      R:free()
+      usage("numlu.testing: assert.array_equal: the array has been released",
+            function() assert.array_equal(anArray(), R) end)
    end)
 end)
 
@@ -96,12 +180,52 @@ describe("assert.allclose", function()
       end
    end)
 
-   it("compares arrays only from api-compare on", function()
-      local a, b = anArray(), anArray()
-      for _, opts in ipairs({false, {}, {rtol = 0, atol = 1e-12}}) do
-         usage("assert.allclose: comparing arrays comes with "
-                  .. "numlu.allclose (task api-compare)",
-               function() assert.allclose(a, b, opts or nil) end)
-      end
+   it("compares with the tolerance relative to expected", function()
+      local expected, actual = numlu.array{10, 1}, numlu.array{9, 1}
+      assert.allclose(expected, actual, {rtol = 0.1})
+      assert.is_not.allclose(actual, expected, {rtol = 0.1})
+      assert.allclose(actual, expected, {atol = 1})
+      -- the defaults: rtol = 1e-7, atol = 0
+      assert.allclose(numlu.ones(2), numlu.full(2, 1 + 0.9e-7))
+      assert.is_not.allclose(numlu.ones(2), numlu.full(2, 1 + 1.1e-7))
+      assert.is_not.allclose(numlu.zeros(2), numlu.full(2, 1e-300))
+      assert.allclose(numlu.ones(2), numlu.full(2, 1 + 0.9e-7), {})
+   end)
+
+   it("takes Inf in expected, and NaN as equal", function()
+      local A = numlu.array{1, inf, -inf, nan}
+      assert.allclose(A, A)
+      assert.allclose(A, numlu.array{1 + 1e-9, inf, -inf, nan})
+      assert.is_not.allclose(numlu.array{inf}, numlu.array{1e308})
+      assert.is_not.allclose(numlu.array{inf}, numlu.array{-inf})
+      assert.is_not.allclose(numlu.array{nan}, numlu.array{1})
+   end)
+
+   it("needs the same shape, unlike numlu.allclose", function()
+      assert.is_true(numlu.ones(1, 3):allclose(numlu.ones(2, 3)))
+      fails("the shapes differ: expected 1x3, got 2x3",
+            "Expected the arrays to be close.",
+            function()
+               assert.allclose(numlu.ones(1, 3), numlu.ones(2, 3))
+            end)
+      assert.is_not.allclose(numlu.ones(3), numlu.ones(3, 1))
+   end)
+
+   it("names the elements that are not close", function()
+      local A = numlu.array{{1, 2}, {3, 4}}
+      local B = numlu.array{{1.01, 2}, {3.2, 5}}
+      fails("2 of 4 elements differ, first (2, 1): expected 3.0, got 3.2",
+            "Expected the arrays to be close.",
+            function() assert.allclose(A, B, {atol = 0.1}) end)
+      fails("Expected the arrays not to be close.", "Did not expect:",
+            function() assert.is_not.allclose(A, B, {atol = 1}) end)
+   end)
+
+   it("raises for dtypes that numlu does not combine", function()
+      usage("numlu.testing: assert.allclose: dtypes int16 and float64 "
+               .. "cannot be combined",
+            function()
+               assert.allclose(anArray(), numlu.ones(2, {dtype = "int16"}))
+            end)
    end)
 end)

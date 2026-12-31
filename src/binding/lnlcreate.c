@@ -646,8 +646,8 @@ local U = numlu.diag(numlu.ones(2), 1)                -- 3 x 3
 static int l_diag(lua_State *L) {
   static const int operand = 1;
   lnl_Call call;
-  nl_Array *v, *a, *in;
   nl_ArrayStore held, diag;
+  nl_Array *v, *a, *in = &held.a;
   int64_t n, k = 0, absk, size, shape[2], offset, elsize;
   nl_Iter it;
   nl_ConvCtx ctx;
@@ -686,7 +686,7 @@ static int l_diag(lua_State *L) {
      result, which holds a reference of its own, only after that: the
      hold raises for an operand that a finalizer released meanwhile, and
      nothing may raise while a C-stack header holds a reference (G31) */
-  lnl_callHold(&call, 1, &operand, &held, &in);
+  lnl_callHold(&call, 1, &operand, &in);
   viewOf(&diag, a, offset, n, (size + 1) * elsize);
   rc = nl_iterInit(&it, &diag.a, 1, (const nl_Array *const *)&in, 0,
                    &call.lowMemory);

@@ -7,10 +7,11 @@
 
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
-** fields, views, and Lua values as elements (tasks api-create, bind-gc,
-** bind-lanes, api-index and api-linear; design sections 5 to 8, #17, #64,
-** #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252, #253,
-** #254, #258, #259; G82, G83, G84, G88, G89)
+** fields, views, the checks of two operands, and Lua values as elements
+** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear and
+** api-compare; design sections 5 to 9, #17, #64, #92, #98, #164, #192,
+** #196, #200, #202, #205, #217, #222, #252, #253, #254, #258, #259,
+** #260; G82, G83, G84, G88, G89, G90)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -22,10 +23,11 @@
 ** reference: the header goes to the state "no buffer", as after
 ** A:free()), __index (A[k] in column order, the fields shape, dtype,
 ** ndim and the methods, which live in the metatable under their names:
-** free and size, from later tasks the others), __newindex (A[k] = v; every
-** other assignment is an error), __pairs (k and A[k] in column order),
-** __call (A(...), lnlindex.h), __lanesclone and __len (#A, the number of
-** elements). Element access, size and fields take no reference to the
+** free, size, and those that are functions of numlu too: allclose,
+** equal, isclose, from later tasks the others), __newindex (A[k] = v;
+** every other assignment is an error), __pairs (k and A[k] in column
+** order), __call (A(...), lnlindex.h), __lanesclone and __len (#A, the
+** number of elements). Element access, size and fields take no reference to the
 ** buffer and allocate nothing while they hold the data pointer: they read
 ** the element or the shape into C variables first, and A[k] = v converts
 ** the value without a call that could run a finalizer (design section 6);
@@ -77,8 +79,8 @@ typedef union lnl_Element {
                                      dtype */
 
 /* Fills the metatable at index mt with __gc, __call, __close, __index,
-   __lanesclone, __len, __newindex, __pairs and the methods free and size
-   (called by luaopen_numlu on the table of LNL_ARRAY_MT) */
+   __lanesclone, __len, __newindex, __pairs and the methods (called by
+   luaopen_numlu on the table of LNL_ARRAY_MT) */
 void lnl_arrayMeta(lua_State *L, int mt);
 
 /* Pushes a new array of dtype and shape, column-major on a buffer of its
@@ -126,6 +128,26 @@ nl_Array *lnl_testArray(lua_State *L, int idx);
    whose array is argument 1). Charges a received array to the state
    (lnl_callReceived). */
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
+
+/* The dtype two array operands are combined in (nl_dtypePromote). Raises
+   "numlu.<name>: dtypes int16 and float64 cannot be combined: a storage
+   type meets only its own dtype; convert int16 with
+   A:astype("float64")" for a pair that design section 7 refuses (#179)
+   ("convert both with ..." for two storage types), so that the caller
+   never meets a NULL entry of a kernel table (borrows a and b). */
+int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
+                     const nl_Array *b);
+
+/* The shape of an elementwise result over the arrays in[0 ... n-1], n 1
+   or 2, by nl_iterBroadcastShape (design section 9, strict): writes *ndim
+   and the lengths (room for NL_MAXDIM). Raises "numlu.<name>: shapes 3x4
+   and 5x4 not broadcastable", "numlu.<name>: ndim 2 and 1 differ; use
+   v:expand(1) for a row or v:expand(2) for a column" or, for other
+   numbers of axes, "... ndim 3 and 1 differ (shapes 2x3x4 and 4);
+   A:expand(k) adds an axis of length 1" (borrows in). */
+void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
+                        const nl_Array *const in[], int32_t *ndim,
+                        int64_t *shape);
 
 /* The header of argument 1 of a metamethod or an exempt access: an array
    with a buffer, else an error without a function name ("the array has

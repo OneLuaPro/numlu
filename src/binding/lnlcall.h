@@ -22,7 +22,7 @@
 **   ... check every argument (lnl_checkArray, lnl_checkOptions, ...)
 **   ... create the results (lnl_newArray(&call, ...)) and every other
 **       Lua object and buffer of the call
-**   lnl_callHold(&call, n, args, stores, ops);  read the operand headers
+**   lnl_callHold(&call, n, args, ops);  read the operand headers
 **       again, take a reference and a header copy of each
 **   ... fetch internal objects (DFTI cache, default generator) only now;
 **       the core call with ops and call.lowMemory; no Lua API call that
@@ -85,7 +85,7 @@ typedef struct lnl_Call {
   nl_LowMemory lowMemory;         /* for every nl_alloc of the call: the
                                      emergency collection of the state */
   int nheld;                      /* operands held by lnl_callHold */
-  nl_ArrayStore *held;            /* their header copies */
+  nl_Array *const *held;          /* their header copies */
 } lnl_Call;
 
 /* Creates the counters of the state with the default settings, if they
@@ -124,14 +124,18 @@ void lnl_callReceived(lua_State *L, nl_Array *a);
    args[0 ... n-1] (n >= 1): reads each header again and raises the
    error of lnl_checkArray if a finalizer released one since the
    arguments were checked, before any reference is taken; then copies
-   each header into stores[k] with a reference of its own (nl_arrayClone)
-   and sets ops[k] = &stores[k].a, which the core uses. Call it after the
+   each header with a reference of its own (nl_arrayClone) into *ops[k],
+   which the core uses: ops[k] points to the .a of an nl_ArrayStore of
+   the caller that holds no reference (one variable per operand: C allows
+   no array of nl_ArrayStore, whose header ends in a flexible array). Call
+   it after the
    results and every buffer of the call exist; from here to lnl_callDrop
    nothing may raise or allocate through Lua (G31), and nothing reads the
    Lua header of an operand (#200). An array may be given twice (A:add(A)
-   holds two references). stores must live until lnl_callDrop. */
+   holds two references). The stores and ops must live until
+   lnl_callDrop. */
 void lnl_callHold(lnl_Call *call, int n, const int *args,
-                  nl_ArrayStore *stores, nl_Array **ops);
+                  nl_Array *const ops[]);
 
 /* Gives up the references of lnl_callHold; does nothing if none are
    held. Never raises. */

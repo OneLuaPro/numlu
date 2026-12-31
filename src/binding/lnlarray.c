@@ -7,9 +7,11 @@
 
 /*
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
-** size, pairs, free and <close>, __lanesclone, views, and Lua values as
-** elements (tasks api-create, bind-gc, bind-lanes, api-index and
-** api-linear; see lnlarray.h; A(...) is in lnlindex.c)
+** size, pairs, free and <close>, __lanesclone, views, Lua values as
+** elements, and the checks of two operands (tasks api-create, bind-gc,
+** bind-lanes, api-index, api-linear and api-compare; see lnlarray.h;
+** A(...) is in lnlindex.c, the methods that are functions of numlu too
+** are in the files of the functions)
 */
 
 /***
@@ -31,6 +33,7 @@
 #include "lnlmodule.h"
 #include "lnloptions.h"
 #include "nldtype.h"
+#include "nliter.h"
 #include "nlkernel.h"
 
 /* The text of every use of an array without a buffer */
@@ -123,6 +126,46 @@ nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
     lnl_error(L, call->fname, "internal error: a view outside its array");
   lnl_callCharge(call, LNL_ARRAY_CHARGE);
   return a;
+}
+
+/* ---- Two operands of one call ------------------------------------------- */
+
+int lnl_checkPromote(lua_State *L, const char *fname, const nl_Array *a,
+                     const nl_Array *b) {
+  const nl_DType *da = nl_dtype(a->dtype), *db = nl_dtype(b->dtype);
+  int to = nl_dtypePromote(da->code, db->code);
+  int both, kind;
+  if (to != NL_NOTYPE)
+    return to;
+  /* the dtype the storage types convert to so that the pair is allowed
+     and no kind is lost: the default dtype of the higher kind */
+  kind = da->kind > db->kind ? da->kind : db->kind;
+  both = da->cls == NL_CLASS_STORAGE && db->cls == NL_CLASS_STORAGE;
+  return lnl_error(L, fname, "dtypes %s and %s cannot be combined: a "
+                   "storage type meets only its own dtype; convert %s with "
+                   "A:astype(\"%s\")", da->name, db->name,
+                   both ? "both"
+                   : da->cls == NL_CLASS_STORAGE ? da->name : db->name,
+                   nl_dtype(nl_dtypeOfKind(kind))->name);
+}
+
+void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
+                        const nl_Array *const in[], int32_t *ndim,
+                        int64_t *shape) {
+  const nl_Array *a = in[0], *b = in[n - 1];
+  if (nl_iterBroadcastShape(n, in, ndim, shape) == NL_OK)
+    return;
+  if (a->ndim == b->ndim)
+    lnl_error(L, fname, "shapes %s and %s not broadcastable",
+              lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
+              lnl_pushShape(L, b->ndim, nl_arrayShape(b)));
+  if (a->ndim + b->ndim == 3)                   /* a matrix and a vector */
+    lnl_error(L, fname, "ndim %d and %d differ; use v:expand(1) for a row "
+              "or v:expand(2) for a column", (int)a->ndim, (int)b->ndim);
+  lnl_error(L, fname, "ndim %d and %d differ (shapes %s and %s); "
+            "A:expand(k) adds an axis of length 1", (int)a->ndim,
+            (int)b->ndim, lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
+            lnl_pushShape(L, b->ndim, nl_arrayShape(b)));
 }
 
 /* ---- Lua values and elements ------------------------------------------- */
@@ -677,6 +720,8 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   mt = lua_absindex(L, mt);
   lua_pushvalue(L, mt);
   luaL_setfuncs(L, metas, 0);
+  luaL_setfuncs(L, lnl_compareFuncs, 0);        /* the same functions as
+                                                   numlu.equal ... */
   lua_pop(L, 1);
 }
 
@@ -715,6 +760,9 @@ supported: it ends with the error of `A[#A + 1]`.
        A[k] = v / 2
     end
     print(A(2, 1))              --> 20.0
+
+`equal`, `allclose` and `isclose` are methods as well as functions:
+`A:equal(B)` is `numlu.equal(A, B)`.
 
 NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
 `pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,

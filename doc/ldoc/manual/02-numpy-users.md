@@ -98,6 +98,9 @@ carried-over code against this list.
 
 ### Comparisons and conditions
 
+- **`isclose` and `allclose` compute float32 in float64**, and complex64 in
+  complex128; NumPy stays in float32. Close to the tolerance the results can
+  differ.
 - **`A == 0` is silently `false`**, and `A == A` is `true`: Lua compares a
   userdata with a number without asking numlu. Compare with `A:eq(0)`.
 - **`and`, `or` and `not` have no metamethods**: `M1 and M2` silently gives
@@ -233,8 +236,9 @@ once: numlu has no aliases.
   comparisons.
 - **The storage types do not compute**: int8, uint8, int16, uint16, int32,
   uint32, float32 and complex64 store, copy, slice, read and compare, and an
-  arithmetic function on them is an error with a hint to `astype`. There is
-  no uint64.
+  arithmetic function on them is an error with a hint to `astype`. A
+  comparison (`equal`, `allclose`, `isclose`) of two arrays needs the same
+  dtype if one of them is a storage type. There is no uint64.
 - **`astype` checks the values**: NaN, Inf and values outside the range of
   an integer target are an error (NumPy wraps or gives undefined values),
   and complex to real is an error with a hint to `real()` or `abs()` (NumPy

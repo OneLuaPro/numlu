@@ -154,23 +154,23 @@ void lnl_callCharge(lnl_Call *call, int64_t bytes) {
 }
 
 void lnl_callHold(lnl_Call *call, int n, const int *args,
-                  nl_ArrayStore *stores, nl_Array **ops) {
+                  nl_Array *const ops[]) {
   int k;
   for (k = 0; k < n; k++)                       /* may raise: nothing is
                                                    held yet */
-    ops[k] = lnl_checkArray(call->L, args[k], call->fname);
-  for (k = 0; k < n; k++) {
-    nl_arrayClone(&stores[k].a, ops[k]);
-    ops[k] = &stores[k].a;
-  }
+    lnl_checkArray(call->L, args[k], call->fname);
+  for (k = 0; k < n; k++)                       /* cannot raise, unlike a
+                                                   second lnl_checkArray */
+    nl_arrayClone(ops[k], (const nl_Array *)lua_touserdata(call->L,
+                                                           args[k]));
   call->nheld = n;
-  call->held = stores;
+  call->held = ops;
 }
 
 void lnl_callDrop(lnl_Call *call) {
   int k;
   for (k = 0; k < call->nheld; k++)
-    nl_arrayRelease(&call->held[k].a);
+    nl_arrayRelease(call->held[k]);
   call->nheld = 0;
   call->held = NULL;
 }
@@ -329,7 +329,7 @@ static int l_testuse(lua_State *L) {
   static const char fname[] = "numlu.__testuse";
   lnl_Call call;
   nl_ArrayStore store;
-  nl_Array *op;
+  nl_Array *op = &store.a;
   int arg = 1;
   int64_t count;
   lnl_callBegin(L, &call, fname);
@@ -338,7 +338,7 @@ static int l_testuse(lua_State *L) {
     arg = lua_gettop(L);
   }
   lnl_checkArray(L, arg, fname);
-  lnl_callHold(&call, 1, &arg, &store, &op);
+  lnl_callHold(&call, 1, &arg, &op);
   count = nl_arrayCount(op);
   lnl_callDrop(&call);
   lua_pushinteger(L, (lua_Integer)count);

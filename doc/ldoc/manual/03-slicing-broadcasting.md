@@ -6,8 +6,10 @@ shapes combine in elementwise operations.
 
 **Status:** numlu is under development. This page describes numlu as it is
 designed; the reference lists the functions that exist today. `A(...)` with
-indices and slices, `A[k]`, `A[k] = v`, `pairs(A)` and `A:size(k)` work;
-`set`, `assign`, `fill` and the other views arrive with later tasks.
+indices and slices, `A[k]`, `A[k] = v`, `pairs(A)` and `A:size(k)` work,
+and so do `equal`, `allclose` and `isclose`, the last two with
+broadcasting; `set`, `assign`, `fill` and the other views arrive with later
+tasks.
 
 ## Memory order
 
@@ -167,8 +169,8 @@ temporary copy, so the result is the same as with separate arrays.
 ## Broadcasting
 
 Elementwise operations (`+`, `-`, `*`, `/`, the mathematical functions,
-the comparisons, `assign`, `where`) combine arrays element by element. Their
-shapes must match by a strict rule:
+the comparisons, `isclose`, `assign`, `where`) combine arrays element by
+element. Their shapes must match by a strict rule:
 
 - **The arrays must have the same number of axes.**
 - **An axis of length 1 is stretched** to the length of the other operand,

@@ -177,6 +177,17 @@ describe("the charge of a received array", function()
                   {charged("return nl.__testuse(B)", "return B[1]")})
    end)
 
+   it("is charged by equal, allclose and isclose", function()
+      assert.same({charge(1000), 0},
+                  {charged("return B:equal(B)", "return B:allclose(1)")})
+      assert.same({charge(1000), 0},
+                  {charged("return nl.allclose(1, B)", "return B[1]")})
+      -- the result of isclose: 1000 bool elements
+      local n = 1000 + 128
+      assert.same({charge(1000) + n, n},
+                  {charged("return B:isclose(1)", "return B:isclose(B)")})
+   end)
+
    it("is charged when the call reaches it inside a table", function()
       assert.same({charge(1000), 0},
                   {charged("return nl.__testuse({B})",
@@ -440,6 +451,17 @@ describe("a read-only array", function()
       -- a wrong index is named first
       local _, msg = pcall(function() R[0] = 5 end)
       assert.matches("index 0: indices count from 1", msg, 1, true)
+   end)
+
+   it("can be compared", function()
+      local A = numlu.ones(3)
+      local R = numlu.__testreadonly(A)
+      assert.is_true(R:equal(A))
+      assert.is_true(R:equal(R))
+      assert.is_true(R:allclose(1))
+      assert.is_true(numlu.allclose(A, R))
+      assert.is_true(R:isclose(R)[3])
+      assert.equals(2, numlu.__testrefs(A), "no reference is left")
    end)
 
    it("stays read-only in a lane", function()
