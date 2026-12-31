@@ -613,19 +613,22 @@ endif()
 # <prefix>/share/lua/5.5 (test-lua, #249). Only these are installed; the
 # static libraries of the layers, the test copy of the module and the
 # validation programs are not. With NUMLU_BUILD_DOC the documentation
-# goes to <prefix>/share/doc/numlu (doc-base, #250). The later tasks add
-# their files here: include/numlu.h (capi-base), share/doc/numlu/licenses
+# goes to <prefix>/share/doc/numlu (doc-base, #250). The header of the C
+# API goes to <prefix>/include, next to the headers of Lua (capi-base,
+# #266). The later tasks add their files here: share/doc/numlu/licenses
 # (pkg-licenses), each with its path in the list of the test test_install
 # (test/lua/CMakeLists.txt, G78).
 #   cmake --install <build> [--prefix <prefix>]
 set(NUMLU_INSTALL_CMOD "lib/lua/5.5")
 set(NUMLU_INSTALL_LMOD "share/lua/5.5")
+set(NUMLU_INSTALL_INC "include")
 set(NUMLU_INSTALL_DOC "share/doc/numlu")
 # A MODULE library is installed as LIBRARY on every platform, numlu.dll
 # included; it has no import library
 install(TARGETS numlu LIBRARY DESTINATION ${NUMLU_INSTALL_CMOD})
 install(FILES lua/numlu/testing.lua
   DESTINATION ${NUMLU_INSTALL_LMOD}/numlu)
+install(FILES include/numlu.h DESTINATION ${NUMLU_INSTALL_INC})
 if(NUMLU_BUILD_DOC)
   install(DIRECTORY "${NUMLU_DOC_DIR}/" DESTINATION ${NUMLU_INSTALL_DOC})
 endif()

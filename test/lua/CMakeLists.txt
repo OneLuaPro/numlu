@@ -87,6 +87,55 @@ set_target_properties(test_optmod PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:numlu>")
 numlu_busted_test(test_busted_options "${proc}/options_spec.lua" ${dir}
   ${lmod})
+# The C API (capi-base, design #266): two foreign C modules, which know
+# only include/numlu.h and the headers of Lua and do not link against
+# numlu. scale is the example of the manual page "The C API", capimod
+# calls every entry. They lie in a directory of their own, which the
+# environment variable NUMLU_TEST_CAPI names, and are never installed.
+# capi_spec.lua runs against the test copy of the module, whose
+# numlu.__testfailalloc makes create fail; scale_spec.lua against numlu.
+set(NUMLU_CAPI_DIR "${CMAKE_CURRENT_BINARY_DIR}/capi")
+foreach(mod IN ITEMS scale capimod)
+  add_library(test_${mod} MODULE ${mod}.c)
+  target_include_directories(test_${mod} PRIVATE
+    "${PROJECT_SOURCE_DIR}/include")
+  target_link_libraries(test_${mod} PRIVATE numlu::options liblua
+    numlu::module)
+  set_target_properties(test_${mod} PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME ${mod}
+    LIBRARY_OUTPUT_DIRECTORY "${NUMLU_CAPI_DIR}$<0:>")
+endforeach()
+function(numlu_capi_test name)
+  numlu_busted_test(${name} ${ARGN})
+  set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
+    "NUMLU_TEST_CAPI=${NUMLU_CAPI_DIR}"
+    "NUMLU_TEST_CAPI_PAGE=${PROJECT_SOURCE_DIR}/doc/ldoc/manual/05-c-api.md"
+    "NUMLU_TEST_CAPI_SCALE=${CMAKE_CURRENT_SOURCE_DIR}/scale.c")
+endfunction()
+numlu_capi_test(test_busted_capi "${proc}/capi_spec.lua"
+  "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+numlu_capi_test(test_busted_scale "${proc}/scale_spec.lua" ${dir} ${lmod})
+# The order that numlu.h warns of (a pointer from info used after create)
+# reads freed memory, which only AddressSanitizer shows: its report is
+# expected there, and none for the safe order (#205).
+if("address" IN_LIST NUMLU_SANITIZE)
+  foreach(order IN ITEMS safe warned)
+    add_test(NAME test_capi_order_${order}
+      COMMAND "${LUA_INSTALLED_EXECUTABLE}" "${proc}/capi_order.lua"
+        ${order})
+    set(env "NUMLU_TEST_CMOD=$<TARGET_FILE_DIR:numlu>"
+      "NUMLU_TEST_CAPI=${NUMLU_CAPI_DIR}" ${NUMLU_LUA_TEST_ENV})
+    set_tests_properties(test_capi_order_${order} PROPERTIES LABELS lua
+      TIMEOUT 120 ENVIRONMENT "${env}"
+      ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
+  endforeach()
+  set_tests_properties(test_capi_order_safe PROPERTIES
+    PASS_REGULAR_EXPRESSION "capi_order: safe order done"
+    FAIL_REGULAR_EXPRESSION "AddressSanitizer")
+  set_tests_properties(test_capi_order_warned PROPERTIES
+    PASS_REGULAR_EXPRESSION "AddressSanitizer: heap-use-after-free")
+endif()
 # Not under ThreadSanitizer: it reports races inside Lua and lanes, which
 # are not instrumented (measured in val-require, design #233); the once
 # function is checked under TSan by test_port.
@@ -96,6 +145,9 @@ if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   # Arrays between lanes (bind-lanes, design #254) against the test copy,
   # whose numlu.__testuse holds an operand as a reduction will
   numlu_busted_test(test_busted_received "${proc}/received_spec.lua"
+    "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+  # The C API with received arrays, the modules in several lanes
+  numlu_capi_test(test_busted_capi_lanes "${proc}/capi_lanes_spec.lua"
     "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
   # Long loops through lanes and Lindas (test-lanes, design #255) against
   # the test copy, whose numlu.__testprocess reads the memory of the
@@ -142,7 +194,8 @@ set_tests_properties(test_reference_data PROPERTIES LABELS lua
 set(NUMLU_INSTALL_CHECK_DIR "${CMAKE_CURRENT_BINARY_DIR}/installed")
 set(NUMLU_INSTALLED_FILES
   "lib/lua/5.5/$<TARGET_FILE_NAME:numlu>"
-  "share/lua/5.5/numlu/testing.lua")
+  "share/lua/5.5/numlu/testing.lua"
+  "include/numlu.h")
 # the documentation: its start page and further files (doc-base, #250)
 if(NUMLU_BUILD_DOC)
   list(APPEND NUMLU_INSTALLED_FILES "share/doc/numlu/index.html"

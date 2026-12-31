@@ -131,6 +131,11 @@ nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
    been released), else NULL; never raises */
 nl_Array *lnl_testArray(lua_State *L, int idx);
 
+/* Raises the error for a value at argument arg that is no array, the
+   first two messages of lnl_checkArray below (the C API, which accepts a
+   released array) */
+int lnl_notArray(lua_State *L, int arg);
+
 /* The header of the array at argument arg. Raises Lua's "bad argument
    #arg to 'f' (numlu.array expected, got number)", for a Lua table
    "(numlu.array expected, got a plain table; use numlu.array{...})",

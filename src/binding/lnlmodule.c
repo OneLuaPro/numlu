@@ -39,6 +39,7 @@ field without an error. Only `numlu.features` is a plain table.
 #include "bebase.h"
 #include "lnlarray.h"
 #include "lnlcall.h"
+#include "lnlcapi.h"
 #include "lnlcomplex.h"
 #include "lnlhint.h"
 #include "nlstatus.h"
@@ -459,6 +460,8 @@ static NL_NOINLINE int openCore(lua_State *L) {
   /* strict last, so that the fields above went in without __newindex */
   setStrict(L, core, core, "numlu");
   lua_rawsetp(L, LUA_REGISTRYINDEX, &coreMtKey);
+  /* the function table for other C modules (numlu.h, #266) */
+  lnl_capiOpen(L);
   return 1;
 }
 

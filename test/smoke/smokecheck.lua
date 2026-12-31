@@ -69,7 +69,8 @@ end
 
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
--- _VERSION, _BACKEND, numlu.complex and two small arrays.
+-- _VERSION, _BACKEND, numlu.complex, the function table of the C API and
+-- two small arrays.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -98,6 +99,11 @@ function smokecheck.load(req)
       fail("numlu.complex is not the module lcomplex")
    end
    local lpath = package.searchpath("lcomplex", package.cpath)
+
+   -- the function table for other C modules (capi-base, #266)
+   if type(debug.getregistry()["numlu.capi.0"]) ~= "userdata" then
+      fail("the registry holds no function table of the C API")
+   end
 
    -- a float64 array and a complex128 array with lcomplex values
    local A = numlu.full(2, 3, 0.5)

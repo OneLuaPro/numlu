@@ -11,10 +11,10 @@
 # the most frequent error, a module that builds but does not load in the
 # finished distribution. Every test has the label smoke:
 #
-#   test_smoke_installed  the installed numlu module and numlu/testing.lua
-#                         have the bytes of the ones just built (a fixture:
-#                         without cmake --install the other tests do not
-#                         run)
+#   test_smoke_installed  the installed numlu module, numlu/testing.lua
+#                         and numlu.h have the bytes of the ones just
+#                         built (a fixture: without cmake --install the
+#                         other tests do not run)
 #   test_smoke_lua        lua -E of the install prefix runs smoke.lua: the
 #                         interpreter finds numlu and numlu/testing.lua
 #                         with its default paths in the install prefix,
@@ -47,7 +47,9 @@ set(files
   "$<TARGET_FILE:numlu>"
   "${NUMLU_SMOKE_PREFIX}/lib/lua/5.5/$<TARGET_FILE_NAME:numlu>"
   "${PROJECT_SOURCE_DIR}/lua/numlu/testing.lua"
-  "${NUMLU_SMOKE_PREFIX}/share/lua/5.5/numlu/testing.lua")
+  "${NUMLU_SMOKE_PREFIX}/share/lua/5.5/numlu/testing.lua"
+  "${PROJECT_SOURCE_DIR}/include/numlu.h"
+  "${NUMLU_SMOKE_PREFIX}/include/numlu.h")
 list(JOIN files "," files)
 add_test(NAME test_smoke_installed
   COMMAND "${CMAKE_COMMAND}" "-DFILES=${files}"

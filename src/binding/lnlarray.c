@@ -59,14 +59,17 @@ nl_Array *lnl_testArray(lua_State *L, int idx) {
   return toArray(L, idx);
 }
 
+int lnl_notArray(lua_State *L, int arg) {
+  if (lua_type(L, arg) == LUA_TTABLE)
+    return luaL_argerror(L, arg, "numlu.array expected, got a plain table; "
+                         "use numlu.array{...}");
+  return luaL_typeerror(L, arg, "numlu.array");
+}
+
 nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   nl_Array *a = toArray(L, arg);
-  if (a == NULL) {
-    if (lua_type(L, arg) == LUA_TTABLE)
-      luaL_argerror(L, arg, "numlu.array expected, got a plain table; use "
-                    "numlu.array{...}");
-    luaL_typeerror(L, arg, "numlu.array");
-  }
+  if (a == NULL)
+    lnl_notArray(L, arg);
   if (a->buffer == NULL) {
     if (fname == NULL)                          /* A(...) */
       lnl_error(L, NULL, "the array " LNL_RELEASED);
