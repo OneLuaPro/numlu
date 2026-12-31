@@ -101,14 +101,6 @@ static void checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
               a->ndim == 1 ? hint1 : hintN);
 }
 
-/* The function takes nothing but the array: an argument that NumPy's
-   function of the name takes must not be ignored */
-static void noArguments(lua_State *L, const char *fname, const char *hint) {
-  int top = lua_gettop(L);
-  if (top > 1 && !(top == 2 && lua_isnil(L, 2)))
-    lnl_error(L, fname, "takes no argument besides the array; %s", hint);
-}
-
 /* ---- transpose, permute ------------------------------------------------- */
 
 /***
@@ -139,7 +131,7 @@ static int l_transpose(lua_State *L) {
   int k;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
-  noArguments(L, fname, "A:permute(p...) takes an order of the axes");
+  lnl_noArguments(L, fname, "A:permute(p...) takes an order of the axes");
   checkMatrix(L, fname, a, "; use v:expand(1) for a row or v:expand(2) for "
               "a column", "; A:permute(p...) reorders the axes of any "
               "array");
@@ -350,8 +342,8 @@ static int l_squeeze(lua_State *L) {
   int32_t k, n = 0;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
-  noArguments(L, fname, "every axis of length 1 is dropped, a certain one "
-              "by the index 1: A(\":\", 1)");
+  lnl_noArguments(L, fname, "every axis of length 1 is dropped, a certain "
+                  "one by the index 1: A(\":\", 1)");
   wholeOf(&v, a);
   for (k = 0; k < a->ndim; k++)
     if (v.shape[k] != 1) {

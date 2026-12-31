@@ -15,8 +15,8 @@
 -- needs lanes or the test copy: the charge by A[k] = v, pairs(A) and
 -- A:size(k), two lanes on one array (numlu.__testrefs counts the
 -- references to its buffer) and read-only arrays (A:readonly()), and the
--- same of set, assign and fill (task api-write, #261) and of the views
--- (task api-views, #262).
+-- same of set, assign and fill (task api-write, #261), of the views (task
+-- api-views, #262) and of the copies (task api-copy, #263).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -224,6 +224,19 @@ describe("the charge of a received array", function()
                numlu.ones(100, 10)):join())
          assert.same({n = 4, true, views, charge(1000) + 128 * views, 1.0},
                      r, call)
+      end
+   end)
+
+   it("is charged by copy, astype, ravel, totable and the questions about "
+         .. "the layout, besides their results", function()
+      local own = charge(1000)
+      for call, result in pairs{
+         ["B:copy()"] = own, ["B:astype('int16')"] = 2000 + 128,
+         ["B:ravel()"] = own, ["B:totable()"] = 128,
+         ["B:isfortran()"] = 0, ["B:iscontiguous()"] = 0,
+      } do
+         assert.same({own + result, result},
+                     {charged("return " .. call, "return " .. call)}, call)
       end
    end)
 

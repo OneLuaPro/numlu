@@ -48,11 +48,13 @@
    lnlcompare.c (allclose, equal, isclose, which are methods of the arrays
    too; #260), lnl_viewFuncs in lnlviews.c (diagonal, expand, flip, imag,
    permute, readonly, real, reshape, split, squeeze, transpose, methods
-   too; #262), then lnl_callFuncs in lnlcall.c (gcoptions, memstats;
-   declared in lnlcall.h, #253) */
+   too; #262), lnl_copyFuncs in lnlcopy.c (astype, copy, iscontiguous,
+   isfortran, ravel, totable, methods too; #263), then lnl_callFuncs in
+   lnlcall.c (gcoptions, memstats; declared in lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
 extern const luaL_Reg lnl_viewFuncs[];
+extern const luaL_Reg lnl_copyFuncs[];
 
 /* The functions of the submodules, each list in the file of its
    submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the

@@ -493,7 +493,7 @@ static int64_t checkLinear(lua_State *L, const nl_Array *a) {
 /* The fields of an array, in the order of the reference */
 static const char *const fieldNames[] = {"shape", "dtype", "ndim", NULL};
 
-/* Known NumPy attributes that are no field or method of numlu, read
+/* Known NumPy attributes and methods that numlu does not have, read
    only when a field is missing (real, imag and size are methods, so
    A.size is the method itself, as the migration page says) */
 static const struct {
@@ -501,8 +501,10 @@ static const struct {
 } numpyHints[] = {
   {"T", "A:transpose()"},
   {"flat", "pairs(A) or A[k]"},
+  {"flatten", "A:ravel()"},
   {"itemsize", "A.dtype"},
   {"nbytes", "#A and A.dtype"},
+  {"tolist", "A:totable()"},
 };
 
 /* At most this many names in one "did you mean" */
@@ -772,6 +774,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   luaL_setfuncs(L, lnl_compareFuncs, 0);        /* the same functions as
                                                    numlu.equal ... */
   luaL_setfuncs(L, lnl_viewFuncs, 0);
+  luaL_setfuncs(L, lnl_copyFuncs, 0);
   lua_pop(L, 1);
 }
 

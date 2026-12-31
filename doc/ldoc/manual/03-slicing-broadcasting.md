@@ -7,10 +7,10 @@ shapes combine in elementwise operations.
 **Status:** numlu is under development. This page describes numlu as it is
 designed; the reference lists the functions that exist today. `A(...)` with
 indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
-`assign` and `fill` work, and so do all views and `equal`, `allclose` and
-`isclose`; `assign`, `allclose` and `isclose` with broadcasting. Copies
-(`A:copy()`) and the option `{mask = M}` of `assign` and `fill` arrive with
-later tasks.
+`assign` and `fill` work, and so do all views, `copy`, `astype`, `ravel`,
+`totable` and `equal`, `allclose` and `isclose`; `assign`, `allclose` and
+`isclose` with broadcasting. The option `{mask = M}` of `assign` and `fill`
+arrives with a later task.
 
 ## Memory order
 
@@ -153,6 +153,24 @@ two or more axes. `diagonal(k)` counts from the main diagonal, `k > 0` lies
 above it; a `k` beyond the corners of the matrix is an error. `split` needs
 a number of parts that divides the length; parts of other lengths are
 slices. Nothing can be written through `A:readonly()` or a view of it.
+
+```lua
+local B = A(1, ":"):copy()              -- row 1 in memory of its own
+local r = A:transpose():ravel()         -- the rows one after the other
+local I = A:astype("int16")             -- cut off towards zero, checked
+local t = A:totable()                   -- nested Lua tables, t[i][j]
+```
+
+`A:isfortran()` tells whether the elements lie in column order without gaps,
+`A:iscontiguous()` whether they do in column or in row order. For a C
+library that wants its matrices by rows, `A:copy{order = "C"}` lays the
+copy out in row order; it stays the same array for every function of numlu,
+`A[k]` counts down the columns as before.
+
+`astype` brings the elements into another dtype and checks them: a value
+that an integer dtype cannot hold is an error that names the element
+(`A(3, 1) is 300, outside the range of uint8`). A complex array becomes a
+real one through `A:real()`, `A:imag()` or `A:abs()`.
 
 ## Writing
 

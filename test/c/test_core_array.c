@@ -168,6 +168,55 @@ static void testNew(void) {
   }
 }
 
+/* nl_arrayRowOrder: the strides of row order for every shape and dtype */
+static void testRowOrder(void) {
+  static const struct {
+    int32_t ndim;
+    int64_t shape[4];
+    int64_t strides[4];           /* in elements */
+    int fortran;
+  } cases[] = {
+    {1, {5}, {1}, 1},
+    {1, {0}, {1}, 1},
+    {2, {3, 4}, {4, 1}, 0},
+    {2, {1, 4}, {4, 1}, 1},
+    {2, {4, 1}, {1, 1}, 1},
+    {3, {2, 3, 4}, {12, 4, 1}, 0},
+    {3, {2, 0, 4}, {4, 4, 1}, 1},
+    {4, {2, 1, 3, 1}, {3, 3, 1, 1}, 0},
+  };
+  Counts before = counts(), now;
+  int dtype;
+  size_t c;
+  for (dtype = 0; dtype < NL_NDTYPES; dtype++) {
+    int64_t size = (int64_t)nl_dtype(dtype)->size;
+    for (c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+      nl_ArrayStore st;
+      nl_Array *a = &st.a;
+      int32_t nd = cases[c].ndim, k;
+      if (nl_arrayNew(a, dtype, nd, cases[c].shape, 1, NULL) != NL_OK) {
+        NL_CHECK_MSG(0, "no memory");
+        continue;
+      }
+      nl_arrayRowOrder(a);
+      for (k = 0; k < nd; k++) {
+        NL_CHECK_I64(nl_arrayShape(a)[k], ==, cases[c].shape[k]);
+        NL_CHECK_I64(nl_arrayStrides(a)[k], ==, cases[c].strides[k] * size);
+      }
+      NL_CHECK_I64(a->offset, ==, 0);
+      NL_CHECK_U64(a->flags, ==, 0);
+      NL_CHECK(nl_arrayIsContiguous(a));
+      NL_CHECK_I64(nl_arrayIsFortran(a), ==, cases[c].fortran);
+      NL_CHECK_I64(nl_arrayCheck(a->buffer, a->offset, a->dtype, nd,
+                                 nl_arrayShape(a), nl_arrayStrides(a),
+                                 a->flags, NULL), ==, NL_OK);
+      NL_CHECK_I64(nl_arrayRelease(a), ==, 1);
+    }
+  }
+  now = counts();
+  CHECK_SAME_COUNTS(now, before);
+}
+
 /* The low-memory callback: counts its calls */
 static void onLowMemory(void *ud) {
   ++*(int *)ud;
@@ -963,6 +1012,7 @@ int main(void) {
   Counts start = counts(), end;
   NL_RUN(testSizes);
   NL_RUN(testNew);
+  NL_RUN(testRowOrder);
   NL_RUN(testNewErrors);
   NL_RUN(testViews);
   NL_RUN(testComplexParts);

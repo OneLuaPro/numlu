@@ -26,7 +26,8 @@
 ** header itself, only the buffer of a new array; the caller provides
 ** memory for NL_ARRAY_SIZE(ndim) bytes. Every header that holds a
 ** reference is made by nl_arrayNew, nl_arrayView or nl_arrayClone, which
-** check what they are given; nothing fills an nl_Array by hand (G71).
+** check what they are given; nothing fills an nl_Array by hand (G71). A
+** new array can be turned into row order with nl_arrayRowOrder (#263).
 **
 ** The state "no buffer" (buffer NULL) is the state after nl_arrayRelease
 ** (A:free(), __close, __gc) and after a failed nl_arrayNew or
@@ -157,6 +158,14 @@ int nl_arrayView(nl_Array *a, nl_Buffer *buffer, int64_t offset, int dtype,
    be allocated; on failure *a has no buffer (and ndim 0). */
 int nl_arrayNew(nl_Array *a, int dtype, int32_t ndim, const int64_t *shape,
                 int zero, const nl_LowMemory *lowMemory);
+
+/* Gives the array a, just made by nl_arrayNew, the strides of row order
+   (A:copy{order = "C"}): the last axis runs fastest, its stride is the
+   element size, every other stride that of the axis behind it times its
+   length, a length 0 counted as 1. Shape, buffer and flags stay. Only
+   before the first element is written and before anybody else reads the
+   header; elements set to zero stay zero. */
+void nl_arrayRowOrder(nl_Array *a);
 
 /* Copies the header src into dst and takes a reference to its buffer, if
    it has one (__lanesclone; the operand copies of a core call; the

@@ -24,14 +24,15 @@ slicing and strict broadcasting, on Intel oneMKL. Start with the
 -- design section 4, one C file each, then numlu.testing. The core module
 -- numlu takes the blocks of further files, which name it again
 -- (@module numlu, merged by merge = true): the creating functions, the
--- views, the comparisons, the functions of memory, then the type array,
--- each in a section of its own (#252, #253, #260, #262; @submodule would
--- put them under "lnlcreate Functions"). A file with an ldoc block that is
--- missing here fails the test test_doc.
+-- views, the copies, the comparisons, the functions of memory, then the
+-- type array, each in a section of its own (#252, #253, #260, #262, #263;
+-- @submodule would put them under "lnlcreate Functions"). A file with an
+-- ldoc block that is missing here fails the test test_doc.
 file = {
    '../../src/binding/lnlmodule.c',
    '../../src/binding/lnlcreate.c',
    '../../src/binding/lnlviews.c',
+   '../../src/binding/lnlcopy.c',
    '../../src/binding/lnlcompare.c',
    '../../src/binding/lnlcall.c',
    '../../src/binding/lnlarray.c',

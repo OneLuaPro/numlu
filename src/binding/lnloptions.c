@@ -42,6 +42,12 @@ int lnl_error(lua_State *L, const char *fname, const char *fmt, ...) {
   return lua_error(L);
 }
 
+void lnl_noArguments(lua_State *L, const char *fname, const char *hint) {
+  int top = lua_gettop(L);
+  if (top > 1 && !(top == 2 && lua_isnil(L, 2)))
+    lnl_error(L, fname, "takes no argument besides the array; %s", hint);
+}
+
 const char *lnl_pushNumber(lua_State *L, double v) {
   char buf[NL_DOUBLE_TEXT_SIZE];
   if (nl_doubleToText(buf, sizeof buf, v, 'g', NL_SHORTEST) == 0)

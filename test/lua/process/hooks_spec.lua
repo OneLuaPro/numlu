@@ -11,7 +11,8 @@
 -- now on fails once. A finalizer that sets the switch again while the
 -- emergency collection runs makes the retry fail too. The finalizers of
 -- that collection also run inside the core call of assign (task
--- api-write, #107, #261).
+-- api-write, #107, #261). copy, astype and ravel make their result like
+-- diag (task api-copy, #263).
 
 require "nlspec"
 local numlu = require "numlu"
@@ -122,6 +123,12 @@ describe("not enough memory", function()
           return numlu.linspace(0, 1, 7) end},
       {"isclose", "shape 3 of bool", function(A)
           return numlu.isclose(A, 1) end, numlu.ones(3)},
+      {"copy", "shape 2x3 of float64", function(A)
+          return A:copy() end, numlu.ones(2, 3)},
+      {"astype", "shape 2x3 of int16", function(A)
+          return A:astype("int16") end, numlu.ones(2, 3)},
+      {"ravel", "shape 6 of float64", function(A)
+          return A:ravel() end, numlu.ones(2, 3)},
    }
    for _, c in ipairs(cases) do
       it("in numlu." .. c[1] .. " after the emergency collection",
@@ -152,6 +159,26 @@ describe("a finalizer of the emergency collection", function()
                      .. "released (A:free(), <close> or its finalizer)",
                   function() return numlu.diag(v) end)
             assert.is_false(free(v))
+            collectgarbage()
+            assert.equals(base, numlu.memstats().live_bytes)
+         end)
+
+      it("that releases the source of a copy gives it too (" .. mode .. ")",
+         function()
+            collectgarbage(mode)
+            local base = numlu.memstats().live_bytes
+            for name, call in pairs{
+               copy = function(A) return A:copy{order = "C"} end,
+               astype = function(A) return A:astype("int8") end,
+               ravel = function(A) return A:ravel() end,
+            } do
+               local A = numlu.ones(2, 3)
+               garbage(function() free(A) end)
+               failAlloc(1)              -- the buffer of the result
+               usage("numlu." .. name .. ": argument #1 is an array that "
+                        .. "has been released (A:free(), <close> or its "
+                        .. "finalizer)", function() return call(A) end)
+            end
             collectgarbage()
             assert.equals(base, numlu.memstats().live_bytes)
          end)

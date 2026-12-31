@@ -31,7 +31,11 @@ carried-over code against this list.
   `numlu.seq(1, 6):reshape(2, 3)` has the rows `1 3 5` and `2 4 6`; in
   NumPy `np.arange(1, 7).reshape(2, 3)` has the rows `1 2 3` and `4 5 6`.
   `A:totable()` and `print(A)` show the rows as they are read
-  mathematically, whatever the memory order.
+  mathematically, whatever the memory order. `ravel` always copies, like
+  NumPy's `flatten`, and takes no `order`: `A:transpose():ravel()` gives a
+  matrix row by row.
+- **`copy` gives column order**, whatever the layout of the array is; row
+  order in memory, NumPy's default, is `A:copy{order = "C"}`.
 - **A pair of slice bounds can be swapped unnoticed.** `A({4, 2})` is an
   empty range (Fortran's `4:2`), as `a[3:1]` is in NumPy; numlu cannot tell
   it from a deliberately empty range.
@@ -235,6 +239,10 @@ writable)</td></tr>
 <tr><td><code>a.shape = (2, 3)</code></td><td><code>A:reshape(2, 3)</code></td></tr>
 <tr><td><code>a.dtype = …</code>, <code>a.astype(…)</code></td>
 <td><code>A:astype("…")</code></td></tr>
+<tr><td><code>a.flatten()</code>, <code>a.tolist()</code></td>
+<td><code>A:ravel()</code> (column order), <code>A:totable()</code></td></tr>
+<tr><td><code>a.flags.f_contiguous</code>, <code>a.flags.forc</code></td>
+<td><code>A:isfortran()</code>, <code>A:iscontiguous()</code></td></tr>
 <tr><td><code>np.zeros((3, 4), dtype=np.int16)</code></td>
 <td><code>numlu.zeros(3, 4, {dtype = "int16"})</code></td></tr>
 </table>
@@ -268,7 +276,8 @@ once: numlu has no aliases.
 - **`astype` checks the values**: NaN, Inf and values outside the range of
   an integer target are an error (NumPy wraps or gives undefined values),
   and complex to real is an error with a hint to `real()` or `abs()` (NumPy
-  drops the imaginary part with a warning).
+  drops the imaginary part with a warning). It takes only the dtype and
+  always copies; there is no `casting` and no `copy=False`.
 - **Integer division by 0** (`//` and `%` on int64) is an error, as in Lua;
   NumPy warns and returns 0.
 - **An elementwise function needs an array**: `numlu.sqrt(2)` is an error

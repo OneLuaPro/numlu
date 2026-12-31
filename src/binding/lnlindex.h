@@ -47,6 +47,10 @@ int64_t lnl_checkIndex(lua_State *L, const char *fname, const nl_Array *a,
    inside the memory of a (borrows a). */
 char *lnl_indexElement(lua_State *L, const char *fname, nl_Array *a);
 
+/* Pushes "A(2, 1)", the element at the ndim indices idx (from 1), for a
+   message; returns it (borrows idx) */
+const char *lnl_pushPlace(lua_State *L, int32_t ndim, const int64_t *idx);
+
 /* __call of the metatable of the arrays */
 int lnl_arrayCall(lua_State *L);
 

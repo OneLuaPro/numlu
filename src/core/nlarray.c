@@ -186,6 +186,16 @@ int nl_arrayNew(nl_Array *a, int dtype, int32_t ndim, const int64_t *shape,
   return NL_OK;
 }
 
+void nl_arrayRowOrder(nl_Array *a) {
+  int64_t s = (int64_t)nl_dtype(a->dtype)->size;
+  int32_t k;
+  for (k = a->ndim - 1; k >= 0; k--) {
+    a->dims[a->ndim + k] = s;
+    if (a->dims[k] > 1)
+      s *= a->dims[k];           /* fits, as the column-major strides do */
+  }
+}
+
 void nl_arrayClone(nl_Array *dst, const nl_Array *src) {
   memcpy(dst, src, NL_ARRAY_SIZE(src->ndim));
   if (dst->buffer != NULL)

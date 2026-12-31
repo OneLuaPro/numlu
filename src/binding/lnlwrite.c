@@ -34,20 +34,12 @@
 /* ---- A:set(i, j, ..., v) ------------------------------------------------ */
 
 /* Pushes "the value for A(2, 1)": the indices, which are checked */
-static const char *pushPlace(lua_State *L, int32_t ndim) {
-  luaL_Buffer b;
+static const char *pushValueFor(lua_State *L, int32_t ndim) {
+  int64_t idx[NL_MAXDIM];
   int k;
-  luaL_buffinit(L, &b);
-  luaL_addstring(&b, "the value for A(");
-  for (k = 0; k < ndim; k++) {
-    if (k > 0)
-      luaL_addstring(&b, ", ");
-    lua_pushfstring(L, "%I", (LUAI_UACINT)lua_tointeger(L, k + 2));
-    luaL_addvalue(&b);
-  }
-  luaL_addchar(&b, ')');
-  luaL_pushresult(&b);
-  return lua_tostring(L, -1);
+  for (k = 0; k < ndim; k++)
+    idx[k] = (int64_t)lua_tointeger(L, k + 2);
+  return lua_pushfstring(L, "the value for %s", lnl_pushPlace(L, ndim, idx));
 }
 
 /* An index that is no number: a slice belongs into A(...) */
@@ -87,7 +79,7 @@ static int m_set(lua_State *L) {
   code = lnl_toElement(L, value, a->dtype, p);
   if (code != LNL_ELEM_OK)
     return lnl_elementError(L, fname, code, value, a->dtype,
-                            pushPlace(L, a->ndim));
+                            pushValueFor(L, a->ndim));
   return 0;
 }
 

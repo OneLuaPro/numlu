@@ -310,6 +310,22 @@ static int sliceOf(lua_State *L) {
   return 1;
 }
 
+const char *lnl_pushPlace(lua_State *L, int32_t ndim, const int64_t *idx) {
+  luaL_Buffer b;
+  int32_t k;
+  luaL_buffinit(L, &b);
+  luaL_addstring(&b, "A(");
+  for (k = 0; k < ndim; k++) {
+    if (k > 0)
+      luaL_addstring(&b, ", ");
+    lua_pushfstring(L, "%I", (LUAI_UACINT)idx[k]);
+    luaL_addvalue(&b);
+  }
+  luaL_addchar(&b, ')');
+  luaL_pushresult(&b);
+  return lua_tostring(L, -1);
+}
+
 int lnl_arrayCall(lua_State *L) {
   nl_Array *a = lnl_selfArray(L);
   int k, top = lua_gettop(L);

@@ -51,6 +51,12 @@
    for "return lnl_error(...)". */
 int lnl_error(lua_State *L, const char *fname, const char *fmt, ...);
 
+/* Raises "numlu.<name>: takes no argument besides the array; <hint>" if
+   the function got more than its array at argument 1 (a single nil
+   aside): an argument that NumPy's function of the name takes must not be
+   ignored (G92) */
+void lnl_noArguments(lua_State *L, const char *fname, const char *hint);
+
 /* Pushes v as text in the shortest form that reads back exactly ("2.5",
    "0.1", "1e+300", "nan", "inf", "-inf"), independent of the locale, and
    returns it */

@@ -25,7 +25,8 @@
 ** ndim and the methods, which live in the metatable under their names:
 ** free, size, the writing methods assign, fill and set (lnlwrite.c), and
 ** those that are functions of numlu too: allclose, equal, isclose, the
-** functions of views (lnlviews.c), from later tasks the others),
+** functions of views (lnlviews.c), astype, copy, iscontiguous, isfortran,
+** ravel and totable (lnlcopy.c), from later tasks the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
 ** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone and
 ** __len (#A, the number of elements). Element access, size and fields take

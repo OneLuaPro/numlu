@@ -892,6 +892,10 @@ describe("element access and fields (API catalog section 2)", function()
             function() return A.itemsize end)
       usage("A.nbytes does not exist; use #A and A.dtype",
             function() return A.nbytes end)
+      usage("A.flatten does not exist; use A:ravel()",
+            function() return A:flatten() end)
+      usage("A.tolist does not exist; use A:totable()",
+            function() return A:tolist() end)
       usage("A.__gc does not exist", function() return A.__gc end)
       usage("A.1 does not exist", function() return A["1"] end)
       -- a long name is cut, a control byte written as \ddd (G81)
