@@ -6,8 +6,8 @@ shapes combine in elementwise operations.
 
 **Status:** numlu is under development. This page describes numlu as it is
 designed; the reference lists the functions that exist today. `A(...)` with
-indices and slices works since the task `api-index`; `A:size(k)`,
-`pairs(A)`, writing and the other views arrive with later tasks.
+indices and slices, `A[k]`, `A[k] = v`, `pairs(A)` and `A:size(k)` work;
+`set`, `assign`, `fill` and the other views arrive with later tasks.
 
 ## Memory order
 
@@ -144,6 +144,11 @@ least one axis, because there are no 0-D arrays.
   `A({2, 5}, ":"):fill(0)` sets every element.
 - Every assignment with a string key is an error: `A.shape = {2, 3}` with a
   hint to `reshape`, `A.dtype = "int64"` with a hint to `astype`.
+- An array does not grow: `A[#A + 1] = v` is an error.
+- A read-only array cannot be written; `A:copy()` gives one that can.
+
+A value that the array cannot hold is an error, and the array stays as it
+was.
 
 The same rule holds for every way of writing: a Lua number is converted as
 Lua converts it (a float with an integer value goes into an integer dtype,

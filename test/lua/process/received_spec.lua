@@ -11,7 +11,11 @@
 -- copy of the module (src/binding/hooks/), whose numlu.__testuse(A)
 -- holds an array as the operand of a core call, as a reduction will, and
 -- whose numlu.__testinternal() makes a userdata with the __lanesconvert
--- of lnl_lanesRefuse. Not under ThreadSanitizer (test/lua/CMakeLists.txt);
+-- of lnl_lanesRefuse. Also what of linear access (task api-linear, #259)
+-- needs lanes or the test copy: the charge by A[k] = v, pairs(A) and
+-- A:size(k), two lanes on one array (numlu.__testrefs counts the
+-- references to its buffer) and read-only arrays (numlu.__testreadonly).
+-- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
 
@@ -153,6 +157,19 @@ describe("the charge of a received array", function()
       assert.same({charge(1000), 0},
                   {charged("return B.dtype", "return B.ndim")})
       assert.same({charge(1000), 0}, {charged("return B.ndim", "return #B")})
+   end)
+
+   it("is charged once by A[k] = v, pairs(A) and A:size(k)", function()
+      assert.same({charge(1000), 0}, {charged("B[1] = 2", "B[2] = 3")})
+      assert.same({charge(1000), 0},
+                  {charged("return pcall(function() B[0] = 2 end)",
+                           "return B[1]")})
+      assert.same({charge(1000), 0},
+                  {charged("for _ in pairs(B) do end", "return B[1]")})
+      assert.same({charge(1000), 0},
+                  {charged("return B:size(1)", "return B:size()")})
+      assert.same({charge(1000), 0},
+                  {charged("return B:size()", "B[1] = 2")})
    end)
 
    it("is charged by a function that holds it as an operand", function()
@@ -313,6 +330,129 @@ describe("consumers of received arrays", function()
       local peak = numlu.memstats().peak_buffers - base
       assert.is_true(peak <= 3, "peak of " .. peak .. " buffers")
       assert.equals(base, live())
+   end)
+end)
+
+describe("one array in several lanes", function()
+   it("is read element by element by two lanes without a reference per "
+         .. "access (#164)", function()
+      -- Both lanes read all elements again and again while the main state
+      -- counts the references to the buffer: one per array object, here
+      -- and in each lane. A reference taken per access would show up in
+      -- the samples (and cost a shared cache line, 150 ns per element).
+      local n, rounds = 2000, 200
+      local A = numlu.zeros(n // 2, 2)
+      for k = 1, n do
+         A[k] = k
+      end
+      local linda = lanes.linda()
+      local reader = gen([[
+         return function(l, B, rounds)
+            l:send("ready", true)
+            l:receive(10, "go")
+            local sum = 0
+            for _ = 1, rounds do
+               for k = 1, #B do
+                  sum = sum + B[k]
+               end
+               for _, v in pairs(B) do
+                  sum = sum + v
+               end
+               for j = 1, B:size(2) do
+                  for i = 1, B:size(1) do
+                     sum = sum + B(i, j)
+                  end
+               end
+            end
+            l:send("done", sum)
+            l:receive(30, "end")
+            return true
+         end]])
+      local h1, h2 = reader(linda, A, rounds), reader(linda, A, rounds)
+      for _ = 1, 2 do
+         assert.equals("ready", (linda:receive(10, "ready")))
+      end
+      assert.equals(3, numlu.__testrefs(A))
+      linda:send("go", true)
+      linda:send("go", true)
+      local most, samples = 0, 0
+      repeat
+         for _ = 1, 100 do
+            most = math.max(most, numlu.__testrefs(A))
+            samples = samples + 1
+         end
+      until linda:count("done") == 2 or h1.status == "error"
+         or h2.status == "error"
+      assert.equals(3, most, "in " .. samples .. " samples")
+      local expected = 3.0 * rounds * (n * (n + 1) // 2)
+      for _ = 1, 2 do
+         local _, sum = linda:receive(10, "done")
+         assert.equals(expected, sum)
+      end
+      linda:send("end", true)
+      linda:send("end", true)
+      assert.same({n = 2, true, true}, table.pack(h1:join()))
+      assert.same({n = 2, true, true}, table.pack(h2:join()))
+      assert.is_true(A:free())
+      assert.equals(base, live())
+   end)
+
+   it("shows the elements that lanes wrote into their parts", function()
+      local A = numlu.zeros(2, 500)
+      local writer = gen([[
+         return function(V, sign)
+            for k = 1, #V do
+               V[k] = sign * k
+            end
+            return true
+         end]])
+      local h1, h2 = writer(A(1, ":"), 1), writer(A(2, ":"), -1)
+      assert.same({n = 2, true, true}, table.pack(h1:join()))
+      assert.same({n = 2, true, true}, table.pack(h2:join()))
+      for j = 1, 500 do
+         assert.equals(1.0 * j, A(1, j))
+         assert.equals(-1.0 * j, A(2, j))
+      end
+      A:free()
+   end)
+end)
+
+describe("a read-only array", function()
+   local refused = "the array is read-only; A:copy() gives one that can "
+      .. "be written"
+
+   it("can be read but not written, also through a slice", function()
+      local A = numlu.ones(2, 3)
+      local R = numlu.__testreadonly(A)
+      for _, V in ipairs{R, R(1, ":"), R({2, 1, -1}, ":")} do
+         local ok, msg = pcall(function() V[1] = 5 end)
+         assert.is_false(ok)
+         assert.matches("received_spec%.lua:%d+: ", msg)
+         assert.equals(refused, msg:sub(-#refused))
+         assert.equals(1.0, V[1])
+      end
+      -- the array itself stays writable, and the view shows it
+      A[1] = 7
+      assert.equals(7.0, R[1])
+      for k, v in pairs(R) do
+         assert.equals(A[k], v)
+      end
+      -- a wrong index is named first
+      local _, msg = pcall(function() R[0] = 5 end)
+      assert.matches("index 0: indices count from 1", msg, 1, true)
+   end)
+
+   it("stays read-only in a lane", function()
+      local R = numlu.__testreadonly(numlu.ones(3))
+      local r = table.pack(gen([[
+         return function(B)
+            local ok, msg = pcall(function() B[1] = 5 end)
+            return ok, msg, B[1]
+         end]])(R):join())
+      assert.is_true(r[1])
+      assert.is_false(r[2])
+      assert.matches(refused, r[3], 1, true)
+      assert.equals(1.0, r[4])
    end)
 end)
 

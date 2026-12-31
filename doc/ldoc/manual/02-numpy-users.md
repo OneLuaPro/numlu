@@ -149,7 +149,8 @@ options table</td></tr>
 <tr><td><code>for v in a.flat:</code></td>
 <td><code>for k = 1, #A do … A[k] … end</code> or
 <code>for k, v in pairs(A) do … end</code></td>
-<td>linear index and value in column order; <code>ipairs(A)</code> is not
+<td>linear index and value in column order (NumPy's <code>flat</code> goes
+row by row, <code>a.T.flat</code> as numlu); <code>ipairs(A)</code> is not
 supported and ends with the error of <code>A[#A + 1]</code></td></tr>
 </table>
 

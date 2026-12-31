@@ -8,9 +8,9 @@
 /*
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, and Lua values as elements (tasks api-create, bind-gc,
-** bind-lanes and api-index; design sections 5 to 8, #17, #64, #98, #164,
-** #192, #196, #200, #202, #205, #217, #222, #252, #253, #254, #258; G82,
-** G83, G84, G88)
+** bind-lanes, api-index and api-linear; design sections 5 to 8, #17, #64,
+** #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252, #253,
+** #254, #258, #259; G82, G83, G84, G88, G89)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -22,12 +22,15 @@
 ** reference: the header goes to the state "no buffer", as after
 ** A:free()), __index (A[k] in column order, the fields shape, dtype,
 ** ndim and the methods, which live in the metatable under their names:
-** free, from later tasks the others), __call (A(...), lnlindex.h),
-** __lanesclone and __len (#A, the number of elements). Element access
-** and fields take no reference to the buffer and allocate nothing while
-** they hold the data pointer: they read the element or the shape into C
-** variables first (design section 6); on a received array they first
-** charge it and run the threshold test once (lnl_exemptArray).
+** free and size, from later tasks the others), __newindex (A[k] = v; every
+** other assignment is an error), __pairs (k and A[k] in column order),
+** __call (A(...), lnlindex.h), __lanesclone and __len (#A, the number of
+** elements). Element access, size and fields take no reference to the
+** buffer and allocate nothing while they hold the data pointer: they read
+** the element or the shape into C variables first, and A[k] = v converts
+** the value without a call that could run a finalizer (design section 6);
+** on a received array they first charge it and run the threshold test
+** once (lnl_exemptArray).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
@@ -74,8 +77,8 @@ typedef union lnl_Element {
                                      dtype */
 
 /* Fills the metatable at index mt with __gc, __call, __close, __index,
-   __lanesclone, __len and the method free (called by luaopen_numlu on
-   the table of LNL_ARRAY_MT) */
+   __lanesclone, __len, __newindex, __pairs and the methods free and size
+   (called by luaopen_numlu on the table of LNL_ARRAY_MT) */
 void lnl_arrayMeta(lua_State *L, int mt);
 
 /* Pushes a new array of dtype and shape, column-major on a buffer of its
@@ -130,12 +133,13 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname);
    numlu.__array_mt, so a script can call a metamethod with anything. */
 nl_Array *lnl_selfArray(lua_State *L);
 
-/* The start of an exempt access (A[k], A(i, j), #A, the fields) to the
-   array a of lnl_selfArray: an array received from another lane and not
-   charged yet is charged now, and the threshold test runs once, as at
-   the start of every other function; the header is then checked again,
-   because the collection may have run a finalizer that released the
-   array (design section 6, #202, #254). Returns a. */
+/* The start of an exempt access (A[k], A[k] = v, A(i, j), #A, a step of
+   pairs(A), A:size(k), the fields) to the array a of lnl_selfArray: an
+   array received from another lane and not charged yet is charged now,
+   and the threshold test runs once, as at the start of every other
+   function; the header is then checked again, because the collection may
+   have run a finalizer that released the array (design section 6, #202,
+   #254). Returns a. */
 nl_Array *lnl_exemptArray(lua_State *L, nl_Array *a);
 
 /* The kind of the Lua value at idx as an element: NL_KIND_BOOL for a
@@ -154,7 +158,8 @@ int lnl_valueKind(lua_State *L, int idx);
    complex dtypes. dst has room and alignment for one element of dtype
    (an lnl_Element has both, and so has every element of an array of
    dtype); it is written only for LNL_ELEM_OK. Returns LNL_ELEM_*. Never
-   raises. */
+   raises and never runs a finalizer, so dst may be an element of an array
+   without a reference to its buffer (A[k] = v). */
 int lnl_toElement(lua_State *L, int idx, int dtype, void *dst);
 
 /* Raises the error for the code of lnl_toElement: "numlu.<name>: <what>

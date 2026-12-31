@@ -74,9 +74,10 @@ Each Lua state, the main state and every lane, collects its own garbage.
 numlu counts the bytes of the arrays a state creates and runs a full
 collection of that state when they pass a threshold (`numlu.gcoptions`).
 An array that a lane receives counts for the receiving state from its first
-use there on: an element (`A[k]`, `A(i, j)`), a slice, `#A`, a field such
-as `A.shape`, or a function of numlu that takes it. Then the lane frees what it received and no
-longer needs, even if it only reduces the arrays or reads a few elements.
+use there on: an element (`A[k]`, `A[k] = v`, `A(i, j)`), a slice, `#A`,
+`A:size(k)`, a field such as `A.shape`, or a function of numlu that takes
+it. Then the lane frees what it received and no longer needs, even if it
+only reduces the arrays or reads a few elements.
 `A:free()`, `<close>` and `numlu.isarray` do not count as a use.
 
 ### Forwarding lanes

@@ -7,9 +7,9 @@
 
 /*
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
-** free and <close>, __lanesclone, views, and Lua values as elements
-** (tasks api-create, bind-gc, bind-lanes and api-index; see lnlarray.h;
-** A(...) is in lnlindex.c)
+** size, pairs, free and <close>, __lanesclone, views, and Lua values as
+** elements (tasks api-create, bind-gc, bind-lanes, api-index and
+** api-linear; see lnlarray.h; A(...) is in lnlindex.c)
 */
 
 /***
@@ -359,40 +359,42 @@ static int m_len(lua_State *L) {
   return 1;
 }
 
-/* A[k]: the element k in column order (design section 8). The address
-   is computed from the shape and the strides of the header; the element
-   is read into a C variable before anything is pushed. */
-static int elementAt(lua_State *L, nl_Array *a) {
+/* The address of element k (from 0, less than the number of elements) in
+   column order (design section 8), from the shape and the strides of the
+   header; it fits, being inside the checked view */
+static char *elementAddress(nl_Array *a, int64_t k) {
   const int64_t *shape = nl_arrayShape(a), *strides = nl_arrayStrides(a);
-  int64_t count = nl_arrayCount(a), k, r, offset = 0;
-  int isnum;
+  int64_t offset = 0;
   int32_t j;
+  for (j = 0; j < a->ndim; j++) {
+    offset += k % shape[j] * strides[j];
+    k /= shape[j];
+  }
+  return nl_arrayData(a) + offset;
+}
+
+/* The linear index at argument 2, a number, of A[k] and A[k] = v; returns
+   it counted from 0. One that is not an integer in 1 ... #A raises. */
+static int64_t checkLinear(lua_State *L, const nl_Array *a) {
+  int64_t count = nl_arrayCount(a);
+  int isnum;
   lua_Integer key = lua_tointegerx(L, 2, &isnum);
   if (!isnum)
-    return lnl_error(L, NULL, "index %s is not an integer",
-                     lnl_pushNumber(L, (double)lua_tonumber(L, 2)));
+    lnl_error(L, NULL, "index %s is not an integer",
+              lnl_pushNumber(L, (double)lua_tonumber(L, 2)));
   if (key < 0)
-    return lnl_error(L, NULL, "index %I: nothing counts from the end; the "
-                     "last element is A[#A]", (LUAI_UACINT)key);
+    lnl_error(L, NULL, "index %I: nothing counts from the end; the last "
+              "element is A[#A]", (LUAI_UACINT)key);
   if (key == 0)
-    return lnl_error(L, NULL, "index 0: indices count from 1");
+    lnl_error(L, NULL, "index 0: indices count from 1");
   if (key > count) {
     if (count == 0)
-      return lnl_error(L, NULL, "index %I: the array has no elements",
-                       (LUAI_UACINT)key);
-    return lnl_error(L, NULL, "index %I: the array has %I element%s",
-                     (LUAI_UACINT)key, (LUAI_UACINT)count,
-                     count == 1 ? "" : "s");
+      lnl_error(L, NULL, "index %I: the array has no elements",
+                (LUAI_UACINT)key);
+    lnl_error(L, NULL, "index %I: the array has %I element%s",
+              (LUAI_UACINT)key, (LUAI_UACINT)count, count == 1 ? "" : "s");
   }
-  r = (int64_t)key - 1;
-  for (j = 0; j < a->ndim; j++) {               /* fits: inside the
-                                                   checked view */
-    k = r % shape[j];
-    r /= shape[j];
-    offset += k * strides[j];
-  }
-  lnl_pushElement(L, a->dtype, nl_arrayData(a) + offset);
-  return 1;
+  return (int64_t)key - 1;
 }
 
 /* The fields of an array, in the order of the reference */
@@ -400,7 +402,7 @@ static const char *const fieldNames[] = {"shape", "dtype", "ndim", NULL};
 
 /* Known NumPy attributes that are no field or method of numlu, read
    only when a field is missing (real, imag and size are methods, so
-   A.real is the method itself, as the migration page says) */
+   A.size is the method itself, as the migration page says) */
 static const struct {
   const char *name, *use;
 } numpyHints[] = {
@@ -553,7 +555,10 @@ static int m_index(lua_State *L) {
   nl_Array *a = lnl_selfArray(L);
   switch (lua_type(L, 2)) {
   case LUA_TNUMBER:
-    return elementAt(L, lnl_exemptArray(L, a));
+    a = lnl_exemptArray(L, a);
+    /* the element is read into a C variable before anything is pushed */
+    lnl_pushElement(L, a->dtype, elementAddress(a, checkLinear(L, a)));
+    return 1;
   case LUA_TSTRING:
     return fieldOf(L, a);
   default:
@@ -561,6 +566,98 @@ static int m_index(lua_State *L) {
                      "A.name; a key of type %s is neither",
                      luaL_typename(L, 2));
   }
+}
+
+/* __newindex with a key that is no number: only elements can be assigned
+   (design section 8, #192) */
+static int notAssignable(lua_State *L) {
+  static const char only[] = "only elements can: A[k] = v or "
+    "A:set(i, j, v)";
+  const char *key;
+  size_t klen;
+  if (lua_type(L, 2) != LUA_TSTRING)
+    return lnl_error(L, NULL, "a key of type %s cannot be assigned; %s",
+                     luaL_typename(L, 2), only);
+  key = lua_tolstring(L, 2, &klen);
+  if (strcmp(key, "shape") == 0 && klen == 5)
+    return lnl_error(L, NULL, "A.shape cannot be assigned; use "
+                     "A:reshape(...)");
+  if (strcmp(key, "dtype") == 0 && klen == 5)
+    return lnl_error(L, NULL, "A.dtype cannot be assigned; use "
+                     "A:astype(dtype)");
+  return lnl_error(L, NULL, "A.%s cannot be assigned; %s",
+                   lnl_pushShown(L, key, klen), only);
+}
+
+/* __newindex: A[k] = v writes element k in column order, by the writing
+   rule of design section 7. An exempt access like A[k] (#164): no
+   reference to the buffer, no threshold GC. Between the check of the
+   header and the write nothing runs a finalizer, which could release the
+   array: lnl_toElement only reads the value and compares its metatable.
+   It writes the element last and only if the value fits, so an error
+   leaves the array as it was. */
+static int m_newindex(lua_State *L) {
+  nl_Array *a = lnl_selfArray(L);
+  int64_t k;
+  int code;
+  lua_settop(L, 3);                             /* a script can call it
+                                                   with less */
+  if (lua_type(L, 2) != LUA_TNUMBER)
+    return notAssignable(L);
+  a = lnl_exemptArray(L, a);
+  k = checkLinear(L, a);
+  if ((a->flags & NL_ARRAY_READONLY) != 0)
+    return lnl_error(L, NULL, "the array is read-only; A:copy() gives one "
+                     "that can be written");
+  code = lnl_toElement(L, 3, a->dtype, elementAddress(a, k));
+  if (code != LNL_ELEM_OK)
+    return lnl_elementError(L, NULL, code, 3, a->dtype,
+                            lua_pushfstring(L, "the value for A[%I]",
+                                            (LUAI_UACINT)(k + 1)));
+  return 0;
+}
+
+/* The iterator of pairs(A): from the index k, 0 at the start, to k + 1 and
+   its element; nil after the last one. It keeps no state: every step
+   checks the array again, so a loop may write it, and one that frees it
+   gets the usual error. */
+static int nextElement(lua_State *L) {
+  nl_Array *a = lnl_exemptArray(L, lnl_selfArray(L));
+  lua_Integer k = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, k >= 0, 2, "an index from 0 on expected");
+  if (k >= nl_arrayCount(a)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, k + 1);
+  lnl_pushElement(L, a->dtype, elementAddress(a, (int64_t)k));
+  return 2;
+}
+
+/* __pairs: nextElement, A, 0. A released array is not refused here but by
+   the first step, whose error names the line of the loop; an error of
+   __pairs itself would come from the function pairs and name none. */
+static int m_pairs(lua_State *L) {
+  anyArray(L);
+  lua_pushcfunction(L, nextElement);
+  lua_pushvalue(L, 1);
+  lua_pushinteger(L, 0);
+  return 3;
+}
+
+/* A:size(k), the length of axis k, and A:size(), the number of elements
+   (#98). A nil that is written out is an error, not "no axis": it is
+   mostly a mistyped name (as in the slice {a, nil}, #90). */
+static int m_size(lua_State *L) {
+  nl_Array *a = lnl_exemptArray(L, lnl_selfArray(L));
+  int axis;
+  if (lua_isnone(L, 2))
+    return m_len(L);
+  if (lua_type(L, 2) != LUA_TNUMBER)            /* no strings */
+    return luaL_typeerror(L, 2, "number");
+  axis = lnl_checkAxis(L, "A:size", luaL_checkinteger(L, 2), a->ndim);
+  lua_pushinteger(L, (lua_Integer)nl_arrayShape(a)[axis]);
+  return 1;
 }
 
 void lnl_arrayMeta(lua_State *L, int mt) {
@@ -571,7 +668,10 @@ void lnl_arrayMeta(lua_State *L, int mt) {
     {"__index", m_index},
     {"__lanesclone", lnl_lanesClone},
     {"__len", m_len},
+    {"__newindex", m_newindex},
+    {"__pairs", m_pairs},
     {"free", m_free},
+    {"size", m_size},
     {NULL, NULL}
   };
   mt = lua_absindex(L, mt);
@@ -595,12 +695,30 @@ field is an error (`A.shpe does not exist; did you mean A.shape?`).
 `A(i, j)` reads an element by one index per axis, and with a slice it
 makes a view (`array:__call` below).
 
+`A[k] = v` writes element k, also through a view, which shares its memory.
+The value is converted to the dtype of the array: an integer dtype takes
+integers and floats with an integer value inside its range, a real dtype
+no complex value, bool only Booleans, and Booleans go only into bool; any
+other value is an error and leaves the array as it was. A read-only array
+cannot be written. An array does not grow (`A[#A + 1] = v` is an error),
+and fields cannot be assigned: `A:reshape(…)` and `A:astype(…)` take the
+place of NumPy's `a.shape = …` and `a.dtype = …`.
+
+`for k, v in pairs(A) do … end` walks the elements in the same order, `k`
+being the linear index; the loop may write `A[k]`. `ipairs(A)` is not
+supported: it ends with the error of `A[#A + 1]`.
+
     local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
     print(#A, A[1], A[2], A[6]) --> 6  1.0  4.0  6.0
+    A[2] = 40                   -- row 2, column 1
+    for k, v in pairs(A) do
+       A[k] = v / 2
+    end
+    print(A(2, 1))              --> 20.0
 
-NumPy: `np.ndarray`, `A[k]` is `a.flat[k - 1]` (`a[0]` is a row there) ·
-Fortran: an array of any rank, `A[k]` is `A(k)` of a 1-D array (MATLAB's
-linear index `A(k)`)
+NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
+`pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,
+`A[k]` is `A(k)` of a 1-D array (MATLAB's linear index `A(k)`)
 @type array
 */
 
@@ -658,6 +776,21 @@ NumPy: `a.dtype` (an object) · Fortran: `kind(A)`
 The number of axes, 1 to 32; there are no 0-D arrays.
 NumPy: `a.ndim` · Fortran: `rank(A)`
 @field ndim
+*/
+
+/***
+The length of one axis, or the number of elements.
+`A:size(k)` makes no table, unlike `A.shape[k]`; a slice to the end of
+an axis is `A({a, A:size(1)}, ":")`. `A:size()` is the same as `#A`.
+NumPy: `a.shape[k - 1]`, `a.size` · Fortran: `size(A, k)`, `size(A)`
+@function array:size
+@int[opt] k the axis, 1 to `A.ndim`; without it all elements count. A
+`nil` written out (`A:size(nil)`) is an error.
+@treturn integer the length of axis `k`, or the number of elements
+@raise an `error()` for an axis outside `1 … A.ndim`; the last axis is
+`A.ndim`
+@usage local A = numlu.zeros(2, 3)
+print(A:size(1), A:size(2), A:size()) --> 2  3  6
 */
 
 /***
