@@ -8,7 +8,7 @@
 /*
 ** test_core_buffer.c - buffers with an atomic reference count, own and
 ** foreign memory (core-buffer; design sections 4 to 6, #50, #51, #56,
-** #227, #239)
+** #227, #239, #267)
 **
 **   test_core_buffer <callback module> <data module> <control module>
 **
@@ -256,7 +256,7 @@ static void testForeign(void) {
   for (k = 0; k < 10; k++)
     data[k] = k + 0.5;
   initCalls(&calls, 1);
-  NL_CHECK_I64(nl_bufferFromForeign(data, 80, NL_BUFFER_READONLY,
+  NL_CHECK_I64(nl_bufferFromForeign(data, 0, 80, NL_BUFFER_READONLY,
                                     countRelease, &calls, NULL, &b),
                ==, NL_OK);
   if (b == NULL)
@@ -284,6 +284,63 @@ static void testForeign(void) {
   CHECK_COUNTS(c, before, 0, 0, 0, 0);
 }
 
+/* Memory that begins before the pointer the owner gives (a view with
+   negative strides, #267): the buffer starts at the lowest byte, release
+   gets the pointer of the owner */
+static void testForeignBefore(void) {
+  static const struct {
+    size_t before, size;
+    int status;
+  } cases[] = {
+    {0, 0, NL_OK}, {0, 80, NL_OK}, {8, 80, NL_OK}, {72, 80, NL_OK},
+    {80, 80, NL_OK}, {81, 80, NL_EINVAL}, {1, 0, NL_EINVAL},
+    /* below address 0, and beyond the last address */
+    {(size_t)INT64_MAX, (size_t)INT64_MAX, NL_EINVAL}
+  };
+  static double block[21];
+  double *data = block + 10;
+  size_t k;
+  Counts before = counts(), c;
+  for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+    Calls calls;
+    nl_Buffer *b;
+    int status;
+    initCalls(&calls, 0);
+    status = nl_bufferFromForeign(data, cases[k].before, cases[k].size, 0,
+                                  countRelease, &calls, NULL, &b);
+    NL_CHECK_MSG(status == cases[k].status, "case %d: status %d", (int)k,
+                 status);
+    if (b != NULL) {
+      NL_CHECK(b->data == (char *)data - cases[k].before);
+      NL_CHECK_U64(b->size, ==, cases[k].size);
+      NL_CHECK(b->handed == data);
+      c = counts();
+      CHECK_COUNTS(c, before, recordBytes(), 1, (int64_t)cases[k].size, 1);
+      NL_CHECK_I64(nl_atomicLoad(&calls.n), ==, 0);
+      NL_CHECK_I64(nl_bufferRelease(b), ==, 1);
+    }
+    NL_CHECK_I64(nl_atomicLoad(&calls.n), ==, 1);
+    NL_CHECK(calls.data == data && calls.ctx == &calls);
+  }
+  /* the end of the address space: the pointer is never used */
+  {
+    Calls calls;
+    nl_Buffer *b;
+    void *high = (void *)(UINTPTR_MAX - 100);
+    initCalls(&calls, 0);
+    NL_CHECK_I64(nl_bufferFromForeign(high, 0, 200, 0, countRelease, &calls,
+                                      NULL, &b), ==, NL_EINVAL);
+    NL_CHECK_I64(nl_atomicLoad(&calls.n), ==, 1);
+    initCalls(&calls, 0);
+    NL_CHECK_I64(nl_bufferFromForeign(high, 100, 200, 0, countRelease,
+                                      &calls, NULL, &b), ==, NL_OK);
+    NL_CHECK_I64(nl_bufferRelease(b), ==, 1);
+    NL_CHECK_I64(nl_atomicLoad(&calls.n), ==, 1);
+  }
+  c = counts();
+  CHECK_COUNTS(c, before, 0, 0, 0, 0);
+}
+
 static double staticValues[3] = {1.0, 2.0, 3.0};
 
 static void testForeignStatic(void) {
@@ -291,7 +348,7 @@ static void testForeignStatic(void) {
   Calls calls;
   Counts before = counts(), c;
   /* no callback (static memory): nothing to call at the end */
-  NL_CHECK_I64(nl_bufferFromForeign(staticValues, sizeof staticValues, 0,
+  NL_CHECK_I64(nl_bufferFromForeign(staticValues, 0, sizeof staticValues, 0,
                                     NULL, NULL, NULL, &b),
                ==, NL_OK);
   if (b == NULL)
@@ -316,7 +373,7 @@ static void testForeignStatic(void) {
   CHECK_COUNTS(c, before, 0, 0, 0, 0);
   /* a callback in the program, data on the stack (no module) */
   initCalls(&calls, 0);
-  NL_CHECK_I64(nl_bufferFromForeign(&calls, 0, 0, countRelease, &calls,
+  NL_CHECK_I64(nl_bufferFromForeign(&calls, 0, 0, 0, countRelease, &calls,
                                     NULL, &b),
                ==, NL_OK);
   if (b == NULL)
@@ -343,7 +400,7 @@ static void testForeignErrors(void) {
   /* every failure calls release exactly once, with data and ctx */
   initCalls(&calls, 0);
   b = (nl_Buffer *)&k;
-  NL_CHECK_I64(nl_bufferFromForeign(NULL, 8, 0, countRelease, &calls,
+  NL_CHECK_I64(nl_bufferFromForeign(NULL, 0, 8, 0, countRelease, &calls,
                                     NULL, &b),
                ==, NL_EINVAL);
   NL_CHECK(b == NULL);
@@ -352,7 +409,7 @@ static void testForeignErrors(void) {
 
   initCalls(&calls, 0);
   b = (nl_Buffer *)&k;
-  NL_CHECK_I64(nl_bufferFromForeign(&value, (size_t)INT64_MAX + 1, 0,
+  NL_CHECK_I64(nl_bufferFromForeign(&value, 0, (size_t)INT64_MAX + 1, 0,
                                     countRelease, &calls, NULL, &b),
                ==, NL_EINVAL);
   NL_CHECK(b == NULL);
@@ -362,7 +419,7 @@ static void testForeignErrors(void) {
   for (k = 0; k < sizeof badFlags / sizeof badFlags[0]; k++) {
     initCalls(&calls, 0);
     b = (nl_Buffer *)&k;
-    NL_CHECK_MSG(nl_bufferFromForeign(&value, 8, badFlags[k], countRelease,
+    NL_CHECK_MSG(nl_bufferFromForeign(&value, 0, 8, badFlags[k], countRelease,
                                       &calls, NULL, &b) == NL_EINVAL,
                  "flags 0x%x", (unsigned)badFlags[k]);
     NL_CHECK(b == NULL);
@@ -373,7 +430,7 @@ static void testForeignErrors(void) {
   initCalls(&calls, 0);
   nl_testFailAlloc(1);
   b = (nl_Buffer *)&k;
-  NL_CHECK_I64(nl_bufferFromForeign(&value, 8, 0, countRelease, &calls,
+  NL_CHECK_I64(nl_bufferFromForeign(&value, 0, 8, 0, countRelease, &calls,
                                     NULL, &b),
                ==, NL_ENOMEM);
   NL_CHECK(b == NULL);
@@ -381,13 +438,13 @@ static void testForeignErrors(void) {
   NL_CHECK(calls.data == &value);
   /* the same without a callback: nothing to call, no crash */
   nl_testFailAlloc(1);
-  NL_CHECK_I64(nl_bufferFromForeign(&value, 8, 0, NULL, NULL, NULL, &b),
+  NL_CHECK_I64(nl_bufferFromForeign(&value, 0, 8, 0, NULL, NULL, NULL, &b),
                ==, NL_ENOMEM);
   NL_CHECK(b == NULL);
   /* with the low-memory callback the retry succeeds */
   initCalls(&calls, 0);
   nl_testFailAlloc(1);
-  NL_CHECK_I64(nl_bufferFromForeign(&value, 8, 0, countRelease, &calls,
+  NL_CHECK_I64(nl_bufferFromForeign(&value, 0, 8, 0, countRelease, &calls,
                                     &low, &b),
                ==, NL_OK);
   NL_CHECK_I64(lm.calls, ==, 1);
@@ -398,7 +455,7 @@ static void testForeignErrors(void) {
   initCalls(&calls, 0);
   lm.failRetry = 1;
   nl_testFailAlloc(1);
-  NL_CHECK_I64(nl_bufferFromForeign(&value, 8, 0, countRelease, &calls,
+  NL_CHECK_I64(nl_bufferFromForeign(&value, 0, 8, 0, countRelease, &calls,
                                     &low, &b),
                ==, NL_ENOMEM);
   NL_CHECK_I64(lm.calls, ==, 2);
@@ -468,7 +525,7 @@ static void testThreads(void) {
     data[0] = 17;
     r.own->data[0] = 42;
     initCalls(&r.calls, 1);
-    if (nl_bufferFromForeign(data, 64, 0, countRelease, &r.calls, NULL,
+    if (nl_bufferFromForeign(data, 0, 64, 0, countRelease, &r.calls, NULL,
                              &r.foreign) != NL_OK) {
       NL_CHECK_MSG(0, "round %d: no foreign buffer", round);
       nl_bufferRelease(r.own);
@@ -607,11 +664,11 @@ static void testPinModules(void) {
   if (heapData == NULL)
     return;
   heapData[0] = 5.0;
-  NL_CHECK_I64(nl_bufferFromForeign(heapData, 4 * sizeof(double), 0,
+  NL_CHECK_I64(nl_bufferFromForeign(heapData, 0, 4 * sizeof(double), 0,
                                     release, &released, NULL, &heap),
                ==, NL_OK);
   fixedData = dataFn();
-  NL_CHECK_I64(nl_bufferFromForeign(fixedData, 4 * sizeof(double),
+  NL_CHECK_I64(nl_bufferFromForeign(fixedData, 0, 4 * sizeof(double),
                                     NL_BUFFER_READONLY, NULL, NULL, NULL,
                                     &fixed),
                ==, NL_OK);
@@ -658,6 +715,7 @@ int main(int argc, char **argv) {
   NL_RUN(testRefs);
   NL_RUN(testOwnNoMemory);
   NL_RUN(testForeign);
+  NL_RUN(testForeignBefore);
   NL_RUN(testForeignStatic);
   NL_RUN(testForeignErrors);
   NL_RUN(testThreads);

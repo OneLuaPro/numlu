@@ -25,9 +25,10 @@
 ** The functions here know neither Lua nor MKL. They do not allocate the
 ** header itself, only the buffer of a new array; the caller provides
 ** memory for NL_ARRAY_SIZE(ndim) bytes. Every header that holds a
-** reference is made by nl_arrayNew, nl_arrayView or nl_arrayClone, which
-** check what they are given; nothing fills an nl_Array by hand (G71). A
-** new array can be turned into row order with nl_arrayRowOrder (#263).
+** reference is made by nl_arrayNew, nl_arrayView, nl_arrayFromForeign or
+** nl_arrayClone, which check what they are given; nothing fills an
+** nl_Array by hand (G71). A new array can be turned into row order with
+** nl_arrayRowOrder (#263).
 **
 ** The state "no buffer" (buffer NULL) is the state after nl_arrayRelease
 ** (A:free(), __close, __gc) and after a failed nl_arrayNew or
@@ -131,9 +132,8 @@ void nl_arrayFortranStrides(int32_t ndim, const int64_t *shape,
    [buffer->data, buffer->data + buffer->size), and for an array without
    elements 0 <= offset <= size (NL_EINVAL). strides NULL means
    column-major contiguous. Stores a short English reason for a failure
-   in *why, NULL on success (a constant string; why may be NULL), for the
-   error messages of capi-foreign. Returns NL_OK, NL_EINVAL or NL_ESHAPE
-   (borrows everything). */
+   in *why, NULL on success (a constant string; why may be NULL). Returns
+   NL_OK, NL_EINVAL or NL_ESHAPE (borrows everything). */
 int nl_arrayCheck(const nl_Buffer *buffer, int64_t offset, int dtype,
                   int32_t ndim, const int64_t *shape,
                   const int64_t *strides, uint32_t flags, const char **why);
@@ -158,6 +158,38 @@ int nl_arrayView(nl_Array *a, nl_Buffer *buffer, int64_t offset, int dtype,
    be allocated; on failure *a has no buffer (and ndim 0). */
 int nl_arrayNew(nl_Array *a, int dtype, int32_t ndim, const int64_t *shape,
                 int zero, const nl_LowMemory *lowMemory);
+
+/* Foreign memory and the array on it, as the C API entry fromForeign gets
+   them (design section 4, #56, #267) */
+typedef struct nl_Foreign {
+  void *data;                     /* the element with index 1 in all
+                                     axes */
+  int32_t dtype;
+  int32_t ndim;
+  const int64_t *shape;
+  const int64_t *strides;         /* bytes; NULL: column-major */
+  uint32_t flags;                 /* NL_ARRAY_READONLY or 0 */
+  nl_Release release;             /* release(data, ctx); may be NULL */
+  void *ctx;
+} nl_Foreign;
+
+/* Makes *a an array on the foreign memory f, on a new buffer that only *a
+   references. Takes over f->data on entry (owns): f->release is called
+   exactly once, by the last reference on success, before returning on
+   failure; nothing of f is read after that call. The buffer spans the
+   bytes from the lowest to the highest element (none for an array without
+   elements). Checks f as nl_arrayCheck does (nothing is allocated for a
+   refused one); besides, data must not be NULL, also without elements,
+   and stride 0 on an axis longer than 1 needs NL_ARRAY_READONLY if there
+   are elements: one of them would be visible several times. The flag
+   goes to the buffer, so every view of it is read-only. a must hold no
+   reference and have room for NL_ARRAY_SIZE(f->ndim) bytes. lowMemory is
+   passed to nl_alloc for the record of the buffer (may be NULL). Returns
+   NL_OK, NL_EINVAL, NL_ESHAPE or NL_ENOMEM; on failure *a has no buffer
+   (and ndim 0) and *why holds the reason, as in nl_arrayCheck (borrows
+   f, shape and strides). */
+int nl_arrayFromForeign(nl_Array *a, const nl_Foreign *f,
+                        const nl_LowMemory *lowMemory, const char **why);
 
 /* Gives the array a, just made by nl_arrayNew, the strides of row order
    (A:copy{order = "C"}): the last axis runs fastest, its stride is the

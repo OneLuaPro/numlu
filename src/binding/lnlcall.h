@@ -10,8 +10,8 @@
 ** accounting with the threshold GC, the low-memory callback, the operands
 ** of the core call; numlu.gcoptions and numlu.memstats (task bind-gc;
 ** design section 6, #54, #55, #101, #107, #138, #164, #192, #196, #199,
-** #200, #201, #202, #203, #205, #212, #253, #254; G31, G48, G49, G52,
-** G83, G84)
+** #200, #201, #202, #203, #205, #212, #253, #254, #267; G31, G48, G49,
+** G52, G83, G84)
 **
 ** Every binding function that creates an array or holds operands runs in
 ** an lnl_Call on its C stack, in this order (design section 6, rules (1)
@@ -119,6 +119,20 @@ void lnl_callCharge(lnl_Call *call, int64_t bytes);
    lnl_checkArray and the exempt accesses call it; a binding function
    needs it only for an array it finds without lnl_checkArray. */
 void lnl_callReceived(lua_State *L, nl_Array *a);
+
+/* Charges every received array among the arguments 1 ... top
+   (lnl_callReceived), as lnl_callBegin does before its test. Runs no
+   collection and never raises: for a function that has to call
+   lnl_callBegin where the arguments are out of reach (fromForeign of the
+   C API, lnlcapi.c). */
+void lnl_callArguments(lua_State *L);
+
+/* The emergency collection of the state outside a call: a full
+   collection, also while the collector is stopped, which resets the
+   counter as the threshold GC does. Returns 1, or 0 if Lua refused it
+   (inside a finalizer). Never raises (entry lowMemory of the C API,
+   #108). */
+int lnl_callCollect(lua_State *L);
 
 /* Holds the operands of the core call, the arrays at the arguments
    args[0 ... n-1] (n >= 1): reads each header again and raises the

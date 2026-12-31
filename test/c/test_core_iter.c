@@ -475,7 +475,7 @@ static void testInitErrors(void) {
   }
   {
     static double ro[16];
-    if (nl_bufferFromForeign(ro, sizeof ro, NL_BUFFER_READONLY, NULL, NULL,
+    if (nl_bufferFromForeign(ro, 0, sizeof ro, NL_BUFFER_READONLY, NULL, NULL,
                              NULL, &rb) == NL_OK) {
       NL_CHECK(view(&sr.a, rb, 0, NL_FLOAT64, 1, &n4, NULL));
       NL_CHECK_I64(nl_iterInit(&it, &sr.a, 0, in, 0, NULL), ==, NL_EINVAL);
@@ -1060,9 +1060,9 @@ static void testOverlapNamed(void) {
     nl_arrayRelease(&sb.a);
   }
   /* two foreign buffers on the same memory: decided by the addresses */
-  if (nl_bufferFromForeign(mem, sizeof mem, 0, NULL, NULL, NULL, &f1)
+  if (nl_bufferFromForeign(mem, 0, sizeof mem, 0, NULL, NULL, NULL, &f1)
       == NL_OK
-      && nl_bufferFromForeign(mem, sizeof mem, 0, NULL, NULL, NULL, &f2)
+      && nl_bufferFromForeign(mem, 0, sizeof mem, 0, NULL, NULL, NULL, &f2)
              == NL_OK) {
     nl_Iter it;
     const nl_Array *in[1];

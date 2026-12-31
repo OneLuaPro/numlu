@@ -57,6 +57,25 @@ describe("scale", function()
       assert.same({0}, scale.scaled(numlu.zeros(0), 2).shape)
    end)
 
+   it("hands over a block of its own", function()
+      local before = numlu.memstats()
+      local y = scale.ramp(1000)
+      assert.equals("float64", y.dtype)
+      assert.same({1000}, y.shape)
+      assert.equals(1000.0, y[1000])
+      assert.same({1.0, 500.0, 999.0}, y{1, 999, 499}:totable())
+      y[2] = -1
+      assert.equals(-3.0, scale.scaled(y, 3)[2])
+      local now = numlu.memstats()
+      assert.equals(before.foreign_bytes + 8000, now.foreign_bytes)
+      assert.equals(before.foreign_buffers + 1, now.foreign_buffers)
+      y = nil -- luacheck: ignore 311
+      collectgarbage()
+      collectgarbage()
+      assert.equals(before.foreign_bytes, numlu.memstats().foreign_bytes)
+      assert.is_false((pcall(scale.ramp, 0)))
+   end)
+
    it("refuses other arguments", function()
       local function refuses(text, ...)
          local ok, msg = pcall(scale.scaled, ...)
@@ -87,6 +106,6 @@ describe("the manual page", function()
          assert.is_truthy(source:find("\n" .. block .. "\n", 1, true),
                           "not in scale.c:\n" .. block)
       end
-      assert.equals(3, n)
+      assert.equals(4, n)
    end)
 end)

@@ -6,8 +6,8 @@
 */
 
 /*
-** numlu.h - the public C API of numlu (task capi-base; doc/DESIGN.md,
-** section 4; doc/API.md, section 18; manual page "The C API")
+** numlu.h - the public C API of numlu (doc/DESIGN.md, section 4;
+** doc/API.md, section 18; manual page "The C API")
 **
 ** Other C modules create and read numlu arrays through this header. They
 ** do not link against numlu.dll: numlu stores a table of functions in the
@@ -48,7 +48,7 @@ extern "C" {
    grows at its end, and a module runs with every numlu of the same major
    version and at least its minor version. */
 #define NUMLU_CAPI_MAJOR 0
-#define NUMLU_CAPI_MINOR 1
+#define NUMLU_CAPI_MINOR 2
 
 /* The field of the Lua registry that holds the table, a light userdata;
    the name contains the major version */
@@ -126,11 +126,12 @@ typedef struct numlu_CAPI {
   ** A collector step runs the finalizers of dead objects, and a finalizer
   ** may call A:free() on the very array. Such calls are every lua_push...
   ** and lua_new... that creates an object, luaL_Buffer, luaL_error,
-  ** numlu_import, create, and checkArray and testArray on an array that
-  ** was just received from another lane. So a C function works in this
-  ** order:
+  ** numlu_import, create, fromForeign, lowMemory, and checkArray and
+  ** testArray on an array that was just received from another lane. So a C
+  ** function works in this order:
   **   1. check ALL arguments (checkArray, luaL_check...);
-  **   2. create ALL outputs and Lua objects (create, lua_newtable, ...);
+  **   2. create ALL outputs and Lua objects (create, fromForeign,
+  **      lua_newtable, ...);
   **      copy the numbers needed for that (dtype, ndim, a length) out of
   **      an earlier info, do not keep its pointers;
   **   3. then call info and compute with the pointers, without any such
@@ -157,6 +158,54 @@ typedef struct numlu_CAPI {
      argument and if there is not enough memory. */
   void *(*create)(lua_State *L, int32_t dtype, int32_t ndim,
                   const int64_t *shape);
+
+  /* Pushes a new array on memory of the module, without a copy, for
+  ** example the buffer of a measuring device.
+  **
+  ** Ownership: numlu owns the memory from the call on. It calls
+  ** release(data, ctx) exactly once, with the very data and ctx of this
+  ** call: when the last reference to the memory is gone (the array, every
+  ** view of it, clones in other lanes), or, if fromForeign raises an
+  ** error, before it raises. So the module never releases the memory
+  ** itself after the call, and does not touch it after an error.
+  ** release may run in any thread, inside Lua's collector and when a Lua
+  ** state is closed: it must not touch Lua or call an entry of this
+  ** table. numlu keeps the module that contains release loaded until the
+  ** process ends. release may be NULL for memory that is never released;
+  ** if data lies in a module (a static array), that module stays loaded
+  ** instead.
+  **
+  ** The elements: data points to the element with index 1 in all axes; it
+  ** must not be NULL, also without elements, and must be aligned for the
+  ** base type of dtype (complex128: like double). dtype, ndim and shape
+  ** are as for create. strides holds ndim strides in bytes, multiples of
+  ** the element size; NULL means contiguous in column order. A negative
+  ** stride is allowed: the other elements then lie below data. Stride 0
+  ** on an axis longer than 1 shows one element several times and needs
+  ** NUMLU_READONLY. shape and strides are copied first; they may come from
+  ** an info or lie in memory that release frees.
+  **
+  ** flags is 0, or NUMLU_READONLY for memory that Lua must not write; that
+  ** holds for every view of the array too. The module may go on reading and
+  ** writing the memory while the array lives, but numlu takes no lock.
+  **
+  ** The bytes from the lowest to the highest element count for numlu's
+  ** collection threshold like the memory of its own arrays, so that
+  ** dropped arrays are collected in time. May run the collector: pointers
+  ** fetched with info before it may be invalid. Raises an error for an
+  ** invalid argument and if there is not enough memory. */
+  void (*fromForeign)(lua_State *L, void *data, int32_t dtype,
+                      int32_t ndim, const int64_t *shape,
+                      const int64_t *strides, uint32_t flags,
+                      void (*release)(void *data, void *ctx), void *ctx);
+
+  /* Runs a full collection, for a module whose own allocation has failed:
+     arrays that Lua no longer uses give up their memory, so the module can
+     try again. Also runs while the script has stopped the collector.
+     Returns 1, or 0 if the collection could not run (inside a finalizer);
+     never raises an error. Pointers fetched with info before it may be
+     invalid: fetch them again. */
+  int32_t (*lowMemory)(lua_State *L);
 } numlu_CAPI;
 
 /* ---- Import ------------------------------------------------------------- */

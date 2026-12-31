@@ -42,6 +42,7 @@ int nl_bufferNew(size_t size, int zero, const nl_LowMemory *lowMemory,
   b->size = size;
   b->flags = 0;
   b->release = NULL;
+  b->handed = NULL;
   b->ctx = NULL;
   if (zero && size > 0)
     memset(b->data, 0, size);
@@ -49,14 +50,18 @@ int nl_bufferNew(size_t size, int zero, const nl_LowMemory *lowMemory,
   return NL_OK;
 }
 
-int nl_bufferFromForeign(void *data, size_t size, uint32_t flags,
-                         nl_Release release, void *ctx,
+int nl_bufferFromForeign(void *data, size_t before, size_t size,
+                         uint32_t flags, nl_Release release, void *ctx,
                          const nl_LowMemory *lowMemory, nl_Buffer **out) {
   int64_t bytes;
   nl_Buffer *b;
   int status;
   *out = NULL;
-  if (data == NULL || nl_toI64(size, &bytes)
+  /* the sums as unsigned numbers, before a pointer outside the memory is
+     formed */
+  if (data == NULL || nl_toI64(size, &bytes) || before > size
+      || before > (uintptr_t)data
+      || size - before > UINTPTR_MAX - (uintptr_t)data
       || (flags & ~NL_BUFFER_READONLY) != 0) {
     status = NL_EINVAL;
     goto fail;
@@ -68,10 +73,11 @@ int nl_bufferFromForeign(void *data, size_t size, uint32_t flags,
   }
   /* nothing below fails: the buffer owns the memory from here on */
   nl_atomicInit(&b->refs, 1);
-  b->data = (char *)data;
+  b->data = (char *)data - before;
   b->size = size;
   b->flags = flags | NL_BUFFER_FOREIGN;
   b->release = release;
+  b->handed = data;
   b->ctx = ctx;
   /* the callback, or the static data of a module loaded only in a lane
      that ends, must stay mapped until the last reference (#227) */
@@ -108,7 +114,7 @@ int nl_bufferRelease(nl_Buffer *b) {
     nl_atomicFetchAdd(&foreignBytes, -(int64_t)b->size);
     nl_atomicFetchAdd(&foreignBuffers, -1);
     if (b->release != NULL)
-      b->release(b->data, b->ctx);
+      b->release(b->handed, b->ctx);
     nl_free(b, sizeof *b);
   }
   else

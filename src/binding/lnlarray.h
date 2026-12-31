@@ -17,7 +17,8 @@
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
 ** metatable LNL_ARRAY_MT (lnlmodule.h). lnl_newArray makes one on a
-** buffer of its own, lnl_newView one on the buffer of another; nothing
+** buffer of its own, lnl_newView one on the buffer of another,
+** lnl_newForeign one on the memory of another module (C API); nothing
 ** else creates the userdata or sets the metatable, except lanes, which
 ** makes the clone in another state and fills it through __lanesclone
 ** (lnllanes.h). The metatable has __gc and __close (both give up the
@@ -126,6 +127,19 @@ nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
 nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
                       int32_t ndim, const int64_t *shape,
                       const int64_t *strides, uint32_t flags);
+
+/* Pushes a new array on the foreign memory f (nl_arrayFromForeign), charged
+   to the counter of the state with the bytes that its elements span plus
+   LNL_ARRAY_CHARGE (#108). f->ndim must be 1 ... NL_MAXDIM, f->dtype a
+   dtype code and every length >= 0 (the caller checked them); f->shape and
+   f->strides must be copies that no finalizer can free. Sets *taken to 1
+   right before the core takes over the memory: if an error is raised with
+   *taken 0, the caller still owns it and calls f->release; with 1 it has
+   been released. Raises "numlu_CAPI.fromForeign: " and the reason of
+   nl_arrayFromForeign, or Lua's memory error. Must not be called while
+   the call holds operands. Returns the header in the userdata (borrows
+   f). */
+nl_Array *lnl_newForeign(lnl_Call *call, const nl_Foreign *f, int *taken);
 
 /* The header if the value at idx is a numlu array (also one that has
    been released), else NULL; never raises */

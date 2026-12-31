@@ -7,8 +7,10 @@
 -- section 4, catalog section 18, #266) through the foreign C module
 -- capimod (test/lua/capimod.c): the import and its version check,
 -- testArray, checkArray, info and create, and finalizers that release an
--- argument while create runs. Runs against the test copy of the module
--- (src/binding/hooks/) for numlu.__testfailalloc and numlu.__testrefs.
+-- argument while create runs; fromForeign and lowMemory only in short,
+-- their contract is tested in capi_foreign_spec.lua. Runs against the test
+-- copy of the module (src/binding/hooks/) for numlu.__testfailalloc and
+-- numlu.__testrefs.
 
 require "nlspec"
 
@@ -65,13 +67,13 @@ after_each(function()
 end)
 
 describe("numlu_import", function()
-   it("finds the table of version 0.1 in the registry", function()
+   it("finds the table of version 0.2 in the registry", function()
       assert.equals("userdata", type(registry[key]))
       local major, minor, size, here = capi.version()
-      assert.same({0, 1}, {major, minor})
+      assert.same({0, 2}, {major, minor})
       assert.equals(here, size)
-      -- three numbers and four entries
-      assert.equals(16 + 4 * 8, size)
+      -- three numbers and six entries
+      assert.equals(16 + 6 * 8, size)
       capi.import()
    end)
 
@@ -104,21 +106,21 @@ describe("numlu_import", function()
    end
 
    local function needs(have)
-      return "this module needs version 0.1 of numlu's C API, the loaded "
+      return "this module needs version 0.2 of numlu's C API, the loaded "
          .. "numlu has " .. have .. "; rebuild the module with the numlu.h "
          .. "of that numlu"
    end
 
    it("refuses another version or a shorter table", function()
-      assert.matches(needs "0.2", with(capi.fake(0, 2, 0)), 1, true)
-      assert.matches(needs "0.2", with(capi.fake(0, 2, 8)), 1, true)
-      assert.matches(needs "0.0", with(capi.fake(0, 0, 0)), 1, true)
-      assert.matches(needs "1.1", with(capi.fake(1, 1, 0)), 1, true)
-      assert.matches(needs "0.1", with(capi.fake(0, 1, -8)), 1, true)
+      assert.matches(needs "0.3", with(capi.fake(0, 3, 0)), 1, true)
+      assert.matches(needs "0.3", with(capi.fake(0, 3, 8)), 1, true)
+      assert.matches(needs "0.1", with(capi.fake(0, 1, -16)), 1, true)
+      assert.matches(needs "1.2", with(capi.fake(1, 2, 0)), 1, true)
+      assert.matches(needs "0.2", with(capi.fake(0, 2, -8)), 1, true)
       -- the right version is found, only the table is not the real one
-      assert.matches("capimod: another table", with(capi.fake(0, 1, 0)), 1,
+      assert.matches("capimod: another table", with(capi.fake(0, 2, 0)), 1,
                      true)
-      assert.matches("capimod: another table", with(capi.fake(0, 1, 8)), 1,
+      assert.matches("capimod: another table", with(capi.fake(0, 2, 8)), 1,
                      true)
    end)
 
@@ -359,6 +361,18 @@ describe("create", function()
                 local r = capi.create(9, 10)
                 return r
       end)
+   end)
+end)
+
+describe("fromForeign and lowMemory", function()
+   it("leave the stack as numlu.h says", function()
+      local A = capi.foreign(5)
+      assert.same({1.0, 2.0, 3.0, 4.0, 5.0}, A:totable())
+      local B = capi.foreign(1, "another argument", {})
+      assert.equals(1.0, B[1])
+      assert.equals(1, capi.lowmem())
+      assert.equals(1, capi.lowmem())
+      assert.is_true(A:free())
    end)
 end)
 

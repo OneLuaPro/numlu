@@ -7,7 +7,7 @@
 
 /*
 ** nlbuffer.h - the buffers of numlu (task core-buffer; design sections 4
-** to 6, #50, #51, #56, #239)
+** to 6, #50, #51, #56, #239, #267)
 **
 ** A buffer owns a block of memory and counts its references atomically.
 ** Every array is a view on one buffer (core-array): views, clones in
@@ -63,6 +63,10 @@ typedef struct nl_Buffer {
                                    the span the caller gave */
   uint32_t flags;               /* NL_BUFFER_* */
   nl_Release release;           /* foreign only, may be NULL */
+  void *handed;                 /* foreign only, passed to release: the
+                                   pointer the owner gave, which lies
+                                   behind data for a view with negative
+                                   strides (#240, #267) */
   void *ctx;                    /* foreign only, passed to release */
 } nl_Buffer;
 
@@ -79,18 +83,21 @@ int nl_bufferNew(size_t size, int zero, const nl_LowMemory *lowMemory,
    Takes over data on entry (owns): whatever the result, release(data,
    ctx) is called exactly once, at the last reference on success, before
    returning on failure (the caller can no longer clean up after a
-   failure, design section 4). size is the span of the data in bytes
-   (counted in nl_bufferForeignStats and, by the binding, for the GC
-   trigger). flags may contain NL_BUFFER_READONLY only. release may be
-   NULL (static memory). Pins the module of release, or without release
-   the module that contains data; a module that cannot be pinned (none,
-   or on Linux the main program) is no error (#195). lowMemory is passed
-   to nl_alloc for the record (may be NULL).
+   failure, design section 4). The memory of the buffer is the size bytes
+   from data - before on; before is 0 unless elements lie below data (a
+   view with negative strides, whose element 1 data is). size is counted
+   in nl_bufferForeignStats and, by the binding, for the GC trigger.
+   flags may contain NL_BUFFER_READONLY only. release may be NULL (static
+   memory). Pins the module of release, or without release the module
+   that contains data; a module that cannot be pinned (none, or on Linux
+   the main program) is no error (#195). lowMemory is passed to nl_alloc
+   for the record (may be NULL).
    Returns NL_OK and stores the buffer in *out; NL_EINVAL if data is
-   NULL, size is larger than INT64_MAX or flags has another bit;
+   NULL, before is larger than size, size larger than INT64_MAX, the
+   bytes reach beyond the address space or flags has another bit;
    NL_ENOMEM if the record cannot be allocated; on failure *out is NULL. */
-int nl_bufferFromForeign(void *data, size_t size, uint32_t flags,
-                         nl_Release release, void *ctx,
+int nl_bufferFromForeign(void *data, size_t before, size_t size,
+                         uint32_t flags, nl_Release release, void *ctx,
                          const nl_LowMemory *lowMemory, nl_Buffer **out);
 
 /* Adds a reference to b (borrows b; the caller owns the new reference).

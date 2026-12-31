@@ -659,7 +659,7 @@ static void testForeign(void) {
   int64_t shape[1], strides[1];
   int dtype;
   shape[0] = 16;
-  if (nl_bufferFromForeign(block, sizeof block, NL_BUFFER_READONLY, NULL,
+  if (nl_bufferFromForeign(block, 0, sizeof block, NL_BUFFER_READONLY, NULL,
                            NULL, NULL, &b) != NL_OK) {
     NL_CHECK_MSG(0, "no foreign buffer");
     return;
@@ -673,7 +673,7 @@ static void testForeign(void) {
 
   /* data at an odd address: each dtype by the alignment of its base
      type, also at every offset */
-  if (nl_bufferFromForeign(bytes + 1, 32, 0, NULL, NULL, NULL, &b)
+  if (nl_bufferFromForeign(bytes + 1, 0, 32, 0, NULL, NULL, NULL, &b)
       != NL_OK) {
     NL_CHECK_MSG(0, "no foreign buffer");
     return;
@@ -694,6 +694,177 @@ static void testForeign(void) {
   }
   NL_CHECK_I64(nl_bufferRefs(b), ==, 1);
   nl_bufferRelease(b);
+}
+
+/* nl_arrayFromForeign: arrays on foreign memory (capi-foreign, #267). The
+   callback lies in the test program itself, which on Linux cannot be
+   pinned and is never unloaded (#195): that is no error. */
+typedef struct Released {
+  int calls;
+  void *data;
+  int64_t *dims;                  /* spoiled by the callback, as if it
+                                     freed them */
+} Released;
+
+static void onRelease(void *data, void *ctx) {
+  Released *r = (Released *)ctx;
+  int k;
+  r->calls++;
+  r->data = data;
+  for (k = 0; k < 6; k++)
+    r->dims[k] = -99;
+}
+
+static int64_t foreignBytes(void) {
+  nl_ForeignStats f;
+  nl_bufferForeignStats(&f);
+  return f.liveBytes;
+}
+
+static void testFromForeign(void) {
+  static const struct {
+    int32_t ndim;
+    int64_t shape[3], strides[3];
+    int first;                    /* index of element 1 in block */
+    uint32_t flags;
+    int64_t before, span;         /* bytes, found by hand */
+    const char *why;              /* NULL: accepted */
+  } cases[] = {
+    {2, {3, 4, 0}, {8, 24, 0}, 0, 0, 0, 96, NULL},
+    {1, {12, 0, 0}, {-8, 0, 0}, 11, 0, 88, 96, NULL},
+    {2, {3, 4, 0}, {8, -24, 0}, 9, 0, 72, 96, NULL},
+    {2, {3, 4, 0}, {-32, 8, 0}, 8, 0, 64, 96, NULL},
+    {3, {2, 3, 2}, {-16, 32, -8}, 5, 0, 24, 96, NULL},
+    {1, {4, 0, 0}, {16, 0, 0}, 1, NL_ARRAY_READONLY, 0, 56, NULL},
+    {1, {5, 0, 0}, {0, 0, 0}, 3, NL_ARRAY_READONLY, 0, 8, NULL},
+    {2, {1, 3, 0}, {0, 8, 0}, 3, 0, 0, 24, NULL},
+    {2, {0, 3, 0}, {8, 0, 0}, 3, 0, 0, 0, NULL},
+    {1, {0, 0, 0}, {INT64_MIN, 0, 0}, 3, 0, 0, 0, NULL},
+    {1, {5, 0, 0}, {0, 0, 0}, 3, 0, 0, 0,
+     "stride 0 on an axis longer than 1 is allowed only for a read-only "
+     "array"},
+    {1, {5, 0, 0}, {12, 0, 0}, 3, 0, 0, 0,
+     "a stride is not a multiple of the element size"},
+    {1, {5, 0, 0}, {8, 0, 0}, 3, 2, 0, 0, "an unknown flag"},
+    {0, {5, 0, 0}, {8, 0, 0}, 3, 0, 0, 0, "ndim must be 1 to 32"},
+    {1, {-1, 0, 0}, {8, 0, 0}, 3, 0, 0, 0,
+     "a negative length, or more bytes than int64 counts"},
+    {1, {3, 0, 0}, {(int64_t)1 << 62, 0, 0}, 3, 0, 0, 0,
+     "an element lies outside the address space"},
+    {1, {2, 0, 0}, {INT64_MIN, 0, 0}, 3, 0, 0, 0,
+     "an element lies outside the address space"},
+    {2, {2, 2, 0}, {-((int64_t)1 << 62), (int64_t)1 << 62, 0}, 3, 0, 0, 0,
+     "an element lies outside the address space"},
+    /* fits in int64, not in the addresses */
+    {1, {2, 0, 0}, {-((int64_t)1 << 62), 0, 0}, 3, 0, 0, 0,
+     "an element lies outside the address space"}
+  };
+  static double block[12];
+  nl_ArrayStore sa, sv;
+  nl_Array *a = &sa.a, *v = &sv.a;
+  nl_Foreign f;
+  Released r;
+  int64_t dims[6], bytes0 = foreignBytes();
+  const char *why;
+  Counts before = counts(), now;
+  size_t c;
+  int k;
+  for (k = 0; k < 12; k++)
+    block[k] = k + 1;
+  f.dtype = NL_FLOAT64;
+  f.release = onRelease;
+  f.ctx = &r;
+  r.dims = dims;
+  for (c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+    int status;
+    memcpy(dims, cases[c].shape, sizeof cases[c].shape);
+    memcpy(dims + 3, cases[c].strides, sizeof cases[c].strides);
+    f.data = block + cases[c].first;
+    f.ndim = cases[c].ndim;
+    f.shape = dims;
+    f.strides = dims + 3;
+    f.flags = cases[c].flags;
+    r.calls = 0;
+    why = "unset";
+    status = nl_arrayFromForeign(a, &f, NULL, &why);
+    if (cases[c].why != NULL) {
+      NL_CHECK_MSG(status != NL_OK, "case %d", (int)c);
+      NL_CHECK_STR(why, cases[c].why);
+      NL_CHECK(noBuffer(a));
+    }
+    else {
+      NL_CHECK_MSG(status == NL_OK, "case %d: %s", (int)c,
+                   why != NULL ? why : "?");
+      NL_CHECK(why == NULL);
+      if (status != NL_OK)
+        continue;
+      NL_CHECK_I64(r.calls, ==, 0);
+      NL_CHECK(nl_arrayData(a) == (char *)f.data);
+      NL_CHECK_I64(a->offset, ==, cases[c].before);
+      NL_CHECK_U64(a->buffer->size, ==, cases[c].span);
+      NL_CHECK_I64(nl_bufferRefs(a->buffer), ==, 1);
+      NL_CHECK_I64(foreignBytes() - bytes0, ==, cases[c].span);
+      NL_CHECK(!nl_bufferReadOnly(a->buffer) == !f.flags);
+      NL_CHECK(!f.flags || nl_arrayReadOnly(a));
+      /* a view passes nl_arrayCheck, and it keeps the memory */
+      NL_CHECK_I64(nl_arrayView(v, a->buffer, a->offset, a->dtype, a->ndim,
+                                nl_arrayShape(a), nl_arrayStrides(a), 0),
+                   ==, NL_OK);
+      NL_CHECK_I64(nl_arrayRelease(a), ==, 0);
+      NL_CHECK_I64(r.calls, ==, 0);
+      if (nl_arrayCount(v) > 0) {
+        NL_CHECK(*(double *)(void *)nl_arrayData(v)
+                 == cases[c].first + 1);
+      }
+      NL_CHECK_I64(nl_arrayRelease(v), ==, 1);
+    }
+    NL_CHECK_MSG(r.calls == 1, "case %d: %d calls", (int)c, r.calls);
+    NL_CHECK(r.data == f.data);
+  }
+
+  /* no strides, no callback, static data */
+  dims[0] = 3;
+  dims[1] = 4;
+  f.data = block;
+  f.ndim = 2;
+  f.shape = dims;
+  f.strides = NULL;
+  f.flags = 0;
+  f.release = NULL;
+  f.ctx = NULL;
+  NL_CHECK_I64(nl_arrayFromForeign(a, &f, NULL, NULL), ==, NL_OK);
+  NL_CHECK(nl_arrayIsFortran(a));
+  NL_CHECK(at2(a, 2, 3) == 12.0);
+  NL_CHECK_I64(nl_arrayRelease(a), ==, 1);
+  /* refused without a callback and without a place for the reason */
+  f.dtype = NL_NDTYPES;
+  NL_CHECK_I64(nl_arrayFromForeign(a, &f, NULL, NULL), ==, NL_EINVAL);
+  f.dtype = NL_INT32;
+  f.data = (char *)block + 2;
+  NL_CHECK_I64(nl_arrayFromForeign(a, &f, NULL, &why), ==, NL_EINVAL);
+  NL_CHECK_STR(why, "the first element is not aligned for its dtype");
+
+  /* data NULL and no memory for the record: release once */
+  f.release = onRelease;
+  f.ctx = &r;
+  f.data = NULL;
+  r.calls = 0;
+  NL_CHECK_I64(nl_arrayFromForeign(a, &f, NULL, &why), ==, NL_EINVAL);
+  NL_CHECK_STR(why, "data is NULL");
+  NL_CHECK_I64(r.calls, ==, 1);
+  dims[0] = 3;
+  dims[1] = 4;
+  f.data = block;
+  r.calls = 0;
+  nl_testFailAlloc(1);
+  NL_CHECK_I64(nl_arrayFromForeign(a, &f, NULL, &why), ==, NL_ENOMEM);
+  nl_testFailAlloc(0);
+  NL_CHECK_STR(why, "not enough memory");
+  NL_CHECK_I64(r.calls, ==, 1);
+  NL_CHECK(noBuffer(a));
+  NL_CHECK_I64(foreignBytes(), ==, bytes0);
+  now = counts();
+  CHECK_SAME_COUNTS(now, before);
 }
 
 /* ---- The bounds check against an enumeration ---------------------------- */
@@ -1017,6 +1188,7 @@ int main(void) {
   NL_RUN(testViews);
   NL_RUN(testComplexParts);
   NL_RUN(testForeign);
+  NL_RUN(testFromForeign);
   NL_RUN(testBounds);
   NL_RUN(testContiguity);
   NL_RUN(testClone);

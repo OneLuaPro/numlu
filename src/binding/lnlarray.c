@@ -9,10 +9,10 @@
 ** lnlarray.c - the Lua userdata of the arrays, element access, fields,
 ** size, pairs, free and <close>, __lanesclone, views, Lua values as
 ** elements, and the checks of two operands (tasks api-create, bind-gc,
-** bind-lanes, api-index, api-linear, api-compare and api-write; see
-** lnlarray.h; A(...) is in lnlindex.c, print(A) in lnlprint.c, set, assign
-** and fill are in lnlwrite.c, the methods that are functions of numlu too in
-** the files of the functions)
+** bind-lanes, api-index, api-linear, api-compare, api-write and
+** capi-foreign; see lnlarray.h; A(...) is in lnlindex.c, print(A) in
+** lnlprint.c, set, assign and fill are in lnlwrite.c, the methods that are
+** functions of numlu too in the files of the functions)
 */
 
 /***
@@ -85,6 +85,17 @@ nl_Array *lnl_checkArray(lua_State *L, int arg, const char *fname) {
   return a;
 }
 
+/* Raises an error if the elements of a shape without a negative length
+   have more bytes than int64 counts */
+static void checkBytes(lnl_Call *call, const nl_DType *dt, int32_t ndim,
+                       const int64_t *shape) {
+  if (nl_arrayCheckShape(ndim, shape, (int64_t)dt->size, NULL, NULL)
+      != NL_OK)
+    lnl_error(call->L, call->fname, "shape %s of %s needs more than "
+              "2^63 - 1 bytes", lnl_pushShape(call->L, ndim, shape),
+              dt->name);
+}
+
 nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
                        const int64_t *shape, int zero) {
   lua_State *L = call->L;
@@ -93,10 +104,7 @@ nl_Array *lnl_newArray(lnl_Call *call, int dtype, int32_t ndim,
   int rc;
   assert(call->nheld == 0);                     /* results before the
                                                    operands are held */
-  if (nl_arrayCheckShape(ndim, shape, (int64_t)dt->size, NULL, NULL)
-      != NL_OK)
-    lnl_error(L, call->fname, "shape %s of %s needs more than 2^63 - 1 "
-              "bytes", lnl_pushShape(L, ndim, shape), dt->name);
+  checkBytes(call, dt, ndim, shape);
   /* the metatable only after nl_arrayNew: __gc must never see the
      uninitialized memory of the userdata; nothing between the two
      raises. The emergency collection that nl_alloc may run finds the
@@ -131,6 +139,24 @@ nl_Array *lnl_newView(lnl_Call *call, int arg, int64_t offset, int dtype,
   if (rc != NL_OK)
     lnl_error(L, call->fname, "internal error: a view outside its array");
   lnl_callCharge(call, LNL_ARRAY_CHARGE);
+  return a;
+}
+
+nl_Array *lnl_newForeign(lnl_Call *call, const nl_Foreign *f, int *taken) {
+  lua_State *L = call->L;
+  const char *why;
+  nl_Array *a;
+  int rc;
+  assert(call->nheld == 0);
+  checkBytes(call, nl_dtype(f->dtype), f->ndim, f->shape);
+  /* the metatable only after the header is filled, as in lnl_newArray */
+  a = (nl_Array *)lua_newuserdatauv(L, NL_ARRAY_SIZE(f->ndim), 0);
+  *taken = 1;                   /* the core releases it if it fails */
+  rc = nl_arrayFromForeign(a, f, &call->lowMemory, &why);
+  luaL_setmetatable(L, LNL_ARRAY_MT);
+  if (rc != NL_OK)
+    lnl_error(L, call->fname, "%s", why);
+  lnl_callCharge(call, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
   return a;
 }
 

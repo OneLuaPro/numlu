@@ -8,7 +8,8 @@
 /*
 ** lnlcall.c - the frame of a binding function, the threshold GC, the
 ** low-memory callback, the charge of received arrays, numlu.gcoptions
-** and numlu.memstats (tasks bind-gc and bind-lanes; see lnlcall.h)
+** and numlu.memstats (tasks bind-gc, bind-lanes and capi-foreign; see
+** lnlcall.h)
 */
 
 /***
@@ -82,13 +83,19 @@ static int64_t triggerOf(const lnl_GcState *gs) {
 
 /* A full collection of the state; resets the counter and measures the
    heap only if Lua ran it (0; -1 inside a finalizer, design section 6,
-   rule (4)) */
-static void collect(lua_State *L, lnl_GcState *gs) {
-  if (lua_gc(L, LUA_GCCOLLECT) == 0) {
-    gs->since = 0;
-    gs->heap = (int64_t)lua_gc(L, LUA_GCCOUNT) * 1024
-      + (int64_t)lua_gc(L, LUA_GCCOUNTB);
-  }
+   rule (4)). Returns 1 if it ran, otherwise 0. */
+static int collect(lua_State *L, lnl_GcState *gs) {
+  if (lua_gc(L, LUA_GCCOLLECT) != 0)
+    return 0;
+  gs->since = 0;
+  gs->heap = (int64_t)lua_gc(L, LUA_GCCOUNT) * 1024
+    + (int64_t)lua_gc(L, LUA_GCCOUNTB);
+  return 1;
+}
+
+int lnl_callCollect(lua_State *L) {
+  lnl_GcState *gs = gcState(L);
+  return gs != NULL ? collect(L, gs) : lua_gc(L, LUA_GCCOLLECT) == 0;
 }
 
 /* The low-memory callback of nl_alloc (design section 6): the emergency
@@ -98,7 +105,7 @@ static void collect(lua_State *L, lnl_GcState *gs) {
    and errors of finalizers become warnings. */
 static void lowMemory(void *ud) {
   lnl_Call *call = (lnl_Call *)ud;
-  collect(call->L, call->gc);
+  (void)collect(call->L, call->gc);
 }
 
 /* Adds bytes to the counter (saturating; a negative value adds nothing) */
@@ -109,14 +116,6 @@ static void charge(lnl_GcState *gs, int64_t bytes) {
     : gs->since + bytes;
 }
 
-/* The charge of a received array to gs (a has the flag and so a
-   buffer, nlarray.h) */
-static void chargeReceived(lnl_GcState *gs, nl_Array *a) {
-  a->flags &= ~NL_ARRAY_RECEIVED;
-  if (a->buffer != NULL)
-    charge(gs, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
-}
-
 void lnl_callReceived(lua_State *L, nl_Array *a) {
   lnl_GcState *gs;
   if ((a->flags & NL_ARRAY_RECEIVED) == 0)
@@ -124,20 +123,27 @@ void lnl_callReceived(lua_State *L, nl_Array *a) {
   gs = gcState(L);              /* never NULL where numlu is loaded; only
                                    lnl_callOpen creates it, which may
                                    raise */
-  if (gs != NULL)
-    chargeReceived(gs, a);
+  if (gs == NULL)
+    return;
+  a->flags &= ~NL_ARRAY_RECEIVED;
+  if (a->buffer != NULL)        /* always: only an array with a buffer has
+                                   the flag (nlarray.h) */
+    charge(gs, (int64_t)a->buffer->size + LNL_ARRAY_CHARGE);
+}
+
+void lnl_callArguments(lua_State *L) {
+  int k, top = lua_gettop(L);
+  for (k = 1; k <= top; k++)
+    if (lua_type(L, k) == LUA_TUSERDATA) {
+      nl_Array *a = lnl_testArray(L, k);
+      if (a != NULL)
+        lnl_callReceived(L, a);
+    }
 }
 
 void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname) {
   lnl_GcState *gs = needState(L);
-  int k, top = lua_gettop(L);
-  for (k = 1; k <= top; k++)    /* the received arrays among the
-                                   arguments, before the test */
-    if (lua_type(L, k) == LUA_TUSERDATA) {
-      nl_Array *a = lnl_testArray(L, k);
-      if (a != NULL && (a->flags & NL_ARRAY_RECEIVED) != 0)
-        chargeReceived(gs, a);
-    }
+  lnl_callArguments(L);         /* before the test */
   call->L = L;
   call->fname = fname;
   call->gc = gs;
@@ -146,7 +152,7 @@ void lnl_callBegin(lua_State *L, lnl_Call *call, const char *fname) {
   call->nheld = 0;
   call->held = NULL;
   if (gs->since > triggerOf(gs) && lua_gc(L, LUA_GCISRUNNING) == 1)
-    collect(L, gs);
+    (void)collect(L, gs);
 }
 
 void lnl_callCharge(lnl_Call *call, int64_t bytes) {

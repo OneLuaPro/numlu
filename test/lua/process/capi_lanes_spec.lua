@@ -5,7 +5,7 @@
 
 -- capi_lanes_spec.lua - the public C API with arrays received from other
 -- lanes and with foreign C modules loaded in several lanes (task
--- capi-base, design section 6, #202, #203, #205, #266). A lane that
+-- capi-base, design section 6, #202, #203, #205, #266, #267). A lane that
 -- returns an array gives the main state a received one. Runs in a process
 -- of its own against the test copy of the module, not under
 -- ThreadSanitizer (test/lua/CMakeLists.txt); exit code 77 (skipped) if
@@ -144,6 +144,16 @@ describe("a received array", function()
       assert.equals(1, capi.test(B))
       assert.equals(CHARGE + 2 * 8 + 128, since() - s0)
    end)
+
+   it("among the arguments is charged by fromForeign", function()
+      local own = require "ownmod"
+      local B = received(1000)
+      local s0 = since()
+      own.make({shape = {2}}, B)
+      assert.equals(CHARGE + 2 * 8 + 128, since() - s0)
+      assert.equals(1, capi.test(B))
+      assert.equals(CHARGE + 2 * 8 + 128, since() - s0)
+   end)
 end)
 
 describe("foreign modules in lanes", function()
@@ -165,7 +175,7 @@ describe("foreign modules in lanes", function()
       for k = 1, 8 do
          local r = table.pack(h[k]:join())
          assert.is_true(r[1], r[2])
-         assert.same({200, 0, 1}, {r[2], r[3], r[4]})
+         assert.same({200, 0, 2}, {r[2], r[3], r[4]})
          assert.equals(300.0, r[5][100])
       end
    end)

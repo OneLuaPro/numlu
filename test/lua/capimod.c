@@ -7,7 +7,8 @@
 
 /*
 ** capimod.c - a foreign C module that calls every entry of numlu's C API
-** (task capi-base, design #266) for test/lua/process/capi_spec.lua,
+** (tasks capi-base and capi-foreign, design #266, #267) for
+** test/lua/process/capi_spec.lua, capi_foreign_spec.lua,
 ** capi_lanes_spec.lua and capi_order.lua. It knows only numlu.h, which it
 ** includes first (the header must stand alone), and the headers of Lua,
 ** and does not link against numlu. Every function checks that the entries
@@ -49,10 +50,16 @@
 **   capimod.two(a, b)        checkArray on both, then the codes of info
 **   capimod.twotest(a, b)    the same with testArray
 **   capimod.infos(a, b)      the codes of info without a check before
+**   capimod.foreign(n, ...)  fromForeign: a float64 vector of n elements
+**                            1, 2, ... on memory of this module, released
+**                            with free; the full contract of the entry is
+**                            tested with ownmod.c
+**   capimod.lowmem()         the result of lowMemory
 */
 
 #include "numlu.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -411,10 +418,42 @@ static int l_twotest(lua_State *L) {
   return codes(L);
 }
 
+/* ---- fromForeign, lowMemory --------------------------------------------- */
+
+static void freeBlock(void *data, void *ctx) {
+  (void)ctx;
+  free(data);
+}
+
+static int l_foreign(lua_State *L) {
+  int64_t n = (int64_t)luaL_checkinteger(L, 1), k;
+  int top = lua_gettop(L);
+  double *p;
+  luaL_argcheck(L, n >= 1 && n <= 1 << 20, 1, "length");
+  p = (double *)malloc((size_t)n * sizeof *p);
+  if (p == NULL)
+    return luaL_error(L, "capimod: not enough memory");
+  for (k = 0; k < n; k++)
+    p[k] = (double)(k + 1);
+  table(L)->fromForeign(L, p, NUMLU_FLOAT64, 1, &n, NULL, 0, freeBlock,
+                        NULL);
+  balanced(L, top + 1, "fromForeign");
+  return 1;
+}
+
+static int l_lowmem(lua_State *L) {
+  int top = lua_gettop(L);
+  int32_t r = table(L)->lowMemory(L);
+  balanced(L, top, "lowMemory");
+  lua_pushinteger(L, r);
+  return 1;
+}
+
 static const luaL_Reg funcs[] = {
   {"check", l_check}, {"create", l_create}, {"fake", l_fake},
-  {"get", l_get}, {"import", l_import}, {"info", l_info},
-  {"infos", codes}, {"like", l_like}, {"many", l_many}, {"raw", l_raw},
+  {"foreign", l_foreign}, {"get", l_get}, {"import", l_import},
+  {"info", l_info}, {"infos", codes}, {"like", l_like},
+  {"lowmem", l_lowmem}, {"many", l_many}, {"raw", l_raw},
   {"safe", l_safe}, {"test", l_test}, {"two", l_two},
   {"twotest", l_twotest}, {"upvalue", l_upvalue}, {"version", l_version},
   {"warned", l_warned},

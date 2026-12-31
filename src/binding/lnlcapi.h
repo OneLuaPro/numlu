@@ -6,9 +6,9 @@
 */
 
 /*
-** lnlcapi.h - the function table of the public C API (task capi-base;
-** design section 4, #49, #65, #91, #203, #205, #218, #222, #266; catalog
-** section 18; G96)
+** lnlcapi.h - the function table of the public C API (tasks capi-base and
+** capi-foreign; design section 4, #49, #56, #65, #91, #108, #192, #203,
+** #205, #218, #222, #266, #267; catalog section 18; G96)
 **
 ** include/numlu.h is the interface other modules see; lnlcapi.c holds
 ** the entries and the one constant table of the process. The table lies in

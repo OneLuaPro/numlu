@@ -87,11 +87,12 @@ set_target_properties(test_optmod PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:numlu>")
 numlu_busted_test(test_busted_options "${proc}/options_spec.lua" ${dir}
   ${lmod})
-# The C API (capi-base, design #266): two foreign C modules, which know
-# only include/numlu.h and the headers of Lua and do not link against
-# numlu. scale is the example of the manual page "The C API", capimod
-# calls every entry. They lie in a directory of their own, which the
-# environment variable NUMLU_TEST_CAPI names, and are never installed.
+# The C API (capi-base, design #266): foreign C modules, which know only
+# include/numlu.h and the headers of Lua and do not link against numlu.
+# scale is the example of the manual page "The C API", capimod calls
+# every entry, ownmod hands its own memory to numlu (below). They lie in
+# a directory of their own, which the environment variable
+# NUMLU_TEST_CAPI names, and are never installed.
 # capi_spec.lua runs against the test copy of the module, whose
 # numlu.__testfailalloc makes create fail; scale_spec.lua against numlu.
 set(NUMLU_CAPI_DIR "${CMAKE_CURRENT_BINARY_DIR}/capi")
@@ -106,6 +107,26 @@ foreach(mod IN ITEMS scale capimod)
     OUTPUT_NAME ${mod}
     LIBRARY_OUTPUT_DIRECTORY "${NUMLU_CAPI_DIR}$<0:>")
 endforeach()
+# ownmod (capi-foreign, design #267) deliberately without numlu::module,
+# whose -z nodelete would pin it: it must be unloaded when the last state
+# that loaded it closes, unless numlu pinned it. On Linux the rest of
+# numlu::module: no exported functions of static libraries, icx's own
+# libraries linked statically.
+add_library(test_ownmod MODULE ownmod.c)
+target_include_directories(test_ownmod PRIVATE
+  "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(test_ownmod PRIVATE numlu::options liblua)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(test_ownmod PRIVATE LINKER:--exclude-libs,ALL)
+  if(NUMLU_ICX)
+    target_link_options(test_ownmod PRIVATE -static-intel
+      -no-intel-lib=libimf)
+  endif()
+endif()
+set_target_properties(test_ownmod PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME ownmod
+  LIBRARY_OUTPUT_DIRECTORY "${NUMLU_CAPI_DIR}$<0:>")
 function(numlu_capi_test name)
   numlu_busted_test(${name} ${ARGN})
   set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
@@ -116,6 +137,10 @@ endfunction()
 numlu_capi_test(test_busted_capi "${proc}/capi_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 numlu_capi_test(test_busted_scale "${proc}/scale_spec.lua" ${dir} ${lmod})
+# Arrays on foreign memory: the contract of fromForeign, its count for the
+# threshold GC and lowMemory
+numlu_capi_test(test_busted_capi_foreign "${proc}/capi_foreign_spec.lua"
+  "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 # The order that numlu.h warns of (a pointer from info used after create)
 # reads freed memory, which only AddressSanitizer shows: its report is
 # expected there, and none for the safe order (#205).
@@ -149,6 +174,10 @@ if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   # The C API with received arrays, the modules in several lanes
   numlu_capi_test(test_busted_capi_lanes "${proc}/capi_lanes_spec.lua"
     "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
+  # ownmod loaded only in lanes that end while the main state holds
+  # arrays on its memory (#227)
+  numlu_capi_test(test_busted_capi_unload "${proc}/capi_unload_spec.lua"
+    ${dir} ${lmod})
   # Long loops through lanes and Lindas (test-lanes, design #255) against
   # the test copy, whose numlu.__testprocess reads the memory of the
   # process; label "long" (ctest -LE long leaves it out). Under ASan the

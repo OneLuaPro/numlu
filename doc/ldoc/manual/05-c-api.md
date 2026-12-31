@@ -7,10 +7,10 @@ registry when it is loaded, and the module fetches it with `numlu_import`.
 The model is the C API capsule of NumPy.
 
 **Status:** numlu is under development. The import and the entries
-`testArray`, `checkArray`, `info` and `create` are there; `fromForeign`,
-`lowMemory`, `retain`, `bufferInfo` and `release` on this page are planned
-and come with the tasks `capi-foreign` and `capi-retain`. Until luaSGF has
-been ported to it, the table has the major version 0 and is provisional:
+`testArray`, `checkArray`, `info`, `create`, `fromForeign` and `lowMemory`
+are there; `retain`, `bufferInfo` and `release` on this page are planned and
+come with the task `capi-retain`. Until luaSGF has been ported to it, the
+table has the major version 0 and is provisional:
 every change raises its minor version, and a module must be built against
 the `numlu.h` of the numlu it runs with.
 
@@ -21,6 +21,8 @@ Lua, the only ones it needs; it compiles as C99 or later and as C++. A
 module includes it like this:
 
 ```c
+#include <stdlib.h>
+
 #include <lua.h>
 #include <lauxlib.h>
 
@@ -37,13 +39,14 @@ module includes it like this:
 the table from the registry (key `"numlu.capi.0"`, with the major version in
 the name) and checks its version and size; on a mismatch it raises a Lua
 error that names both versions. Every call goes through the table:
-`api->checkArray(L, 1)`. The module `scale` of this page, with the function
-`l_scaled` of the example below, keeps the table as an upvalue of its
-functions:
+`api->checkArray(L, 1)`. The module `scale` of this page, with the functions
+`l_scaled` and `l_ramp` of the examples below, keeps the table as an upvalue
+of its functions:
 
 ```c
 static const luaL_Reg funcs[] = {
   {"scaled", l_scaled},
+  {"ramp", l_ramp},
   {NULL, NULL}
 };
 
@@ -83,12 +86,15 @@ array at <code>idx</code></td>
 pointer (never <code>NULL</code>), the content is undefined; copies
 <code>shape</code> first</td>
 <td>Lua error</td></tr>
-<tr><td><code>fromForeign(L, data, …, release, ctx)</code></td>
-<td>(planned) an array on memory of the module, released through
+<tr><td><code>fromForeign(L, data, dtype, ndim, shape, strides, flags,
+release, ctx)</code></td>
+<td>an array on memory of the module, without a copy, pushed on the stack;
+numlu owns the memory from the call on and gives it back through
 <code>release</code> at the last reference, in any thread</td>
-<td>Lua error</td></tr>
+<td>Lua error, after calling <code>release</code></td></tr>
 <tr><td><code>lowMemory(L)</code></td>
-<td>(planned) a full collection, for a module whose own allocation failed</td>
+<td>a full collection, for a module whose own allocation failed; returns
+1</td>
 <td>returns 0 if the collector may not run</td></tr>
 <tr><td><code>retain(L, idx)</code>, <code>bufferInfo(h, &amp;info)</code>,
 <code>release(h)</code></td>
@@ -103,7 +109,8 @@ dtypes are the codes `NUMLU_BOOL` = 0, `NUMLU_INT8` … `NUMLU_UINT32`,
 `NUMLU_INT64` = 7, `NUMLU_FLOAT32`, `NUMLU_FLOAT64` = 9, `NUMLU_COMPLEX64`,
 `NUMLU_COMPLEX128` = 11; status codes `NUMLU_OK` = 0, `NUMLU_EINVAL` = 1,
 `NUMLU_ENOMEM` = 2; the flag `NUMLU_READONLY` marks an array that must not
-be written (and is the only flag so far; ignore bits you do not know). A
+be written (and is the only flag so far; ignore bits you do not know, and
+pass none). A
 bool element is one byte, 0 is false and every other value true; a complex
 element is two floats or doubles, the real part first. Signatures use only
 fixed-width types (`int32_t`, `int64_t`); the layout of an array stays
@@ -111,7 +118,8 @@ hidden. The caller sets
 `info.size = sizeof(numlu_Info)` before `info`, so that a module built
 against an older `numlu.h` keeps working. When `info` returns
 `NUMLU_EINVAL`, the pointers are `NULL` and `ndim` is 0. The memory belongs
-to numlu: a module never frees a pointer it got.
+to numlu: a module never frees a pointer it got, nor one that it gave to
+`fromForeign`.
 
 ## Pointers and the collector
 
@@ -128,8 +136,8 @@ So a C function works in a safe order:
 
 1. **Check all arguments** with `checkArray`, `testArray` and the
    `luaL_check…` functions.
-2. **Create all outputs and Lua objects**: arrays with `create`, tables,
-   strings. Copy the values you need for that (a length, the dtype) out of
+2. **Create all outputs and Lua objects**: arrays with `create` or
+   `fromForeign`, tables, strings. Copy the values you need for that (a length, the dtype) out of
    an `info` beforehand; do not keep its pointers.
 3. **Then call `info`** and work with the pointers without allocating.
 
@@ -182,17 +190,85 @@ used after `create`. If a finalizer freed `x` while `create` ran, the second
 `info` reports it, and the function raises an error instead of reading freed
 memory.
 
-## Foreign memory and references beyond the call
+## Memory of the module
+
+`fromForeign` makes an array of memory that the module owns, such as the
+buffer of a measuring device, without a copy. `scale.ramp(n)` returns the
+float64 vector 1, 2, …, `n` in a block that comes from the `malloc` of the
+module:
+
+```c
+static void releaseBlock(void *data, void *ctx) {
+  (void)ctx;                          /* the last argument of fromForeign */
+  free(data);
+}
+
+static int l_ramp(lua_State *L) {
+  const numlu_CAPI *api = lua_touserdata(L, lua_upvalueindex(1));
+  int64_t n = luaL_checkinteger(L, 1), i;
+  double *y;
+  luaL_argcheck(L, n >= 1 && n <= 1 << 27, 1, "out of range");
+
+  /* memory of this module; if there is none, dropped arrays may hold it:
+     collect them and try again */
+  y = malloc((size_t)n * sizeof(double));
+  if (y == NULL && api->lowMemory(L))
+    y = malloc((size_t)n * sizeof(double));
+  if (y == NULL)
+    return luaL_error(L, "not enough memory");
+  for (i = 0; i < n; i++)
+    y[i] = (double)(i + 1);
+
+  /* from here on the block belongs to numlu, also if this raises */
+  api->fromForeign(L, y, NUMLU_FLOAT64, 1, &n, NULL, 0, releaseBlock,
+                   NULL);
+  return 1;
+}
+```
+
+**Ownership.** numlu owns the memory from the call on. It calls
+`release(data, ctx)` exactly once, with the `data` and `ctx` of the call:
+when the last reference to the memory is gone (the array, its views, its
+clones in other lanes), or before `fromForeign` raises an error. So the
+module never frees the block itself after the call, whatever happens; `ctx`
+can hold what the callback needs to know. The callback runs in the thread
+that drops the last reference, often inside Lua's collector or while a Lua
+state is closed: it must not touch Lua or call an entry of the table. numlu
+keeps the module that contains the callback loaded until the process ends,
+also if the lane that loaded it has ended long before. For memory that is
+never freed, such as a static array, `release` may be `NULL`; numlu then
+keeps the module that contains `data` loaded.
+
+**Layout.** `data` points to the element with index 1 in all axes and must be
+aligned for its base type (`NUMLU_COMPLEX128` like `double`). It must not be
+`NULL`, not even for an array without elements. `strides` is `NULL` for a
+block in column order; otherwise it holds one stride in bytes per axis, a
+multiple of the element size: `{8, 8 * m}` is a float64 matrix with `m` rows
+in column order, `{8 * n, 8}` one with `n` columns stored by rows, as C code
+often has it. A stride may be negative; the other elements then lie below
+`data`. Stride 0 on an axis longer than 1 repeats one element and needs the
+flag `NUMLU_READONLY`. `shape` and `strides` are copied before anything else
+happens.
+
+**Reading and writing.** With `NUMLU_READONLY` numlu refuses every write to
+the array and to all its views; without it, `A[k] = v` writes into the memory
+of the module. The module may use the memory while the array lives, but numlu
+takes no lock: writing while another thread reads is a data race, as for any
+memory.
+
+**The collector.** Lua sees only the small array object. The bytes from the
+lowest to the highest element therefore count for numlu's collection
+threshold like the memory of numlu's own arrays (see `numlu.gcoptions`), and
+`numlu.memstats` shows them as `foreign_bytes`. If an allocation of the
+module fails nevertheless, or a device has only a few buffers, `lowMemory(L)`
+runs a full collection, also while the script has stopped the collector, so
+that arrays nobody uses any more give their memory back. It returns 0 if Lua
+refuses the collection, inside a finalizer; pointers from `info` must be
+fetched again afterwards.
+
+## References beyond the call
 
 This section describes entries that are planned.
-
-`fromForeign` makes an array from memory that the module owns, such as the
-buffer of a measuring device, without a copy. numlu owns it from the call
-on: it calls `release(data, ctx)` exactly once, when the last array object
-that refers to it is gone, in whichever thread, also when `fromForeign`
-itself raises an error. The callback must not touch Lua. numlu pins the
-module that contains the callback, so that it stays loaded until then.
-Foreign bytes count for numlu's collection threshold like its own.
 
 `retain` gives a handle with its own copy of data pointer, dtype, shape,
 strides and flags. The data stay valid until `release(handle)`, which an

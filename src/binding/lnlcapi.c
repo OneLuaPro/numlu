@@ -6,13 +6,15 @@
 */
 
 /*
-** lnlcapi.c - the entries of the public C API (task capi-base; see
-** lnlcapi.h and include/numlu.h, which describes every entry)
+** lnlcapi.c - the entries of the public C API (tasks capi-base and
+** capi-foreign; see lnlcapi.h and include/numlu.h, which describes every
+** entry)
 **
 ** The entries run inside a C function of another module, on its stack:
-** they leave the stack as they found it (create pushes its array) and
-** find its arguments at 1 ... top. No type of numlu's core appears in
-** numlu.h; the checks below keep its numbers equal to the core's.
+** they leave the stack as they found it (create and fromForeign push
+** their array) and find its arguments at 1 ... top. No type of numlu's
+** core appears in numlu.h; the checks below keep its numbers equal to the
+** core's.
 */
 
 #include "lnlcapi.h"
@@ -106,11 +108,11 @@ static int32_t info(lua_State *L, int idx, numlu_Info *out) {
   return r.data != NULL ? NUMLU_OK : NUMLU_EINVAL;
 }
 
-static void *create(lua_State *L, int32_t dtype, int32_t ndim,
-                    const int64_t *shape) {
-  static const char fname[] = "numlu_CAPI.create";
-  int64_t dims[NL_MAXDIM];
-  lnl_Call call;
+/* Checks dtype, ndim and shape as a module passes them and copies the
+   lengths into dims (room for NL_MAXDIM): shape may belong to an info,
+   whose array a finalizer may release while the new array is made */
+static void checkShape(lua_State *L, const char *fname, int32_t dtype,
+                       int32_t ndim, const int64_t *shape, int64_t *dims) {
   int32_t k;
   if (nl_dtype(dtype) == NULL)
     lnl_error(L, fname, "%d is no dtype code", (int)dtype);
@@ -119,18 +121,103 @@ static void *create(lua_State *L, int32_t dtype, int32_t ndim,
               NL_MAXDIM);
   if (shape == NULL)
     lnl_error(L, fname, "shape is NULL");
-  /* a copy: shape may belong to an info, whose array a finalizer may
-     release while the new array is made */
   for (k = 0; k < ndim; k++) {
     if (shape[k] < 0)
       lnl_error(L, fname, "the length of axis %d is %I", (int)k + 1,
                 (LUAI_UACINT)shape[k]);
     dims[k] = shape[k];
   }
+}
+
+static void *create(lua_State *L, int32_t dtype, int32_t ndim,
+                    const int64_t *shape) {
+  static const char fname[] = "numlu_CAPI.create";
+  int64_t dims[NL_MAXDIM];
+  lnl_Call call;
+  checkShape(L, fname, dtype, ndim, shape, dims);
   luaL_checkstack(L, LUA_MINSTACK, fname);      /* a module may create any
                                                    number of arrays */
   lnl_callBegin(L, &call, fname);
   return nl_arrayData(lnl_newArray(&call, dtype, ndim, dims, 0));
+}
+
+static const char foreignName[] = "numlu_CAPI.fromForeign";
+
+/* The arguments of fromForeign, and whether the core has taken over the
+   memory */
+typedef struct Foreign {
+  nl_Foreign f;
+  int taken;
+} Foreign;
+
+/* The part of fromForeign that can raise, in a protected call with the
+   Foreign as a light userdata */
+static int foreignPart(lua_State *L) {
+  Foreign *p = (Foreign *)lua_touserdata(L, 1);
+  nl_Foreign f = p->f;
+  int64_t shape[NL_MAXDIM], strides[NL_MAXDIM];
+  lnl_Call call;
+  int32_t k;
+  checkShape(L, foreignName, f.dtype, f.ndim, f.shape, shape);
+  f.shape = shape;
+  if (f.strides != NULL) {              /* a copy, as of shape */
+    for (k = 0; k < f.ndim; k++)
+      strides[k] = f.strides[k];
+    f.strides = strides;
+  }
+  lnl_callBegin(L, &call, foreignName);
+  lnl_newForeign(&call, &f, &p->taken);
+  return 1;
+}
+
+/* numlu owns the memory on entry: whatever is raised here, release has
+   been called exactly once before, because the caller cannot clean up
+   after the jump (design section 4, #192, #227). shape and strides may
+   lie in memory that release frees, so nothing reads them after it. */
+static void fromForeign(lua_State *L, void *data, int32_t dtype,
+                        int32_t ndim, const int64_t *shape,
+                        const int64_t *strides, uint32_t flags,
+                        void (*release)(void *data, void *ctx),
+                        void *ctx) {
+  Foreign p;
+  int rc;
+  p.f.data = data;
+  p.f.dtype = dtype;
+  p.f.ndim = ndim;
+  p.f.shape = shape;
+  p.f.strides = strides;
+  p.f.flags = flags;
+  p.f.release = release;
+  p.f.ctx = ctx;
+  p.taken = 0;
+  if (!lua_checkstack(L, LUA_MINSTACK)) {
+    if (release != NULL)
+      release(data, ctx);
+    luaL_error(L, "stack overflow (%s)", foreignName);
+  }
+  lnl_callArguments(L);                 /* the protected call does not see
+                                           them */
+  lua_pushcfunction(L, foreignPart);    /* these two allocate nothing */
+  lua_pushlightuserdata(L, &p);
+  rc = lua_pcall(L, 1, 1, 0);
+  if (rc != LUA_OK) {
+    if (!p.taken && release != NULL)
+      release(data, ctx);
+    /* numlu's own message without a position: it was raised in a function
+       that a C function called. The message of Lua's memory error stays
+       as it is, and so does a value that is no string (the cancellation
+       of a lane) */
+    if (rc == LUA_ERRRUN && lua_type(L, -1) == LUA_TSTRING) {
+      luaL_where(L, 1);
+      lua_insert(L, -2);
+      lua_concat(L, 2);
+    }
+    lua_error(L);
+  }
+}
+
+static int32_t lowMemory(lua_State *L) {
+  return lnl_callCollect(L);
 }
 
 /* The table, in the fixed order of numlu.h (new entries only at the
@@ -143,7 +230,9 @@ static const numlu_CAPI capi = {
   testArray,
   checkArray,
   info,
-  create
+  create,
+  fromForeign,
+  lowMemory
 };
 
 void lnl_capiOpen(lua_State *L) {
