@@ -6,10 +6,14 @@
 */
 
 /*
-** lnlelem.c - one call of an elementwise function: operands, dtype of the
-** result, {out = A}, and the walk with an own kernel or a VML function
-** (task math-promote; design sections 7 and 9, #20, #61, #151, #270,
-** #271)
+** lnlelem.c - the elementwise functions: one call of them (operands, dtype
+** of the result, {out = A}, and the walk with an own kernel or a VML
+** function; task math-promote), and the functions add, sub, mul, div,
+** floordiv, mod, pow, neg, abs and sqrt (task math-arith; design sections
+** 7 and 9, #20, #32, #61, #151, #165, #200, #270, #271, #272)
+**
+** Their ldoc blocks are the fields doc of tools/kernels.lua, which the
+** generator writes to nlgen_doc.c in the build directory.
 */
 
 #include "lnlelem.h"
@@ -20,6 +24,7 @@
 #include "bevml.h"
 #include "lnlarray.h"
 #include "lnlcall.h"
+#include "lnlindex.h"
 #include "lnloptions.h"
 #include "nldtype.h"
 #include "nliter.h"
@@ -42,6 +47,8 @@ typedef struct Work {
   void *ctx;
   nl_IterRunFn convert;           /* NULL: written directly */
   int nin;                        /* the arrays among the inputs */
+  int divisor;                    /* the array among them that divides in
+                                     int64 (1 or 2), 0 for none */
   int64_t size[1 + 2];            /* bytes per element: [0] the result
                                      before the conversion, then the
                                      arrays */
@@ -193,28 +200,83 @@ static int refuse(lua_State *L, const char *fname, int a, int b,
                    bad->kind == NL_KIND_COMPLEX ? "complex128" : "float64");
 }
 
+/* ---- Division in int64 --------------------------------------------------- */
+
+/* Whether an element of the divisor b (bool or int64, held) is 0. The walk
+   of the iterator has its own order, so the first zero in column order,
+   which the message names, is searched again: idx gets its indices. */
+static int findZero(const nl_Array *b, int64_t *idx) {
+  static const int64_t still[1] = {0};
+  const nl_IterRunFn kern = nl_kernZero[b->dtype];
+  nl_ZeroCtx ctx = {NULL};
+  nl_Iter it;
+  int64_t count = nl_arrayCount(b), offset = 0, i;
+  int32_t k;
+  if (nl_iterInit(&it, b, 0, NULL, NL_ITER_NOWRITE, NULL) != NL_OK)
+    return 0;                                   /* never: b is an array, and
+                                                   nothing is allocated */
+  nl_iterRuns(&it, kern, &ctx);
+  nl_iterFree(&it);
+  if (ctx.bad == NULL)
+    return 0;
+  for (k = 0; k < b->ndim; k++)
+    idx[k] = 1;
+  for (i = 0; i < count; i++) {
+    char *p[1];
+    ctx.bad = NULL;
+    p[0] = nl_arrayData(b) + offset;
+    kern(&ctx, 1, p, still);
+    if (ctx.bad != NULL)
+      return 1;
+    lnl_nextPlace(b, idx, &offset);
+  }
+  return 0;                                     /* another lane wrote into b
+                                                   meanwhile */
+}
+
+/* The error of // and % for a divisor 0 in int64; place names it */
+static int zeroDivisor(lua_State *L, const char *fname, const char *place,
+                       int dtype) {
+  return lnl_error(L, fname, "integer division by 0: %s is %s", place,
+                   dtype == NL_BOOL ? "false" : "0");
+}
+
 /* ---- One call ------------------------------------------------------------ */
 
 /* The end of both functions: makes the result or takes the array of out
    (given: the option was given in the table at argument opts), holds the
-   arrays at args[0 ... nin-1], computes and pushes the result */
+   arrays at args[0 ... nin-1], looks for a zero divisor, computes and
+   pushes the result */
 static int finish(lnl_Call *call, Work *w, int result, int given, int opts,
                   int32_t ndim, const int64_t *shape, int *args) {
   lua_State *L = call->L;
   nl_ArrayStore held1, held2, held3;
   nl_Array *const ops[3] = {&held1.a, &held2.a, &held3.a};
+  nl_Array *made = NULL;
   const nl_Array *in[2], *out;
+  int64_t idx[NL_MAXDIM];
   int rc;
   if (given) {
     args[w->nin] = lnl_checkOut(L, call->fname, opts, result, ndim, shape);
     lnl_callHold(call, w->nin + 1, args, ops);
     out = ops[w->nin];
   } else {
-    out = lnl_newArray(call, result, ndim, shape, 0);
+    out = made = lnl_newArray(call, result, ndim, shape, 0);
     lnl_callHold(call, w->nin, args, ops);
   }
   in[0] = ops[0];
   in[1] = w->nin > 1 ? ops[1] : NULL;
+  /* the whole divisor before anything is written, so that {out = A} is
+     never half computed; a result without elements divides nothing */
+  if (w->divisor != 0 && nl_arrayCount(out) > 0
+      && findZero(in[w->divisor - 1], idx)) {
+    int dtype = in[w->divisor - 1]->dtype;
+    int32_t n = in[w->divisor - 1]->ndim;
+    if (made != NULL)
+      nl_arrayRelease(made);                    /* no script has seen it */
+    lnl_callDrop(call);
+    return zeroDivisor(L, call->fname, lnl_pushPlace(L, "B", n, idx), dtype);
+  }
   rc = compute(call, w, result, out, in);
   lnl_callDrop(call);
   if (rc != NL_OK)                              /* NL_ENOMEM: everything
@@ -245,11 +307,27 @@ int lnl_elemUnary(lua_State *L, const char *fname, int fn,
                   nl_kernUnaryResult[fn][NL_FLOAT64] == NL_NOTYPE,
                   nl_kernUnaryResult[fn][NL_COMPLEX128] == NL_NOTYPE);
   w.nin = 1;
+  w.divisor = 0;
   w.ctx = NULL;
   w.run = nl_kernUnary[fn][a->dtype];
   w.block = be_vmlUnary[fn][a->dtype];
   return finish(&call, &w, result, v[0].type != 0, 2, a->ndim,
                 nl_arrayShape(a), args);
+}
+
+#define NL_NOFUNCTION (-1)
+
+/* pow with the Lua number 2 or 0.5 as the exponent at argument arg computes
+   as x * x or sqrt(x), as NumPy does: A ^ 0.5 is A:sqrt() to the last bit
+   (design section 9, #165, #200). Returns the function with one input,
+   NL_NOFUNCTION for another exponent. An lcomplex value is none of the two
+   numbers, also with the imaginary part 0. */
+static int powShortcut(lua_State *L, int arg) {
+  double e;
+  if (lua_type(L, arg) != LUA_TNUMBER)
+    return NL_NOFUNCTION;
+  e = (double)lua_tonumber(L, arg);
+  return e == 2.0 ? NL_UN_SQUARE : e == 0.5 ? NL_UN_SQRT : NL_NOFUNCTION;
 }
 
 int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
@@ -261,7 +339,7 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
   be_ScalarCtx scalarBlock;
   const nl_Array *in[2];
   Work w;
-  int args[3], dtype[2], result, valueAt = 0, k;
+  int args[3], dtype[2], result, divides, shortcut, valueAt = 0, k;
   int32_t ndim;
   int64_t shape[NL_MAXDIM];
   lnl_callBegin(L, &call, fname);
@@ -301,10 +379,20 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
     return refuse(L, fname, in[0]->dtype, dtype[valueAt == 1 ? 0 : 1],
                   onlyBool, noComplex);
   }
+  divides = (fn == NL_BIN_FLOORDIV || fn == NL_BIN_MOD)
+    && result == NL_INT64;
+  if (divides && valueAt == 2 && lua_tointeger(L, 2) == 0
+      && nl_arrayCount(in[0]) > 0)
+    return zeroDivisor(L, fname, "B", NL_INT64);
+  w.divisor = divides && valueAt != 2 ? w.nin : 0; /* B: the last array */
   w.ctx = NULL;
   w.run = nl_kernBinary[fn][dtype[0]][dtype[1]];
   w.block = be_vmlBinary[fn][dtype[0]][dtype[1]];
-  if (valueAt != 0) {
+  if (fn == NL_BIN_POW && valueAt == 2
+      && (shortcut = powShortcut(L, 2)) != NL_NOFUNCTION) {
+    w.run = nl_kernUnary[shortcut][dtype[0]];
+    w.block = be_vmlUnary[shortcut][dtype[0]];
+  } else if (valueAt != 0) {
     int at = valueAt - 1;
     if (w.run != NULL) {
       scalarRun.run = w.run;
@@ -336,6 +424,62 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
   lnl_checkBroadcast(L, fname, w.nin, in, &ndim, shape);
   return finish(&call, &w, result, v[0].type != 0, 3, ndim, shape, args);
 }
+
+/* ---- The functions ------------------------------------------------------- */
+
+static int l_abs(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.abs", NL_UN_ABS, "math.abs(x)");
+}
+
+static int l_add(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.add", NL_BIN_ADD);
+}
+
+static int l_div(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.div", NL_BIN_DIV);
+}
+
+static int l_floordiv(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.floordiv", NL_BIN_FLOORDIV);
+}
+
+static int l_mod(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.mod", NL_BIN_MOD);
+}
+
+static int l_mul(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.mul", NL_BIN_MUL);
+}
+
+static int l_neg(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.neg", NL_UN_NEG, "-x");
+}
+
+static int l_pow(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.pow", NL_BIN_POW);
+}
+
+static int l_sqrt(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.sqrt", NL_UN_SQRT, "math.sqrt(x)");
+}
+
+static int l_sub(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.sub", NL_BIN_SUB);
+}
+
+const luaL_Reg lnl_elemFuncs[] = {
+  {"abs", l_abs},
+  {"add", l_add},
+  {"div", l_div},
+  {"floordiv", l_floordiv},
+  {"mod", l_mod},
+  {"mul", l_mul},
+  {"neg", l_neg},
+  {"pow", l_pow},
+  {"sqrt", l_sqrt},
+  {"sub", l_sub},
+  {NULL, NULL}
+};
 
 #if defined(LNL_TEST_HOOKS)
 /* The functions that the hooks know: every rule and every kind of kernel

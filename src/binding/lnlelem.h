@@ -8,8 +8,9 @@
 /*
 ** lnlelem.h - one call of an elementwise function: the operands (arrays
 ** and Lua scalars), the dtype of the result and {out = A} (task
-** math-promote; design sections 7 and 9, #20, #61, #151, #238, #270,
-** #271; G101)
+** math-promote), and the functions bound with it (from math-arith on;
+** design sections 7 and 9, #20, #61, #151, #165, #200, #238, #270, #271,
+** #272; G101, G102)
 **
 ** A function of the reference is one line on top of it, for instance
 **
@@ -30,11 +31,14 @@
 ** - The array of {out = A} has exactly the shape of the result, which is
 **   computed in its own dtype and converted into the array by same_kind.
 **   It may share memory with the operands, or be one of them.
+** - floordiv and mod that compute in int64 look for a divisor 0 before
+**   anything is written (nl_kernZero); the error names the first one in
+**   column order. A result without elements divides nothing.
+** - pow with the Lua number 2 or 0.5 as exponent is x * x or sqrt(x)
+**   (NL_UN_SQUARE, NL_UN_SQRT), every other exponent goes through VML.
 **
-** Still to come in lnlelem.c with math-arith: the exponents 2 and 0.5 of
-** pow (NL_UN_SQUARE, NL_UN_SQRT) and the search for a zero divisor of //
-** and % on int64 (nl_kernZero) before anything is written. With
-** math-compare: an array of a storage type against a Lua scalar.
+** Still to come with math-compare: an array of a storage type against a
+** Lua scalar.
 */
 
 #ifndef LNLELEM_H
@@ -88,11 +92,18 @@ int lnl_elemUnary(lua_State *L, const char *fname, int fn,
    the two may be a Lua number or an lcomplex value. Returns 1. */
 int lnl_elemBinary(lua_State *L, const char *fname, int fn);
 
+/* The elementwise functions bound so far (abs, add, div, floordiv, mod,
+   mul, neg, pow, sqrt, sub), ended by {NULL, NULL}; luaopen_numlu puts
+   them into the core table and lnl_arrayMeta into the metatable of the
+   arrays. A new one is added here, with its text in the field doc of
+   tools/kernels.lua. */
+extern const luaL_Reg lnl_elemFuncs[];
+
 #if defined(LNL_TEST_HOOKS)
 /* numlu.__testunary(name, A, opts) and numlu.__testbinary(name, A, B,
    opts), only in the test copy of the module: the two functions above
-   under the name and code of an elementwise function, until math-arith to
-   math-compare have bound them all; ended by {NULL, NULL} */
+   under the name and code of an elementwise function, until math-compare
+   has bound the last of them; ended by {NULL, NULL} */
 extern const luaL_Reg lnl_elemTestFuncs[];
 #endif
 

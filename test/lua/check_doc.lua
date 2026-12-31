@@ -6,11 +6,14 @@
 -- Check of the ldoc documentation (task doc-base, design #250), run by the
 -- CTest test test_doc with the Lua of LUA_HINTS; plain Lua 5.5, no
 -- modules:
---   lua -E check_doc.lua <doc> <config.ld> <source dir> <list>
+--   lua -E check_doc.lua <doc> <config.ld> <source dir> <list> <gen doc>
 -- <doc> is the output of ldoc, <config.ld> its configuration, <list> a
 -- file with one path per line: every source file that may hold ldoc
 -- blocks and every manual page (CMake globs them and writes the list, so
--- that the command line does not grow with the sources). It checks that
+-- that the command line does not grow with the sources); <gen doc> is the file
+-- with the blocks of the elementwise functions in the build directory,
+-- which config.ld takes from the environment variable NUMLU_GEN_DOC (design
+-- #272). It checks that
 --   1. config.ld names exactly the files with ldoc blocks in <list>
 --      (a C file with a line "/***", a Lua file with a line "---"), and
 --      exactly the manual pages, and that every file it names exists;
@@ -26,9 +29,10 @@
 -- Each failure is a line "check_doc: <what>"; the exit code is 1 if any.
 
 local docDir, configPath, srcDir, listPath = arg[1], arg[2], arg[3], arg[4]
-if not listPath then
+local genDoc = arg[5]
+if not genDoc then
    io.stderr:write("usage: lua check_doc.lua <doc> <config.ld> <source dir>",
-                   " <list>\n")
+                   " <list> <gen doc>\n")
    os.exit(2)
 end
 
@@ -76,7 +80,13 @@ if not configText then
    fail("cannot read %s", configPath)
    os.exit(1)
 end
-local config = {}
+-- what ldoc's import('os') gives config.ld
+local fakeOs = {getenv = function(name)
+   return name == "NUMLU_GEN_DOC" and genDoc or nil
+end}
+local config = {import = function(name)
+   return name == "os" and fakeOs or nil
+end}
 local chunk, err = load(configText, "=config.ld", "t", config)
 if not chunk then
    fail("%s", err)
@@ -84,11 +94,13 @@ if not chunk then
 end
 chunk()
 
--- the names of config.ld relative to its directory -> normalized paths
+-- the names of config.ld relative to its directory, the generated file
+-- with its absolute path -> normalized paths
 local function configList(key)
    local list, set = {}, {}
    for _, name in ipairs(config[key] or {}) do
-      local p = normalize(configDir .. "/" .. name)
+      local p = name == genDoc and normalize(name)
+         or normalize(configDir .. "/" .. name)
       list[#list + 1] = p
       if set[p] then fail("config.ld names %s twice in %s", name, key) end
       set[p] = true

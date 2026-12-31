@@ -67,10 +67,58 @@ local function found(name, path, want)
    return got
 end
 
+-- The bits of a real or complex number (one NaN is like another)
+local function bitsOf(v)
+   if math.type(v) then
+      return v ~= v and "nan" or ("%a"):format(v)
+   end
+   return bitsOf(v:real()) .. " " .. bitsOf(v:imag())
+end
+
+-- Fixed complex products and quotients whose last digits differ if a
+-- compiler contracts a * b + c to one FMA operation (#160): the installed
+-- numlu, the installed lcomplex and the numbers written here agree bit
+-- for bit
+local function checkComplex(numlu, cmplx)
+   for _, c in ipairs{
+      {"mul", cmplx(-5, -4.7), cmplx(-4.4, -4.1),
+       cmplx(2.7300000000000004, 41.18000000000001)},
+      {"mul", cmplx(0.1, 0.7), cmplx(0.1, -0.7),
+       cmplx(0.49999999999999994, 0.0)},
+      {"div", cmplx(-5, -5), cmplx(-5, -4.4),
+       cmplx(1.0595130748422001, 0.0676284941388638)},
+      {"div", cmplx(-5, -5), cmplx(-4.4, -5),
+       cmplx(1.0595130748422001, -0.0676284941388638)},
+   } do
+      local op, z, w, want = table.unpack(c)
+      local A, B = numlu.array{z}, numlu.array{w}
+      local r = A[op](A, B)[1]
+      local l = op == "mul" and A[1] * B[1] or op == "div" and A[1] / B[1]
+      if bitsOf(r) ~= bitsOf(want) then
+         fail("numlu.%s of complex values gives %s, expected %s", op,
+              bitsOf(r), bitsOf(want))
+      end
+      if bitsOf(l) ~= bitsOf(want) then
+         fail("lcomplex (%s) gives %s, expected %s", op, bitsOf(l),
+              bitsOf(want))
+      end
+   end
+end
+
+-- Subnormal numbers are computed, not set to 0: the interpreter runs
+-- without FTZ and DAZ (#231)
+local function checkSubnormal(numlu)
+   local r = numlu.array{1e-310}:mul(0.5)[1]
+   if r == 0 or r ~= 5e-311 then
+      fail("numlu.mul(1e-310, 0.5) gives %a, expected %a (the processor "
+              .. "sets subnormal numbers to 0?)", r, 5e-311)
+   end
+end
+
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
--- _VERSION, _BACKEND, numlu.complex, the function table of the C API and
--- two small arrays.
+-- _VERSION, _BACKEND, numlu.complex, the function table of the C API, two
+-- small arrays, complex products and quotients and a subnormal number.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -119,6 +167,8 @@ function smokecheck.load(req)
    end
    A:free()
    Z:free()
+   checkComplex(numlu, lcomplex.cmplx)
+   checkSubnormal(numlu)
 
    return numlu, {
       "numlu          " .. cmod,

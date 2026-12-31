@@ -51,9 +51,10 @@
    too; #262), lnl_copyFuncs in lnlcopy.c (adjoint, astype, copy,
    iscontiguous, isfortran, ravel, totable, tril, triu, methods too; #263,
    #264), lnl_joinFuncs in lnljoin.c (concat, stack, no methods: they take
-   a list; #264), lnl_printFuncs in lnlprint.c (printoptions;
-   #265), then lnl_callFuncs in lnlcall.c (gcoptions, memstats; declared in
-   lnlcall.h, #253) */
+   a list; #264), lnl_elemFuncs in lnlelem.c (the elementwise functions,
+   methods too; declared in lnlelem.h, #272), lnl_printFuncs in lnlprint.c
+   (printoptions; #265), then lnl_callFuncs in lnlcall.c (gcoptions,
+   memstats; declared in lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
 extern const luaL_Reg lnl_viewFuncs[];

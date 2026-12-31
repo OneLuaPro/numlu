@@ -47,9 +47,18 @@ int64_t lnl_checkIndex(lua_State *L, const char *fname, const nl_Array *a,
    inside the memory of a (borrows a). */
 char *lnl_indexElement(lua_State *L, const char *fname, nl_Array *a);
 
-/* Pushes "A(2, 1)", the element at the ndim indices idx (from 1), for a
-   message; returns it (borrows idx) */
-const char *lnl_pushPlace(lua_State *L, int32_t ndim, const int64_t *idx);
+/* Pushes "A(2, 1)", the element at the ndim indices idx (from 1) of the
+   array called name in the reference ("A", "B"), for a message; returns
+   it (borrows name and idx) */
+const char *lnl_pushPlace(lua_State *L, const char *name, int32_t ndim,
+                          const int64_t *idx);
+
+/* Goes to the next element of a in column order: idx holds the indices of
+   an element (from 1), *offset its bytes from element 1; both start at
+   the first element, 1, 1, ... and 0. After the last element they are at
+   the first again. For finding the element that a message names, never
+   for a loop that computes (G72; borrows everything). */
+void lnl_nextPlace(const nl_Array *a, int64_t *idx, int64_t *offset);
 
 /* __call of the metatable of the arrays */
 int lnl_arrayCall(lua_State *L);

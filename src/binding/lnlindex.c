@@ -310,11 +310,27 @@ static int sliceOf(lua_State *L) {
   return 1;
 }
 
-const char *lnl_pushPlace(lua_State *L, int32_t ndim, const int64_t *idx) {
+void lnl_nextPlace(const nl_Array *a, int64_t *idx, int64_t *offset) {
+  const int64_t *shape = nl_arrayShape(a), *strides = nl_arrayStrides(a);
+  int32_t k;
+  for (k = 0; k < a->ndim; k++) {
+    if (idx[k] < shape[k]) {
+      idx[k]++;
+      *offset += strides[k];
+      return;
+    }
+    *offset -= (shape[k] - 1) * strides[k];
+    idx[k] = 1;
+  }
+}
+
+const char *lnl_pushPlace(lua_State *L, const char *name, int32_t ndim,
+                          const int64_t *idx) {
   luaL_Buffer b;
   int32_t k;
   luaL_buffinit(L, &b);
-  luaL_addstring(&b, "A(");
+  luaL_addstring(&b, name);
+  luaL_addchar(&b, '(');
   for (k = 0; k < ndim; k++) {
     if (k > 0)
       luaL_addstring(&b, ", ");

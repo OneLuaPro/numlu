@@ -472,6 +472,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   luaL_setfuncs(L, lnl_viewFuncs, 0);
   luaL_setfuncs(L, lnl_copyFuncs, 0);
   luaL_setfuncs(L, lnl_joinFuncs, 0);
+  luaL_setfuncs(L, lnl_elemFuncs, 0);
   luaL_setfuncs(L, lnl_printFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
 #if defined(LNL_TEST_HOOKS)

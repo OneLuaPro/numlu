@@ -6,10 +6,15 @@
 # ------------------------------------------------------------------------------
 # ldoc for the target numlu_doc (task doc-base, design #250)
 # ------------------------------------------------------------------------------
-#   cmake -DLDOC=<ldoc> -DOUT=<dir> -P tools/run_ldoc.cmake
+#   cmake -DLDOC=<ldoc> -DOUT=<dir> -DGEN_DOC=<build>/gen/nlgen_doc.c
+#     -P tools/run_ldoc.cmake
 # run in the root of the repository: empties <dir> (so that a renamed page
 # does not stay behind) and runs
-#   ldoc -q -c doc/ldoc/config.ld -d <dir> --fatalwarnings --date= .
+#   ldoc -q -c doc/ldoc/config.ld -d <dir> --fatalwarnings --date=
+#     --unsafe_no_sandbox .
+# config.ld takes the name of the generated file with the blocks of the
+# elementwise functions from the environment variable NUMLU_GEN_DOC, which
+# it may read only with --unsafe_no_sandbox (design #272).
 # --date= leaves out the time stamp, so the same sources give the same
 # pages. --fatalwarnings stops only on warnings about the ldoc blocks:
 # a reference @{...} that does not resolve is printed ("function or
@@ -20,7 +25,7 @@
 # of the Linux test stand runs lua without -E (design #249), and
 # SOURCE_DATE_EPOCH, which would put a date back in.
 
-foreach(var IN ITEMS LDOC OUT)
+foreach(var IN ITEMS LDOC OUT GEN_DOC)
   if(NOT DEFINED ${var})
     message(FATAL_ERROR "run_ldoc.cmake: pass -D${var}=...")
   endif()
@@ -30,11 +35,15 @@ foreach(var IN ITEMS LUA_PATH LUA_CPATH LUA_INIT)
   unset(ENV{${var}_5_5})
 endforeach()
 unset(ENV{SOURCE_DATE_EPOCH})
+if(NOT EXISTS "${GEN_DOC}")
+  message(FATAL_ERROR "run_ldoc.cmake: ${GEN_DOC} does not exist")
+endif()
+set(ENV{NUMLU_GEN_DOC} "${GEN_DOC}")
 
 file(REMOVE_RECURSE "${OUT}")
 execute_process(
   COMMAND "${LDOC}" -q -c doc/ldoc/config.ld -d "${OUT}" --fatalwarnings
-    --date= .
+    --date= --unsafe_no_sandbox .
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
 
 # the usual messages: the configuration, the directory, the markdown,

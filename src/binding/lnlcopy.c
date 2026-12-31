@@ -119,7 +119,6 @@ static int findRefused(const nl_Array *a, int to, int64_t *idx,
                        lnl_Element *e) {
   static const int64_t still[2] = {0, 0};
   const nl_IterRunFn kern = nl_kernConvert[a->dtype][to];
-  const int64_t *shape = nl_arrayShape(a), *strides = nl_arrayStrides(a);
   int64_t count = nl_arrayCount(a), offset = 0, i;
   size_t size = nl_dtype(a->dtype)->size;
   lnl_Element out;
@@ -135,15 +134,7 @@ static int findRefused(const nl_Array *a, int to, int64_t *idx,
     kern(&ctx, 1, p, still);
     if (ctx.bad != NULL)
       return 1;
-    for (k = 0; k < a->ndim; k++) {             /* the next element */
-      if (idx[k] < shape[k]) {
-        idx[k]++;
-        offset += strides[k];
-        break;
-      }
-      offset -= (shape[k] - 1) * strides[k];
-      idx[k] = 1;
-    }
+    lnl_nextPlace(a, idx, &offset);
   }
   return 0;
 }
@@ -162,7 +153,7 @@ static int refused(lua_State *L, const char *fname, const nl_DType *from,
                                                    integer
                                                    representation" */
   return lnl_elementError(L, fname, code, value, to,
-                          lnl_pushPlace(L, ndim, idx));
+                          lnl_pushPlace(L, "A", ndim, idx));
 }
 
 /***

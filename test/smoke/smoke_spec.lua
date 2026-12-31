@@ -6,11 +6,10 @@
 -- smoke_spec.lua - the smoke test test_smoke_busted (task test-smoke,
 -- design #83, #112): busted of the install prefix finds numlu there
 -- (smokecheck.lua), loads numlu.testing, and arrays and lcomplex values
--- go to a lane and back. lanes is part of the installation the smoke
--- test checks, so a missing lanes fails it (test/lua skips instead).
--- The later tasks add isnan (math-compare), solve (linalg-solve), one
--- FFT (fft-1d), complex products and quotients and subnormal numbers in
--- a lane (math-arith).
+-- go to a lane and back; a lane computes with subnormal numbers. lanes is
+-- part of the installation the smoke test checks, so a missing lanes
+-- fails it (test/lua skips instead). The later tasks add isnan
+-- (math-compare), solve (linalg-solve) and one FFT (fft-1d).
 
 local smokecheck = require "smokecheck"
 
@@ -75,5 +74,16 @@ describe("numlu in the installation", function()
       assert.equals("complex128", B.dtype)
       assert.same({1000, 0, -2.5, math.huge}, {B[1]:real(), B[1]:imag(),
                                                B[2]:real(), B[2]:imag()})
+   end)
+
+   it("computes with subnormal numbers in a lane (#231)", function()
+      local gen = lanes.gen("*", {required = {"numlu"}}, laneFunction([[
+         return function()
+            return (require "numlu").array{1e-310}:mul(0.5)[1]
+         end]]))
+      local ok, r = gen():join()
+      assert.is_true(ok, r)
+      assert.equals(5e-311, r)
+      assert.is_true(r > 0)
    end)
 end)

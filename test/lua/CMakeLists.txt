@@ -273,7 +273,8 @@ set_tests_properties(test_busted_installed PROPERTIES LABELS "lua;install"
 
 # The documentation (doc-base, design #250): test_doc checks the pages
 # that ldoc wrote into <build>/doc (check_doc.lua: config.ld names every
-# file with ldoc blocks and every manual page, every page is reached from
+# file with ldoc blocks, the generated one included, and every manual
+# page, every page is reached from
 # index.html, every relative link resolves, no path of this machine in a
 # page). It runs with the Lua of LUA_HINTS and needs no module.
 if(NUMLU_BUILD_DOC)
@@ -281,13 +282,15 @@ if(NUMLU_BUILD_DOC)
     "${PROJECT_SOURCE_DIR}/src/*.c" "${PROJECT_SOURCE_DIR}/src/*.h"
     "${PROJECT_SOURCE_DIR}/lua/*.lua"
     "${PROJECT_SOURCE_DIR}/doc/ldoc/manual/*.md")
+  list(APPEND NUMLU_DOC_CHECKED "${numlu_gen_DOC}")
   list(JOIN NUMLU_DOC_CHECKED "\n" NUMLU_DOC_CHECKED)
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/doc_files.txt"
     CONTENT "${NUMLU_DOC_CHECKED}\n" @ONLY)
   add_test(NAME test_doc
     COMMAND "${LUA_EXECUTABLE}" -E "${CMAKE_CURRENT_SOURCE_DIR}/check_doc.lua"
       "${NUMLU_DOC_DIR}" "${PROJECT_SOURCE_DIR}/doc/ldoc/config.ld"
-      "${PROJECT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/doc_files.txt")
+      "${PROJECT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/doc_files.txt"
+      "${numlu_gen_DOC}")
   set_tests_properties(test_doc PROPERTIES LABELS doc TIMEOUT 120)
 endif()
 

@@ -18,10 +18,13 @@
 #   test_smoke_lua        lua -E of the install prefix runs smoke.lua: the
 #                         interpreter finds numlu and numlu/testing.lua
 #                         with its default paths in the install prefix,
-#                         numlu loads with lcomplex and makes an array
+#                         numlu loads with lcomplex, makes arrays and
+#                         computes complex products and quotients and a
+#                         subnormal number
 #   test_smoke_busted     busted of the install prefix runs smoke_spec.lua:
-#                         the same with busted, numlu.testing, and arrays
-#                         and lcomplex values to a lane and back (not
+#                         the same with busted, numlu.testing, arrays and
+#                         lcomplex values to a lane and back, and a
+#                         subnormal number in a lane (not
 #                         under ThreadSanitizer, which reports races
 #                         inside Lua and lanes, as in test/lua)
 #
@@ -29,8 +32,7 @@
 # as the interpreter sets them; only LUA_PATH, LUA_CPATH and LUA_INIT of
 # the environment are removed (test/busted.cmake). The later tasks add
 # their checks to smokecheck.lua and smoke_spec.lua: isnan (math-compare),
-# solve (linalg-solve), one FFT (fft-1d), complex products and quotients
-# and subnormal numbers in a lane (math-arith).
+# solve (linalg-solve) and one FFT (fft-1d).
 
 # The prefix as the interpreter sees it: its default paths start from
 # the directory of the executable, in which symbolic links are resolved

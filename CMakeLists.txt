@@ -577,7 +577,9 @@ add_subdirectory(src/binding)
 # ------------------------------------------------------------------------------
 # NUMLU_BUILD_DOC builds the ldoc documentation into <build>/doc: the
 # reference from the ldoc blocks of the files that doc/ldoc/config.ld
-# names (src/binding, lua/numlu/testing.lua), the manual pages of
+# names (src/binding, lua/numlu/testing.lua) and of the elementwise
+# functions, which the kernel generator writes from tools/kernels.lua to
+# gen/nlgen_doc.c (numlu_gen_DOC, design #272), the manual pages of
 # doc/ldoc/manual and the style numlu.css. tools/run_ldoc.cmake runs ldoc
 # in the source directory, because config.ld names its files relative to
 # itself, and fails on every warning of ldoc, also on a reference that
@@ -595,12 +597,14 @@ if(NUMLU_BUILD_DOC)
     "${PROJECT_SOURCE_DIR}/lua/numlu/*.lua")
   add_custom_command(OUTPUT "${NUMLU_DOC_DIR}/index.html"
     COMMAND "${CMAKE_COMMAND}" "-DLDOC=${LDOC_EXECUTABLE}"
-      "-DOUT=${NUMLU_DOC_DIR}" -P "${PROJECT_SOURCE_DIR}/tools/run_ldoc.cmake"
+      "-DOUT=${NUMLU_DOC_DIR}" "-DGEN_DOC=${numlu_gen_DOC}" -P "${PROJECT_SOURCE_DIR}/tools/run_ldoc.cmake"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     DEPENDS ${NUMLU_DOC_SOURCES} "${PROJECT_SOURCE_DIR}/tools/run_ldoc.cmake"
+      ${numlu_gen_DOC}
     COMMENT "Building the documentation with ldoc"
     VERBATIM)
   add_custom_target(numlu_doc ALL DEPENDS "${NUMLU_DOC_DIR}/index.html")
+  add_dependencies(numlu_doc numlu_gen)
 endif()
 
 # ------------------------------------------------------------------------------

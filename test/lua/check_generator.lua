@@ -14,7 +14,8 @@
 --   1. the table of the repository gives exactly those files, a stamp and
 --      a depfile, and a second run writes only the stamp;
 --   2. the field doc puts its text into nlgen_doc.c, in table order, and
---      changes no other file;
+--      changes no other file; every text of the repository documents the
+--      function whose declaration it stands in;
 --   3. an error in the table is reported with its path and line, ends with
 --      exit code 1 and leaves every file as it was, and so does a list of
 --      files that differs.
@@ -121,21 +122,38 @@ end
 _, _, _, wrote = run(good, disk, FILES)
 check(#wrote == 1 and wrote[1] == "out/gen.stamp",
       "a second run writes %s", table.concat(wrote, " "))
-check(not disk["out/nlgen_doc.c"]:find("/***", 1, true)
-         or good:find("doc = "), "nlgen_doc.c holds blocks without a doc")
 
 -- ---- 2. The field doc ------------------------------------------------
 
-local function edited(from, to)
-   local s, n = good:gsub(from, (to:gsub("%%", "%%%%")))
+local function edited(from, to, text)
+   local s, n = (text or good):gsub(from, (to:gsub("%%", "%%%%")))
    assert(n == 1, "check_generator: edit of the table: " .. from)
    return s
 end
 
 do
-   local text = edited("\nwhere{}", "\nwhere{doc = '\\nPicks.\\n@tparam M\\n'}")
-   text = text:gsub('unary{"neg", ', 'unary{"neg", doc = "Negates.", ')
-   local new = {}
+   local texts = 0
+   for name, block in disk["out/nlgen_doc.c"]:gmatch(
+      "/%* kernels%.lua:%d+: ([%w_]+) %*/\n/%*%*%*\n(.-)\n%*/\n") do
+      texts = texts + 1
+      check(block:find("\n@function " .. name .. "\n", 1, true),
+            "the doc text of %s has no line '@function %s'", name, name)
+   end
+   local _, docs = good:gsub("doc = %[%[\n", "")
+   check(texts > 0 and texts == docs, "%d texts in nlgen_doc.c, %d in "
+            .. "the table", texts, docs)
+end
+
+do
+   -- the table without its texts has a file without blocks
+   local bare = good:gsub(",%s*doc = %[%[.-%]%]", "")
+   local plain, new = {}, {}
+   code, err = run(bare, plain, FILES)
+   check(code == 0 and not plain["out/nlgen_doc.c"]:find("/***", 1, true),
+         "the table without doc: exit code %s, %s", code, err)
+   local text = edited("\nwhere{}", "\nwhere{doc = '\\nPicks.\\n@tparam M\\n'}",
+                       bare)
+   text = edited('unary{"neg", ', 'unary{"neg", doc = "Negates.", ', text)
    code, err = run(text, new, FILES)
    check(code == 0, "a table with doc: %s", err)
    local doc = new["out/nlgen_doc.c"] or ""
@@ -147,7 +165,7 @@ do
          "nlgen_doc.c with two texts:\n%s", doc)
    for _, name in ipairs(FILES) do
       if name ~= "nlgen_doc.c" then
-         check(new[outName(name)] == disk[outName(name)],
+         check(new[outName(name)] == plain[outName(name)],
                "a doc text changes %s", name)
       end
    end

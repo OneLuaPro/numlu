@@ -5,10 +5,17 @@
 
 -- ldoc configuration of the numlu documentation (CONTRIBUTING.md,
 -- section 6; design #250). CMake runs it with NUMLU_BUILD_DOC=ON, from
--- the root of the repository:
---   ldoc -c doc/ldoc/config.ld -d <build>/doc --fatalwarnings --testing .
+-- the root of the repository (tools/run_ldoc.cmake):
+--   NUMLU_GEN_DOC=<build>/gen/nlgen_doc.c ldoc -c doc/ldoc/config.ld
+--     -d <build>/doc --fatalwarnings --unsafe_no_sandbox --testing .
 -- Paths below are relative to this directory. The order of the lists is
 -- the order of the index.
+
+-- The blocks of the elementwise functions stand in tools/kernels.lua (the
+-- fields doc); the generator writes them to a file of the build directory,
+-- which the environment names. The function import, which gives this file
+-- os.getenv, exists only with --unsafe_no_sandbox (#272).
+local generated = import('os').getenv('NUMLU_GEN_DOC')
 
 project = 'numlu'
 title = 'numlu reference'
@@ -24,10 +31,10 @@ slicing and strict broadcasting, on Intel oneMKL. Start with the
 -- design section 4, one C file each, then numlu.testing. The core module
 -- numlu takes the blocks of further files, which name it again (@module
 -- numlu, merged by merge = true): the creating functions, the views, the
--- copies, the joining functions, the comparisons, the output, the functions
--- of memory, then the type array, each in a section of its own (#252, #253,
--- #260, #262 to #265; @submodule would put them under "lnlcreate
--- Functions"). A file with an ldoc block that is missing here fails the
+-- copies, the joining functions, the elementwise functions, the
+-- comparisons, the output, the functions of memory, then the type array,
+-- each in a section of its own (#252, #253, #260, #262 to #265, #272;
+-- @submodule would put them under "lnlcreate Functions"). A file with an ldoc block that is missing here fails the
 -- test test_doc.
 file = {
    '../../src/binding/lnlmodule.c',
@@ -35,6 +42,7 @@ file = {
    '../../src/binding/lnlviews.c',
    '../../src/binding/lnlcopy.c',
    '../../src/binding/lnljoin.c',
+   generated,
    '../../src/binding/lnlcompare.c',
    '../../src/binding/lnlprint.c',
    '../../src/binding/lnlcall.c',

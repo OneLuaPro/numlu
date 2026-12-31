@@ -59,9 +59,10 @@
 --   storage = "scalar"    the same, but between arrays the storage types
 --                         stay refused; float32 against a float32 scalar
 --   doc = [[...]]         the ldoc block of the public function without
---                         its comment marks, written to nlgen_doc.c;
---                         added by the task that binds the function, so
---                         that the reference names only what exists
+--                         its comment marks, written to nlgen_doc.c,
+--                         which the target numlu_doc gives to ldoc; added
+--                         by the task that binds the function, so that the
+--                         reference names only what exists
 
 -- luacheck: read globals convert conj fill equal isclose
 -- luacheck: read globals unary binary clip where zero vml
@@ -76,11 +77,65 @@ isclose{}
 
 -- ---- One input ------------------------------------------------------
 
-unary{"neg", int = "nl_ineg(x)", real = "-x", complex = "nl_cneg(x)"}
+unary{"neg", int = "nl_ineg(x)", real = "-x", complex = "nl_cneg(x)",
+      doc = [[
+Changes the sign of every element.
+A bool array gives int64, 0 and -1. In int64 the smallest integer stays
+itself, as `-math.mininteger` in Lua.
+Also available as method `A:neg()`.
+NumPy: `np.negative(a)`, `-a` (an error for bool) · Fortran: `-A`
+@function neg
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{1.5, -2, 0}
+print(A:neg()[1], A:neg()[2]) --> -1.5  2.0
+A:neg({out = A})              -- in place
+]]}
 unary{"abs", int = "nl_iabs(x)", real = "fabs(x)",
-      complex = {"nl_cabs(x)", result = "float64"}}
+      complex = {"nl_cabs(x)", result = "float64"},
+      doc = [[
+The absolute value of every element.
+A complex array gives float64, `hypot(re, im)` of each element as lcomplex
+computes it, without overflow in between. A bool array gives int64. In
+int64 the smallest integer stays itself, as `math.abs(math.mininteger)` in
+Lua.
+Also available as method `A:abs()`.
+NumPy: `np.abs(a)` (bool stays bool) · Fortran: `abs(A)`
+@function abs
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.abs(x)`) and a storage type
+@usage print(numlu.array{-1.5, 2}:abs()[1]) --> 1.5
+local Z = numlu.array{numlu.complex.cmplx(3, -4)}
+print(Z:abs()[1], Z:abs().dtype)     --> 5.0  float64
+]]}
 unary{"square", real = "x * x", complex = "nl_cmul(x, x)"}
-unary{"sqrt", real = "sqrt(x)", complex = vml("Sqrt")}
+unary{"sqrt", real = "sqrt(x)", complex = vml("Sqrt"),
+      doc = [[
+The square root of every element.
+Bool and int64 are computed in float64. Every real element is exactly
+`math.sqrt(A[k])`; a negative one gives NaN, no error and no complex
+number. A complex array gives the root with a real part that is not
+negative; its last digit can depend on the processor. For complex roots of
+a real array convert it first: `A:astype("complex128"):sqrt()`.
+Also available as method `A:sqrt()`.
+NumPy: `np.sqrt(a)` (a warning for negative elements) · Fortran:
+`sqrt(A)`
+@function sqrt
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.sqrt(x)`) and a storage type
+@usage print(numlu.array{4, 2}:sqrt()[2] == math.sqrt(2)) --> true
+local A = numlu.array{-4}
+print(A:astype("complex128"):sqrt()[1])            --> 2.0i
+]]}
 
 unary{"exp", real = vml("Exp"), complex = vml("Exp")}
 unary{"log", real = vml("Ln"), complex = vml("Ln")}
@@ -125,16 +180,174 @@ unary{"isfinite", result = "bool", storage = true, int = "1",
 -- ---- Two inputs -----------------------------------------------------
 
 binary{"add", int = "nl_iadd(x, y)", real = "x + y",
-       complex = "nl_cadd(x, y)"}
+       complex = "nl_cadd(x, y)",
+       doc = [[
+Adds two arrays, or an array and a number, element by element.
+Every element is exactly `A[k] + B[k]`. In int64 a sum beyond the range
+wraps around, as in Lua. Two bool arrays give int64, so `M:add(M)` counts.
+Also available as method `A:add(B)`.
+NumPy: `np.add(a, b)`, `a + b` (two bool arrays: logical or) · Fortran:
+`A + B`
+@function add
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+@usage local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+print(A:add(10)[2])         --> 14.0
+local row = numlu.array{{100, 200, 300}}
+print(A:add(row)(2, 3))     --> 306.0
+numlu.add(A, 1, {out = A})  -- in place, without a new array
+]]}
 binary{"sub", int = "nl_isub(x, y)", real = "x - y",
-       complex = "nl_csub(x, y)"}
+       complex = "nl_csub(x, y)",
+       doc = [[
+Subtracts element by element.
+Every element is exactly `A[k] - B[k]`. In int64 a difference beyond the
+range wraps around, as in Lua. Two bool arrays give int64.
+Also available as method `A:sub(B)`.
+NumPy: `np.subtract(a, b)`, `a - b` (an error for two bool arrays) ·
+Fortran: `A - B`
+@function sub
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+@usage local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+local col = numlu.array{{1}, {4}}
+print(A:sub(col)(2, 3))     --> 2.0
+print(numlu.sub(10, A)[1])  --> 9.0
+]]}
 binary{"mul", int = "nl_imul(x, y)", real = "x * y",
-       complex = "nl_cmul(x, y)"}
-binary{"div", real = "x / y", complex = "nl_cdiv(x, y)"}
-binary{"floordiv", int = "nl_ifloordiv(x, y)", real = "nl_ffloordiv(x, y)"}
-binary{"mod", int = "nl_imod(x, y)", real = "nl_ffmod(x, y)"}
+       complex = "nl_cmul(x, y)",
+       doc = [[
+Multiplies element by element; the matrix product is another function.
+Every element is exactly `A[k] * B[k]`, for complex arrays as lcomplex
+computes it: by the written-out formula, in which a real factor `s` is
+`s + 0i`. So infinite factors can give NaN: `1 + 0i` times `math.huge` is
+`inf + nan i`. In int64 a product beyond the range wraps around, as in Lua.
+Two bool arrays give int64.
+Also available as method `A:mul(B)`.
+NumPy: `np.multiply(a, b)`, `a * b` (not `a @ b`) · Fortran: `A * B`
+(not `matmul(A, B)`)
+@function mul
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+@usage local A = numlu.array{{1, 2}, {3, 4}}
+print(A:mul(A)(2, 1))    --> 9.0
+print(A:mul(0.5)(2, 2))  --> 2.0
+]]}
+binary{"div", real = "x / y", complex = "nl_cdiv(x, y)",
+       doc = [[
+Divides element by element.
+Every element is exactly `A[k] / B[k]`, for complex arrays as lcomplex
+computes it. As Lua's `/` it gives float64 for int64 and bool arrays, and a
+division by 0 is no error: it gives an infinity or NaN. A complex number
+divided by `0 + 0i` is `nan + nan i`.
+Also available as method `A:div(B)`.
+NumPy: `np.divide(a, b)`, `a / b` (a warning for a division by 0; the
+complex `1 / 0` is `inf + nan i`) · Fortran: `A / B` (which cuts off the
+fraction for integers)
+@function div
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+@usage local I = numlu.array({7, -7, 1}, {dtype = "int64"})
+print(I:div(2)[1], I:div(2).dtype) --> 3.5  float64
+print(I:div(0)[2])                 --> -inf
+]]}
+binary{"floordiv", int = "nl_ifloordiv(x, y)", real = "nl_ffloordiv(x, y)",
+       doc = [[
+Divides and rounds towards minus infinity, as Lua's `//`.
+Every element is exactly `A[k] // B[k]`. Int64 and bool arrays give int64;
+with a float operand the result is float64 and `floor(A[k] / B[k])`. In
+int64 a divisor 0 is an error that names the first one, and nothing is
+written to `out` then; in float64 it gives an infinity or NaN.
+Also available as method `A:floordiv(B)`.
+NumPy: `np.floor_divide(a, b)`, `a // b` (0 and a warning for an integer
+divided by 0; on floats it can be 1 less where `a / b` rounds up to an
+integer: `1.0 // 0.1` is 9.0 there and 10.0 here) · Fortran:
+`floor(A / B)`, for integers `(A - modulo(A, B)) / B`
+@function floordiv
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type, a
+complex array or value, and a divisor 0 in int64
+@usage local I = numlu.array({7, -7}, {dtype = "int64"})
+print(I:floordiv(2)[1], I:floordiv(2)[2]) --> 3  -4
+print(pcall(numlu.floordiv, 1, numlu.array({5, 0}, {dtype = "int64"})))
+--> false  numlu.floordiv: integer division by 0: B(2) is 0
+]]}
+binary{"mod", int = "nl_imod(x, y)", real = "nl_ffmod(x, y)",
+       doc = [[
+The remainder of `floordiv`, as Lua's `%`: it has the sign of the divisor.
+Every element is exactly `A[k] % B[k]`, also the sign of a zero: `-2.0 % 1.0`
+is `-0.0`. Int64 and bool arrays give int64; with a float operand the
+result is float64. In int64 a divisor 0 is an error that names the first
+one, and nothing is written to `out` then; in float64 it gives NaN.
+Also available as method `A:mod(B)`.
+NumPy: `np.mod(a, b)`, `a % b` (a zero has the sign of the divisor; 0 and
+a warning for an integer divisor 0) · Fortran: `modulo(A, B)`, not
+`mod(A, B)`, which has the sign of `A` (as MATLAB's `rem` and C's `fmod`)
+@function mod
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type, a
+complex array or value, and a divisor 0 in int64
+@usage local I = numlu.array({7, -7}, {dtype = "int64"})
+print(I:mod(3)[1], I:mod(3)[2]) --> 1  2
+local phase = numlu.array{370, -10}
+print(phase:mod(360)[2])        --> 350.0
+]]}
 binary{"pow", real = vml("Pow", {scalar = "Powx"}),
-       complex = vml("Pow", {scalar = "Powx"})}
+       complex = vml("Pow", {scalar = "Powx"}),
+       doc = [[
+Raises to a power element by element.
+As Lua's `^` it computes in float64 for int64 and bool arrays. The
+exponents 2 and 0.5, given as a Lua number, are computed as `A:mul(A)` and
+`A:sqrt()`, so both are as exact as these. All others go through oneMKL: a
+power of real numbers can differ from Lua's `A[k] ^ B[k]` in the last
+digit, results that are whole numbers are exact. A complex power can
+differ from repeated multiplication in the last digits.
+
+- A negative base with a fractional exponent gives NaN; convert to
+  complex128 for the complex power.
+- The exponent 0.5 follows the square root for two special values:
+  `-math.huge` gives NaN and `-0.0` gives `-0.0` (Lua: `inf` and `0.0`).
+- `(0 + 0i) ^ 0` is `nan + nan i` (NumPy: 1).
+
+Also available as method `A:pow(B)`.
+NumPy: `np.power(a, b)`, `a ** b` (int64 stays int64, and a negative
+integer exponent is an error there) · Fortran: `A ** B`
+@function pow
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+@usage local A = numlu.array{1, 2, 3}
+print(A:pow(2)[3])                       --> 9.0
+print(A:pow(0.5)[2] == math.sqrt(2))     --> true
+print(numlu.pow(2, A)[3])                --> 8.0
+]]}
 binary{"hypot", real = vml("Hypot")}
 binary{"atan2", real = vml("Atan2")}
 binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)"}

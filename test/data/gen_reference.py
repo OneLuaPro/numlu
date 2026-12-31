@@ -201,7 +201,44 @@ def compare_files(out):
             save(os.path.join(d, "%s_%d.npy" % (name, k)), r)
 
 
-GROUPS = [npy_files, create_files, compare_files]
+# ----------------------------------------------------------------------
+# arith/: the arithmetic functions (task math-arith, arith_spec.lua)
+
+# Only operations that IEEE rounds exactly (or that are exact in int64),
+# so that the files do not depend on the processor NumPy ran on: no power
+# and no complex product. floordiv on floats is np.floor(a / b), as in
+# Lua, not np.floor_divide (design section 9).
+ARITH_INT = [0, 1, -1, 2, 3, 7, -7, 10, -10, 2**53 + 1, -2**62,
+             2**63 - 1, -2**63]
+ARITH_INT_B = [1, -1, 2, -2, 3, -3, 7, 2**53 + 1, 2**63 - 1, -2**63]
+ARITH_FLOAT = [0.0, -0.0, 1.0, -1.0, 2.0, 0.1, -0.3, 0.7, -5.5, 7.25,
+               1 / 3, 5e-324, 1e-310, 1e308, -1e308, INF, -INF, NAN]
+
+
+def arith_files(out):
+    """The values int.npy, int_b.npy (no 0) and float.npy (1-D), and per
+    operation the result for every a (row) with every b (column): int64
+    with int.npy and int_b.npy, float64 with float.npy twice."""
+    d = os.path.join(out, "arith")
+    ops = [("add", np.add), ("sub", np.subtract), ("mul", np.multiply),
+           ("div", np.divide), ("mod", np.mod)]
+    i = np.array(ARITH_INT, dtype=np.int64)
+    ib = np.array(ARITH_INT_B, dtype=np.int64)
+    f = np.array(ARITH_FLOAT)
+    save(os.path.join(d, "int.npy"), i)
+    save(os.path.join(d, "int_b.npy"), ib)
+    save(os.path.join(d, "float.npy"), f)
+    with np.errstate(all="ignore"):
+        for name, a, b, floordiv in (
+                ("int", i, ib, np.floor_divide),
+                ("float", f, f, lambda a, b: np.floor(a / b))):
+            for op, fn in ops + [("floordiv", floordiv)]:
+                save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                     fn(a[:, None], b[None, :]))
+        save(os.path.join(d, "float_sqrt.npy"), np.sqrt(f))
+
+
+GROUPS = [npy_files, create_files, compare_files, arith_files]
 
 
 # ----------------------------------------------------------------------

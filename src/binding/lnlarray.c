@@ -28,6 +28,7 @@
 #include "lauxlib.h"
 
 #include "lnlcomplex.h"
+#include "lnlelem.h"
 #include "lnlhint.h"
 #include "lnlindex.h"
 #include "lnllanes.h"
@@ -825,6 +826,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
                                                    numlu.equal ... */
   luaL_setfuncs(L, lnl_viewFuncs, 0);
   luaL_setfuncs(L, lnl_copyFuncs, 0);
+  luaL_setfuncs(L, lnl_elemFuncs, 0);
   lua_pop(L, 1);
 }
 
@@ -864,9 +866,9 @@ supported: it ends with the error of `A[#A + 1]`.
     end
     print(A(2, 1))              --> 20.0
 
-The functions of the sections "Views", "Copies and conversions" and
-"Comparing arrays" are methods as well: `A:transpose()` is
-`numlu.transpose(A)`, `A:equal(B)` is `numlu.equal(A, B)`.
+The functions of the sections "Views", "Copies and conversions",
+"Elementwise functions" and "Comparing arrays" are methods as well:
+`A:transpose()` is `numlu.transpose(A)`, `A:add(B)` is `numlu.add(A, B)`.
 
 NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
 `pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,

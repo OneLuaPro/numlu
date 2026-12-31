@@ -39,7 +39,8 @@ static const char *pushValueFor(lua_State *L, int32_t ndim) {
   int k;
   for (k = 0; k < ndim; k++)
     idx[k] = (int64_t)lua_tointeger(L, k + 2);
-  return lua_pushfstring(L, "the value for %s", lnl_pushPlace(L, ndim, idx));
+  return lua_pushfstring(L, "the value for %s",
+                         lnl_pushPlace(L, "A", ndim, idx));
 }
 
 /* An index that is no number: a slice belongs into A(...) */

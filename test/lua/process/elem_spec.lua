@@ -6,7 +6,7 @@
 -- elem_spec.lua - operands, dtypes of the results and {out = A} of the
 -- elementwise functions (task math-promote, design sections 7 and 9,
 -- #20, #61, #151, #271). The functions themselves come with math-arith to
--- math-compare; until then the test copy of the module calls them by name
+-- math-compare; until all are there the test copy calls them by name
 -- (numlu.__testunary, numlu.__testbinary), so this spec runs in a process
 -- of its own. The expected dtypes are the rows of the API catalog,
 -- section 21, the expected values what Lua and lcomplex compute.
