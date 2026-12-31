@@ -32,6 +32,7 @@
 
 #include "lnlarray.h"
 #include "lnlcall.h"
+#include "lnlelem.h"
 #include "lnloptions.h"
 #include "nldtype.h"
 #include "nliter.h"
@@ -49,14 +50,6 @@ catalog section 6).
 /* Elements per call of the kernel where a run goes through buffers on the
    C stack (at most 16 bytes each) */
 #define CHUNK 256
-
-/* One operand, A or B: an array, or a Lua number or complex value (then
-   arg is 0) */
-typedef struct Operand {
-  int arg;                        /* the argument of the array */
-  int kind;                       /* NL_KIND_* of the array or value */
-  const nl_Array *a;              /* the Lua header, only for the checks */
-} Operand;
 
 /* The context of closeRun: what one call compares */
 typedef struct Close {
@@ -141,22 +134,6 @@ static void closeOptions(lua_State *L, const char *fname, nl_CloseCtx *tol) {
   tol->equalNan = v[2].type != 0 && v[2].b;
 }
 
-/* A or B at argument arg: an array, a Lua number or a complex value */
-static void checkOperand(lua_State *L, int arg, const char *fname,
-                         Operand *o) {
-  o->arg = 0;
-  o->a = NULL;
-  o->kind = lnl_valueKind(L, arg);
-  if (o->kind == NL_KIND_INT || o->kind == NL_KIND_FLOAT
-      || o->kind == NL_KIND_COMPLEX)
-    return;
-  if (lnl_testArray(L, arg) == NULL && lua_type(L, arg) != LUA_TTABLE)
-    luaL_typeerror(L, arg, "numlu.array, number or complex value");
-  o->a = lnl_checkArray(L, arg, fname);
-  o->arg = arg;
-  o->kind = nl_dtype(o->a->dtype)->kind;
-}
-
 /* Prepares the comparison of an array with the Lua value at idx (valueAt
    is its place, A or B). The value is computed with as float64 or
    complex128. Against float32 and complex64 it is rounded to single
@@ -200,7 +177,7 @@ static int hasShape(const nl_Array *a, const int64_t *shape) {
 static int compareClose(lua_State *L, const char *fname, int all) {
   lnl_Call call;
   Close c;
-  Operand o[2];
+  lnl_Operand o[2];
   int args[2], n = 0, i, rc;
   nl_ArrayStore held1, held2, lead;
   nl_Array *const ops[2] = {&held1.a, &held2.a};
@@ -209,8 +186,8 @@ static int compareClose(lua_State *L, const char *fname, int all) {
   int64_t shape[NL_MAXDIM];
   nl_Iter it;
   lnl_callBegin(L, &call, fname);
-  checkOperand(L, 1, fname, &o[0]);
-  checkOperand(L, 2, fname, &o[1]);
+  lnl_checkOperand(L, 1, fname, &o[0]);
+  lnl_checkOperand(L, 2, fname, &o[1]);
   closeOptions(L, fname, &c.tol);
   for (i = 0; i < 2; i++)
     if (o[i].a != NULL) {

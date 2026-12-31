@@ -202,6 +202,19 @@ describe("the charge of a received array", function()
                            "nl.zeros(1000):assign(B)")})
    end)
 
+   it("is charged as the operand and as {out} of an elementwise function",
+      function()
+         assert.same({charge(1000), 0},
+                     {charged("nl.__testbinary('add', 1, B, {out = B})",
+                              "nl.__testunary('neg', B, {out = B})")})
+         -- as {out} alone, which only the options table names
+         assert.same({2 * charge(1000), charge(1000)},
+                     {charged("nl.__testunary('neg', nl.ones(1000), "
+                                 .. "{out = B})",
+                              "nl.__testunary('exp', nl.ones(1000), "
+                                 .. "{out = B})")})
+      end)
+
    it("is charged when the call reaches it inside a table", function()
       assert.same({charge(1000), 0},
                   {charged("return nl.__testuse({B})",

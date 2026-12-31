@@ -1,0 +1,395 @@
+/*
+** numlu - N-D arrays for Lua
+** Copyright (c) 2026 The OneLuaPro project authors
+** SPDX-License-Identifier: MIT
+** See LICENSE for the full text.
+*/
+
+/*
+** lnlelem.c - one call of an elementwise function: operands, dtype of the
+** result, {out = A}, and the walk with an own kernel or a VML function
+** (task math-promote; design sections 7 and 9, #20, #61, #151, #270,
+** #271)
+*/
+
+#include "lnlelem.h"
+
+#include <string.h>
+
+#include "bebase.h"
+#include "bevml.h"
+#include "lnlarray.h"
+#include "lnlcall.h"
+#include "lnloptions.h"
+#include "nldtype.h"
+#include "nliter.h"
+#include "nlkernel.h"
+
+static const lnl_Option elemOpts[] = {
+  {"out", LNL_OPT_ARRAY, NULL},
+  {NULL, 0, NULL}
+};
+
+/* ---- The walk ------------------------------------------------------------ */
+
+/* What computes the elements: an own kernel (run) or a VML function
+   (block), each with its context. If the array of out has another dtype
+   than the result, convert brings the elements into it, a piece of
+   NL_ITER_BUFFER elements at a time through a buffer on the C stack. */
+typedef struct Work {
+  nl_IterRunFn run;
+  nl_IterBlockFn block;
+  void *ctx;
+  nl_IterRunFn convert;           /* NULL: written directly */
+  int nin;                        /* the arrays among the inputs */
+  int64_t size[1 + 2];            /* bytes per element: [0] the result
+                                     before the conversion, then the
+                                     arrays */
+  int64_t outSize;                /* bytes per element of out */
+} Work;
+
+/* Converts the n results at from into the elements at to; no pair of
+   same_kind refuses an element (nlkernel.h) */
+static void convertPiece(const Work *w, int64_t n, char *to, int64_t stride,
+                         lnl_Element *from) {
+  nl_ConvCtx none = {NULL};
+  char *p[2];
+  int64_t s[2];
+  p[0] = to;
+  p[1] = (char *)from;
+  s[0] = stride;
+  s[1] = w->size[0];
+  w->convert(&none, n, p, s);
+}
+
+static void convertRun(void *ctx, int64_t n, char *const p[],
+                       const int64_t s[]) {
+  const Work *w = (const Work *)ctx;
+  lnl_Element piece[NL_ITER_BUFFER];
+  int64_t i, m;
+  for (i = 0; i < n; i += m) {
+    char *q[1 + 2];
+    int64_t t[1 + 2];
+    int k;
+    m = n - i < NL_ITER_BUFFER ? n - i : NL_ITER_BUFFER;
+    q[0] = (char *)piece;
+    t[0] = w->size[0];
+    for (k = 1; k <= w->nin; k++) {
+      q[k] = p[k] + i * s[k];
+      t[k] = s[k];
+    }
+    w->run(w->ctx, m, q, t);
+    convertPiece(w, m, p[0] + i * s[0], s[0], piece);
+  }
+}
+
+static void convertBlock(void *ctx, int64_t n, char *const p[]) {
+  const Work *w = (const Work *)ctx;
+  lnl_Element piece[NL_ITER_BUFFER];
+  int64_t i, m;
+  for (i = 0; i < n; i += m) {
+    char *q[1 + 2];
+    int k;
+    m = n - i < NL_ITER_BUFFER ? n - i : NL_ITER_BUFFER;
+    q[0] = (char *)piece;
+    for (k = 1; k <= w->nin; k++)
+      q[k] = p[k] + i * w->size[k];
+    w->block(w->ctx, m, q);
+    convertPiece(w, m, p[0] + i * w->outSize, w->outSize, piece);
+  }
+}
+
+/* Computes the elements of dtype result into out, which has that dtype or
+   takes it by same_kind. The arrays are held. Returns the status of
+   nl_iterInit: NL_OK or NL_ENOMEM. */
+static int compute(lnl_Call *call, Work *w, int result, const nl_Array *out,
+                   const nl_Array *const in[]) {
+  nl_Iter it;
+  int k, rc, own = w->run != NULL;
+  void *ctx = w->ctx;
+  w->convert = NULL;
+  if (out->dtype != result) {
+    w->convert = nl_kernConvert[result][out->dtype];
+    w->size[0] = (int64_t)nl_dtype(result)->size;
+    w->outSize = (int64_t)nl_dtype(out->dtype)->size;
+    for (k = 0; k < w->nin; k++)
+      w->size[k + 1] = (int64_t)nl_dtype(in[k]->dtype)->size;
+    ctx = w;
+  }
+  rc = nl_iterInit(&it, out, w->nin, in, own ? 0 : NL_ITER_BLOCKS,
+                   &call->lowMemory);
+  if (rc != NL_OK)
+    return rc;
+  if (own)
+    nl_iterRuns(&it, w->convert != NULL ? convertRun : w->run, ctx);
+  else
+    rc = be_vmlRun(&it, w->convert != NULL ? convertBlock : w->block, ctx);
+  nl_iterFree(&it);
+  return rc;
+}
+
+/* ---- Checks -------------------------------------------------------------- */
+
+void lnl_checkOperand(lua_State *L, int arg, const char *fname,
+                      lnl_Operand *o) {
+  o->arg = 0;
+  o->a = NULL;
+  o->kind = lnl_valueKind(L, arg);
+  if (o->kind == NL_KIND_INT || o->kind == NL_KIND_FLOAT
+      || o->kind == NL_KIND_COMPLEX)
+    return;
+  if (lnl_testArray(L, arg) == NULL && lua_type(L, arg) != LUA_TTABLE)
+    luaL_typeerror(L, arg, "numlu.array, number or complex value");
+  o->a = lnl_checkArray(L, arg, fname);
+  o->arg = arg;
+  o->kind = nl_dtype(o->a->dtype)->kind;
+}
+
+int lnl_checkOut(lua_State *L, const char *fname, int opts, int dtype,
+                 int32_t ndim, const int64_t *shape) {
+  const nl_DType *from = nl_dtype(dtype), *to;
+  nl_Array *a;
+  lnl_pushOption(L, opts, "out");
+  a = lnl_testArray(L, -1);
+  if (a == NULL || a->buffer == NULL)
+    lnl_error(L, fname, "option 'out' is an array that " LNL_RELEASED);
+  if (nl_arrayReadOnly(a))
+    lnl_error(L, fname, "option 'out' is a read-only array; A:copy() gives "
+              "one that can be written");
+  to = nl_dtype(a->dtype);
+  if (!nl_dtypeSameKind(from->code, to->code))
+    lnl_error(L, fname, "option 'out' is an array of dtype %s, which does "
+              "not take the %s result%s", to->name, from->name,
+              to->cls == NL_CLASS_STORAGE
+              ? ": a storage type meets only its own dtype" : "");
+  if (a->ndim != ndim || memcmp(nl_arrayShape(a), shape,
+                                (size_t)ndim * sizeof shape[0]) != 0)
+    lnl_error(L, fname, "option 'out' has shape %s, the result has shape %s",
+              lnl_pushShape(L, a->ndim, nl_arrayShape(a)),
+              lnl_pushShape(L, ndim, shape));
+  return lua_gettop(L);
+}
+
+/* Raises the error for operands that the catalog refuses (section 21): a
+   is the dtype of an array, b that of the other array or of the scalar,
+   NL_NOTYPE with one operand. onlyBool: the function takes bool alone;
+   noComplex: it has no result for complex values. The dtypes of two
+   arrays that must not meet are checked by the caller. */
+static int refuse(lua_State *L, const char *fname, int a, int b,
+                  int onlyBool, int noComplex) {
+  const nl_DType *da = nl_dtype(a), *db = nl_dtype(b == NL_NOTYPE ? a : b);
+  const nl_DType *bad;
+  if (onlyBool)
+    return lnl_error(L, fname, "needs bool operands, got %s; A:ne(0) gives a "
+                     "bool array",
+                     (da->code != NL_BOOL ? da : db)->name);
+  if (noComplex
+      && (da->kind == NL_KIND_COMPLEX || db->kind == NL_KIND_COMPLEX))
+    return lnl_error(L, fname, "is not defined for complex values; "
+                     "A:real() and A:abs() give real ones");
+  bad = da->cls == NL_CLASS_STORAGE ? da : db;
+  return lnl_error(L, fname, "%s is a storage type and does not compute; "
+                   "convert with A:astype(\"%s\")", bad->name,
+                   bad->kind == NL_KIND_COMPLEX ? "complex128" : "float64");
+}
+
+/* ---- One call ------------------------------------------------------------ */
+
+/* The end of both functions: makes the result or takes the array of out
+   (given: the option was given in the table at argument opts), holds the
+   arrays at args[0 ... nin-1], computes and pushes the result */
+static int finish(lnl_Call *call, Work *w, int result, int given, int opts,
+                  int32_t ndim, const int64_t *shape, int *args) {
+  lua_State *L = call->L;
+  nl_ArrayStore held1, held2, held3;
+  nl_Array *const ops[3] = {&held1.a, &held2.a, &held3.a};
+  const nl_Array *in[2], *out;
+  int rc;
+  if (given) {
+    args[w->nin] = lnl_checkOut(L, call->fname, opts, result, ndim, shape);
+    lnl_callHold(call, w->nin + 1, args, ops);
+    out = ops[w->nin];
+  } else {
+    out = lnl_newArray(call, result, ndim, shape, 0);
+    lnl_callHold(call, w->nin, args, ops);
+  }
+  in[0] = ops[0];
+  in[1] = w->nin > 1 ? ops[1] : NULL;
+  rc = compute(call, w, result, out, in);
+  lnl_callDrop(call);
+  if (rc != NL_OK)                              /* NL_ENOMEM: everything
+                                                   else is checked */
+    return lnl_error(L, call->fname, "not enough memory for the temporary "
+                     "memory of the call (buffers, or a copy of an operand "
+                     "that shares memory with option 'out')");
+  return 1;                                     /* the new array or the one
+                                                   of out is on top */
+}
+
+int lnl_elemUnary(lua_State *L, const char *fname, int fn,
+                  const char *scalar) {
+  lnl_Call call;
+  lnl_OptValue v[1];
+  const nl_Array *a;
+  Work w;
+  int args[2] = {1, 0}, result;
+  lnl_callBegin(L, &call, fname);
+  if (scalar != NULL && lua_type(L, 1) == LUA_TNUMBER)
+    return lnl_error(L, fname, "the argument is a Lua number; use %s",
+                     scalar);
+  a = lnl_checkArray(L, 1, fname);
+  lnl_checkOptions(L, 2, fname, elemOpts, v);
+  result = nl_kernUnaryResult[fn][a->dtype];
+  if (result == NL_NOTYPE)
+    return refuse(L, fname, a->dtype, NL_NOTYPE,
+                  nl_kernUnaryResult[fn][NL_FLOAT64] == NL_NOTYPE,
+                  nl_kernUnaryResult[fn][NL_COMPLEX128] == NL_NOTYPE);
+  w.nin = 1;
+  w.ctx = NULL;
+  w.run = nl_kernUnary[fn][a->dtype];
+  w.block = be_vmlUnary[fn][a->dtype];
+  return finish(&call, &w, result, v[0].type != 0, 2, a->ndim,
+                nl_arrayShape(a), args);
+}
+
+int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
+  lnl_Call call;
+  lnl_OptValue v[1];
+  lnl_Operand o[2];
+  lnl_Element value;
+  nl_ScalarCtx scalarRun;
+  be_ScalarCtx scalarBlock;
+  const nl_Array *in[2];
+  Work w;
+  int args[3], dtype[2], result, valueAt = 0, k;
+  int32_t ndim;
+  int64_t shape[NL_MAXDIM];
+  lnl_callBegin(L, &call, fname);
+  lnl_checkOperand(L, 1, fname, &o[0]);
+  lnl_checkOperand(L, 2, fname, &o[1]);
+  lnl_checkOptions(L, 3, fname, elemOpts, v);
+  w.nin = 0;
+  for (k = 0; k < 2; k++) {
+    if (o[k].a == NULL) {
+      valueAt = k + 1;
+      continue;
+    }
+    dtype[k] = o[k].a->dtype;
+    in[w.nin] = o[k].a;
+    args[w.nin++] = o[k].arg;
+  }
+  if (w.nin == 0)
+    return lnl_error(L, fname, "A and B are both Lua values; at least one "
+                     "must be an array");
+  if (valueAt != 0)                             /* weak (design section 7) */
+    dtype[valueAt - 1] = nl_dtypeScalar(dtype[2 - valueAt],
+                                        o[valueAt - 1].kind);
+  result = nl_kernBinaryResult[fn][dtype[0]][dtype[1]];
+  if (w.nin == 1 && nl_dtype(in[0]->dtype)->cls == NL_CLASS_STORAGE)
+    result = NL_NOTYPE;                         /* the comparisons, whose
+                                                   table answers for two
+                                                   arrays: math-compare */
+  if (result == NL_NOTYPE) {
+    int onlyBool = nl_kernBinaryResult[fn][NL_FLOAT64][NL_FLOAT64]
+      == NL_NOTYPE;
+    int noComplex = nl_kernBinaryResult[fn][NL_COMPLEX128][NL_COMPLEX128]
+      == NL_NOTYPE;
+    int anyComplex = o[0].kind == NL_KIND_COMPLEX
+      || o[1].kind == NL_KIND_COMPLEX;
+    if (w.nin == 2 && !onlyBool && !(noComplex && anyComplex))
+      lnl_checkPromote(L, fname, "", in[0], in[1]);
+    return refuse(L, fname, in[0]->dtype, dtype[valueAt == 1 ? 0 : 1],
+                  onlyBool, noComplex);
+  }
+  w.ctx = NULL;
+  w.run = nl_kernBinary[fn][dtype[0]][dtype[1]];
+  w.block = be_vmlBinary[fn][dtype[0]][dtype[1]];
+  if (valueAt != 0) {
+    int at = valueAt - 1;
+    if (w.run != NULL) {
+      scalarRun.run = w.run;
+      scalarRun.ctx = NULL;
+      scalarRun.nin = 2;
+      scalarRun.value[at] = value.bytes;
+      scalarRun.value[1 - at] = NULL;
+      w.run = nl_kernScalar;
+      w.ctx = &scalarRun;
+    } else if (fn == NL_BIN_POW && valueAt == 2) {
+      /* a scalar exponent has functions of its own, for float64 and
+         complex128 (bevml.h, #200) */
+      dtype[1] = result;
+      w.block = be_vmlPowx[dtype[0]][result];
+      w.ctx = value.bytes;
+    } else {
+      scalarBlock.fn = fn;
+      scalarBlock.at = valueAt;
+      scalarBlock.dtype = dtype[at];
+      scalarBlock.other = dtype[1 - at];
+      scalarBlock.value = value.bytes;
+      w.block = be_vmlScalar;
+      w.ctx = &scalarBlock;
+    }
+    /* cannot fail: the dtype has at least the kind of the value and is no
+       storage type */
+    lnl_toElement(L, valueAt, dtype[at], value.bytes);
+  }
+  lnl_checkBroadcast(L, fname, w.nin, in, &ndim, shape);
+  return finish(&call, &w, result, v[0].type != 0, 3, ndim, shape, args);
+}
+
+#if defined(LNL_TEST_HOOKS)
+/* The functions that the hooks know: every rule and every kind of kernel
+   (own, VML, bool only) is among them */
+typedef struct TestFunction {
+  const char *fname;
+  int code;
+} TestFunction;
+
+static const TestFunction testUnary[] = {
+  {"numlu.neg", NL_UN_NEG},     {"numlu.abs", NL_UN_ABS},
+  {"numlu.sqrt", NL_UN_SQRT},   {"numlu.exp", NL_UN_EXP},
+  {"numlu.erf", NL_UN_ERF},     {"numlu.floor", NL_UN_FLOOR},
+  {"numlu.angle", NL_UN_ANGLE}, {"numlu.logical_not", NL_UN_LOGICAL_NOT},
+  {"numlu.isnan", NL_UN_ISNAN}, {NULL, 0}
+};
+
+static const TestFunction testBinary[] = {
+  {"numlu.add", NL_BIN_ADD},     {"numlu.sub", NL_BIN_SUB},
+  {"numlu.mul", NL_BIN_MUL},     {"numlu.div", NL_BIN_DIV},
+  {"numlu.floordiv", NL_BIN_FLOORDIV}, {"numlu.mod", NL_BIN_MOD},
+  {"numlu.pow", NL_BIN_POW},     {"numlu.hypot", NL_BIN_HYPOT},
+  {"numlu.atan2", NL_BIN_ATAN2}, {"numlu.minimum", NL_BIN_MINIMUM},
+  {"numlu.logical_and", NL_BIN_LOGICAL_AND}, {"numlu.lt", NL_BIN_LT},
+  {"numlu.eq", NL_BIN_EQ},       {NULL, 0}
+};
+
+/* The function named by argument 1, which is removed */
+static const TestFunction *testFunction(lua_State *L,
+                                        const TestFunction *f) {
+  const char *name = luaL_checkstring(L, 1);
+  while (f->fname != NULL && strcmp(f->fname + sizeof "numlu." - 1, name)
+         != 0)
+    f++;
+  if (f->fname == NULL)
+    luaL_argerror(L, 1, "unknown elementwise function");
+  lua_remove(L, 1);
+  return f;
+}
+
+static int l_testunary(lua_State *L) {
+  const TestFunction *f = testFunction(L, testUnary);
+  return lnl_elemUnary(L, f->fname, f->code,
+                       f->code == NL_UN_SQRT ? "math.sqrt(x)" : NULL);
+}
+
+static int l_testbinary(lua_State *L) {
+  const TestFunction *f = testFunction(L, testBinary);
+  return lnl_elemBinary(L, f->fname, f->code);
+}
+
+const luaL_Reg lnl_elemTestFuncs[] = {
+  {"__testbinary", l_testbinary},
+  {"__testunary", l_testunary},
+  {NULL, NULL}
+};
+#endif

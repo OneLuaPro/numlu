@@ -294,6 +294,12 @@ once: numlu has no aliases.
 - **An elementwise function needs an array**: `numlu.sqrt(2)` is an error
   with a hint to `math.sqrt`. `isnan`, `isinf` and `isfinite` also take a
   Lua number.
+- **`{out = A}` takes the place of `out=a`**, always in the options table
+  (`np.add(a, b, c)` becomes `numlu.add(A, B, {out = C})`). The array has
+  exactly the shape of the result; it does not take part in the
+  broadcasting, as it does in NumPy. Its dtype takes the result by
+  `same_kind`, as in NumPy, but no storage type does: a float64 result does
+  not go into a float32 array.
 - **`print("A = " .. A)` is an error** with a hint to `tostring(A)`.
 - **`print(A)` shows dtype and shape in its first line** and 4 digits after
   the point, not 8. Arrays from 1000 elements on are shortened (NumPy: from

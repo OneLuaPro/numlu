@@ -133,6 +133,14 @@ int nl_dtypePromote(int a, int b) {
   return promoteTable[a][b];
 }
 
+int nl_dtypeScalar(int dtype, int kind) {
+  if (!isCode(dtype) || kind < 0 || kind >= NL_NKINDS)
+    return NL_NOTYPE;
+  if (dtypes[dtype].kind >= kind)
+    return dtype;
+  return dtype == NL_FLOAT32 ? NL_COMPLEX64 : kindDefault[kind];
+}
+
 int nl_dtypeSameKind(int from, int to) {
   if (!isCode(from) || !isCode(to))
     return 0;

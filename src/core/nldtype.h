@@ -95,6 +95,16 @@ int nl_dtypeFromName(const char *name, size_t len);
    inputs does not depend on their order. */
 int nl_dtypePromote(int a, int b);
 
+/* The dtype that a Lua scalar of the kind kind takes beside an array of
+   dtype in an elementwise function or as a value of where (weak typing,
+   design section 7): the dtype of the array if its kind is at least that
+   of the scalar, otherwise the default dtype of the scalar's kind;
+   complex64 for a complex scalar beside float32 (prepared, #220). The
+   result then follows from the two dtypes as for two arrays, so a storage
+   type refuses a scalar of a higher kind (#179). NL_NOTYPE for a dtype
+   or kind that is none. */
+int nl_dtypeScalar(int dtype, int kind);
+
 /* 1 if an array of dtype from may be written into one of dtype to by the
    same_kind rule (assign, in place, {out}; design section 7): the same
    dtype, or neither of the two a storage type (#179) and the kind of to

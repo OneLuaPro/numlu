@@ -1,0 +1,597 @@
+-- numlu - N-D arrays for Lua
+-- Copyright (c) 2026 The OneLuaPro project authors
+-- SPDX-License-Identifier: MIT
+-- See LICENSE for the full text.
+
+-- elem_spec.lua - operands, dtypes of the results and {out = A} of the
+-- elementwise functions (task math-promote, design sections 7 and 9,
+-- #20, #61, #151, #271). The functions themselves come with math-arith to
+-- math-compare; until then the test copy of the module calls them by name
+-- (numlu.__testunary, numlu.__testbinary), so this spec runs in a process
+-- of its own. The expected dtypes are the rows of the API catalog,
+-- section 21, the expected values what Lua and lcomplex compute.
+
+require "nlspec"
+local numlu = require "numlu"
+require "numlu.testing"
+
+local cmplx = numlu.complex.cmplx
+local failAlloc = numlu.__testfailalloc
+local free = rawget(numlu, "__array_mt").free
+
+local function binary(name)
+   return function(...) return numlu.__testbinary(name, ...) end
+end
+local function unary(name)
+   return function(...) return numlu.__testunary(name, ...) end
+end
+local add, sub, mul = binary "add", binary "sub", binary "mul"
+local pow, lt = binary "pow", binary "lt"
+local neg, sqrt, exp = unary "neg", unary "sqrt", unary "exp"
+
+-- f(...) must raise an error with the position of this file and exactly
+-- this text; the name in Lua's own "bad argument #1 to '...'" is that of
+-- the hook, for which '?' stands in the texts here
+local function usage(text, f, ...)
+   local args = table.pack(...)
+   local ok, msg = pcall(function()
+      local r = f(table.unpack(args, 1, args.n))
+      return r
+   end)
+   assert.is_false(ok, "expected an error")
+   msg = msg:gsub("^[^\n]-elem_spec%.lua:%d+: ", "")
+      :gsub("^(bad argument #%d to )'[^']*'", "%1'?'")
+   assert.equals(text, msg)
+end
+
+local ALL = {"bool", "int8", "uint8", "int16", "uint16", "int32", "uint32",
+             "int64", "float32", "float64", "complex64", "complex128"}
+local COMPUTE = {"bool", "int64", "float64", "complex128"}
+local isStorage = {}
+for _, t in ipairs(ALL) do isStorage[t] = true end
+for _, t in ipairs(COMPUTE) do isStorage[t] = nil end
+
+-- three elements of a dtype, none of them 0 except in bool with zero
+local function sample(dtype, second)
+   local t
+   if dtype == "bool" then
+      t = second and {true, true, true} or {true, false, true}
+   elseif dtype:find("^complex") then
+      t = second and {cmplx(1.5, -2), cmplx(0.25, 1), cmplx(-3, 0.5)}
+         or {cmplx(2, 1), cmplx(-1.5, 0.125), cmplx(0, 3)}
+   elseif dtype:find("^float") then
+      t = second and {0.5, 3.25, 7.0} or {2.5, 1.75, 9.0}
+   else
+      t = second and {2, 5, 3} or {7, 1, 9}
+   end
+   return numlu.array(t, {dtype = dtype})
+end
+
+-- an element as the number that numlu computes with
+local function number(x)
+   if x == true then return 1 elseif x == false then return 0 end
+   return x
+end
+
+local OPS = {
+   add = function(a, b) return a + b end,
+   sub = function(a, b) return a - b end,
+   mul = function(a, b) return a * b end,
+   div = function(a, b) return a / b end,
+   floordiv = function(a, b) return a // b end,
+   mod = function(a, b) return a % b end,
+   pow = function(a, b) return a ^ b end,
+   minimum = function(a, b)               -- in the dtype of both
+      local m = a < b and a or b
+      return math.type(a) == math.type(b) and m or m + 0.0
+   end,
+   lt = function(a, b) return a < b end,
+}
+
+-- catalog section 21: the result for the dtype that two operands promote
+-- to (bool, int64, float64, complex128), nil where it is an error
+local I, F, Z, B = "int64", "float64", "complex128", "bool"
+local ROWS = {
+   add = {I, I, F, Z}, sub = {I, I, F, Z}, mul = {I, I, F, Z},
+   div = {F, F, F, Z}, pow = {F, F, F, Z},
+   floordiv = {I, I, F, nil}, mod = {I, I, F, nil},
+   minimum = {I, I, F, nil}, lt = {B, B, B, nil},
+}
+local RANK = {bool = 1, int64 = 2, float64 = 3, complex128 = 4}
+
+local function checkValues(name, R, want)
+   for k = 1, #R do
+      local w, r = want(k), R[k]
+      if name == "pow" then               -- VML, not correctly rounded
+         if type(w) == "number" then
+            assert.is_true(math.abs(r - w) <= 1e-14 * math.abs(w), name)
+         else
+            assert.is_true(numlu.complex.abs(r - w)
+                              <= 1e-13 * numlu.complex.abs(w), name)
+         end
+      else
+         assert.is_true(r == w, ("%s: %s, expected %s"):format(
+                           name, tostring(r), tostring(w)))
+         assert.equals(math.type(w), math.type(r))
+      end
+   end
+end
+
+local NOCOMPLEX = ": is not defined for complex values; A:real() and "
+   .. "A:abs() give real ones"
+
+-- What a refused call says
+local function refused(name, da, db, scalar)
+   local row = ROWS[name]
+   local anyComplex = da:find("^complex") or db:find("^complex")
+   if not row[4] and anyComplex then
+      return "numlu." .. name .. NOCOMPLEX
+   end
+   if da ~= db and not scalar then
+      return nil                          -- the text of lnl_checkPromote
+   end
+   local bad = isStorage[da] and da or db
+   return ("numlu.%s: %s is a storage type and does not compute; convert "
+              .. "with A:astype(\"%s\")"):format(
+              name, bad, bad == "complex64" and Z or F)
+end
+
+local function expectError(name, want, f)
+   local ok, msg = pcall(f)
+   assert.is_false(ok, name)
+   if want then
+      assert.is_not_nil(msg:find(want, 1, true), msg)
+   else
+      assert.matches("numlu%." .. name .. ": dtypes %w+ and %w+ cannot be "
+                        .. "combined: a storage type meets only its own",
+                     msg)
+   end
+end
+
+describe("two arrays", function()
+   for name, op in pairs(OPS) do
+      it("give the dtype of the catalog and Lua's values: " .. name,
+         function()
+            local f = binary(name)
+            local computed = 0
+            for _, da in ipairs(ALL) do
+               for _, db in ipairs(ALL) do
+                  local X, Y = sample(da), sample(db, true)
+                  local want
+                  if RANK[da] and RANK[db] then
+                     want = ROWS[name][math.max(RANK[da], RANK[db])]
+                  end
+                  if want then
+                     local R = f(X, Y)
+                     assert.equals(want, R.dtype, da .. " " .. db)
+                     assert.same({3}, R.shape)
+                     checkValues(name, R, function(k)
+                        return op(number(X[k]), number(Y[k]))
+                     end)
+                     computed = computed + 1
+                  else
+                     expectError(name, refused(name, da, db),
+                                 function() return f(X, Y) end)
+                  end
+               end
+            end
+            assert.equals(ROWS[name][4] and 16 or 9, computed)
+         end)
+   end
+
+   it("of bool compute in int64, except in the logical functions",
+      function()
+         local M = numlu.array{true, true, false}
+         assert.array_equal(numlu.array({2, 2, 0}, {dtype = I}), add(M, M))
+         assert.array_equal(numlu.array({0, 0, 0}, {dtype = I}), sub(M, M))
+         assert.array_equal(numlu.array({-1, -1, 0}, {dtype = I}), neg(M))
+         local N = binary "logical_and"(M, numlu.array{true, false, true})
+         assert.array_equal(numlu.array{true, false, false}, N)
+         local text = "numlu.logical_and: needs bool operands, got %s; "
+            .. "A:ne(0) gives a bool array"
+         usage(text:format(F), binary "logical_and", M, numlu.ones(3))
+         usage(text:format("int8"), binary "logical_and",
+               sample "int8", sample "int8")
+         usage(text:format(I), binary "logical_and", M, 1)
+         usage("numlu.logical_not: needs bool operands, got complex128; "
+                  .. "A:ne(0) gives a bool array", unary "logical_not",
+               sample(Z))
+      end)
+
+   it("of int64 wrap around like Lua's integers", function()
+      local A = numlu.array({math.maxinteger, math.mininteger},
+                            {dtype = I})
+      local R = add(A, A)
+      assert.equals(I, R.dtype)
+      assert.equals(-2, R[1])
+      assert.equals(0, R[2])
+      assert.equals(math.mininteger, add(A, 1)[1])
+      assert.equals(math.maxinteger, sub(A, 1)[2])
+   end)
+
+   it("are broadcast by the strict rule", function()
+      local col = numlu.array{{1}, {2}, {3}}
+      local row = numlu.array{{10, 20}}
+      assert.array_equal(numlu.array{{11, 21}, {12, 22}, {13, 23}},
+                         add(col, row))
+      usage("numlu.add: shapes 3x1 and 2x4 not broadcastable", add, col,
+            numlu.ones(2, 4))
+      usage("numlu.sub: ndim 2 and 1 differ; use v:expand(1) for a row or "
+               .. "v:expand(2) for a column", sub, col, numlu.ones(3))
+      local E = add(numlu.zeros(0, 3), numlu.ones(1, 3))
+      assert.same({0, 3}, E.shape)
+   end)
+end)
+
+describe("a Lua scalar", function()
+   local scalars = {
+      {2, 2, "integer"}, {2.5, 3, "float"}, {4.0, 3, "float"},
+      {cmplx(0.5, -1), 4, "complex"},
+   }
+   for name, op in pairs(OPS) do
+      it("is weakly typed on either side: " .. name, function()
+         local f = binary(name)
+         for _, dtype in ipairs(ALL) do
+            for _, sc in ipairs(scalars) do
+               local s, rank, kind = table.unpack(sc)
+               local X = sample(dtype, true)
+               local want = RANK[dtype]
+                  and ROWS[name][math.max(RANK[dtype], rank)]
+               if want then
+                  local R = f(X, s)
+                  assert.equals(want, R.dtype, dtype .. " " .. kind)
+                  checkValues(name, R, function(k)
+                     return op(number(X[k]), s) end)
+                  R = f(s, X)
+                  assert.equals(want, R.dtype, kind .. " " .. dtype)
+                  checkValues(name, R, function(k)
+                     return op(s, number(X[k])) end)
+               else
+                  local err = refused(name, dtype,
+                                      kind == "complex" and Z or dtype,
+                                      true)
+                  expectError(name, err, function() return f(X, s) end)
+                  expectError(name, err, function() return f(s, X) end)
+               end
+            end
+         end
+      end)
+   end
+
+   it("keeps every digit of an int64 beside int64", function()
+      local A = numlu.array({0}, {dtype = I})
+      assert.equals(2^53 | 0, sub(add(A, (2^53 | 0) + 1), 1)[1])
+      assert.equals((2^53 | 0) + 1, add(A, (2^53 | 0) + 1)[1])
+      -- a float makes it float64, as in Lua
+      assert.equals(2.0^53, add(A, 2.0^53)[1])
+      assert.equals("float", math.type(add(A, 0.0)[1]))
+   end)
+
+   it("of a real kind acts on a complex array as s + 0i, like lcomplex",
+      function()
+         local A = numlu.array{cmplx(1, 0)}
+         local r = mul(A, math.huge)[1]
+         assert.equals(math.huge, numlu.complex.real(r))
+         local im = numlu.complex.imag(r)
+         assert.is_true(im ~= im)
+      end)
+
+   it("goes through VML in every form", function()
+      local V = numlu.linspace(0.5, 3, 2000)
+      local two = numlu.full(2000, 2.0)
+      -- the base as a scalar is the array filled with it
+      assert.array_equal(pow(two, V), pow(2, V))
+      assert.array_equal(binary "hypot"(two, V), binary "hypot"(2, V))
+      assert.array_equal(binary "hypot"(V, two), binary "hypot"(V, 2))
+      assert.array_equal(binary "atan2"(two, V), binary "atan2"(2.0, V))
+      assert.array_equal(binary "atan2"(V, two), binary "atan2"(V, 2.0))
+      -- a scalar exponent: exact for whole numbers
+      local K = numlu.seq(-5, 5, {dtype = I})
+      local C = pow(K, 3)
+      assert.equals(F, C.dtype)
+      for k = 1, #K do assert.equals(K[k]^3, C[k]) end
+      assert.equals(Z, pow(K, cmplx(2, 1)).dtype)
+      assert.equals(Z, pow(numlu.array{cmplx(1, 1)}, 3).dtype)
+      -- a real base with a complex exponent and the other way round
+      assert.allclose(numlu.array{cmplx(0, 2)},
+                      pow(numlu.array{cmplx(1, 1)}, 2), {atol = 1e-15})
+   end)
+
+   it("is refused beside a storage type also by the comparisons",
+      function()
+         local eq = binary "eq"
+         local U = sample "uint8"
+         assert.array_equal(numlu.array{true, true, true}, eq(U, U))
+         local text = "numlu.eq: %s is a storage type and does not compute; "
+            .. "convert with A:astype(\"float64\")"
+         usage(text:format("uint8"), eq, U, 300)
+         usage(text:format("uint8"), eq, 7, U)
+         usage(text:format("float32"), eq, sample "float32", 0.1)
+      end)
+
+   it("alone, a Boolean, a string or nil is no operand", function()
+      usage("numlu.add: A and B are both Lua values; at least one must be "
+               .. "an array", add, 1, cmplx(1, 2))
+      for _, v in ipairs{true, "2", print} do
+         usage("bad argument #2 to '?' (numlu.array, number or complex "
+                  .. "value expected, got " .. type(v) .. ")", add,
+               numlu.ones(2), v)
+         usage("bad argument #1 to '?' (numlu.array, number or complex "
+                  .. "value expected, got " .. type(v) .. ")", add, v,
+               numlu.ones(2))
+      end
+      usage("bad argument #2 to '?' (numlu.array, number or complex value "
+               .. "expected, got nil)", add, numlu.ones(2), nil)
+      usage("bad argument #2 to '?' (numlu.array expected, got a plain "
+               .. "table; use numlu.array{...})", add, numlu.ones(2), {1, 2})
+   end)
+end)
+
+describe("one operand", function()
+   it("gives the dtype of the catalog", function()
+      local rows = {
+         neg = {I, I, F, Z}, abs = {I, I, F, F}, sqrt = {F, F, F, Z},
+         exp = {F, F, F, Z}, erf = {F, F, F, nil}, floor = {I, I, F, nil},
+         angle = {F, F, F, F},
+      }
+      for name, row in pairs(rows) do
+         local f = unary(name)
+         for _, dtype in ipairs(ALL) do
+            local X = sample(dtype)
+            local want = RANK[dtype] and row[RANK[dtype]]
+            if want then
+               assert.equals(want, f(X).dtype, name .. " " .. dtype)
+            elseif not row[4] and dtype:find("^complex") then
+               usage("numlu." .. name .. NOCOMPLEX, f, X)
+            else
+               usage(("numlu.%s: %s is a storage type and does not "
+                         .. "compute; convert with A:astype(\"%s\")"):format(
+                         name, dtype, dtype == "complex64" and Z or F), f, X)
+            end
+         end
+      end
+      for _, dtype in ipairs(ALL) do
+         assert.equals(B, unary "isnan"(sample(dtype)).dtype)
+      end
+   end)
+
+   it("computes through own kernels and through VML", function()
+      local A = numlu.linspace(0, 2, 5)
+      local R, E = sqrt(A), exp(A)
+      for k = 1, #A do
+         assert.equals(math.sqrt(A[k]), R[k])
+         assert.is_true(math.abs(E[k] / math.exp(A[k]) - 1) < 1e-15)
+      end
+   end)
+
+   it("is an array; a Lua number gets the hint", function()
+      usage("numlu.sqrt: the argument is a Lua number; use math.sqrt(x)",
+            sqrt, 2)
+      usage("bad argument #1 to '?' (numlu.array expected, got number)",
+            exp, 2)
+      usage("bad argument #1 to '?' (numlu.array expected, got a plain "
+               .. "table; use numlu.array{...})", sqrt, {1, 2})
+   end)
+end)
+
+describe("{out = A}", function()
+   it("is written and returned, without a new buffer", function()
+      local A, C = numlu.seq(1, 6), numlu.zeros(6)
+      local live = numlu.memstats().live_buffers
+      local R = add(A, 1, {out = C})
+      assert.is_true(rawequal(R, C))
+      assert.equals(live, numlu.memstats().live_buffers)
+      assert.array_equal(numlu.seq(2, 7), C)
+      assert.is_true(rawequal(A, neg(A, {out = A})))
+      assert.array_equal(numlu.seq(-1, -6, -1), A)
+      -- an empty table and nil give a new array
+      assert.is_false(rawequal(A, neg(A, {})))
+      assert.is_false(rawequal(A, neg(A, nil)))
+      -- the reference of the call is gone again
+      assert.equals(1, numlu.__testrefs(A))
+      assert.equals(1, numlu.__testrefs(C))
+   end)
+
+   it("takes the result by same_kind", function()
+      for _, name in ipairs{"add", "div", "lt", "mul"} do
+         local f = binary(name)
+         for _, da in ipairs(COMPUTE) do
+            local want = ROWS[name][RANK[da]]
+            for _, dout in ipairs(want and ALL or {}) do
+               local X, Y = sample(da), sample(da, true)
+               local O = numlu.zeros(3, {dtype = dout})
+               if RANK[dout] and RANK[want] <= RANK[dout] then
+                  assert.is_true(rawequal(O, f(X, Y, {out = O})))
+                  assert.equals(dout, O.dtype)
+                  assert.array_equal(f(X, Y):astype(dout), O)
+               else
+                  usage(("numlu.%s: option 'out' is an array of dtype %s, "
+                            .. "which does not take the %s result%s"):format(
+                            name, dout, want, isStorage[dout]
+                            and ": a storage type meets only its own dtype"
+                            or ""),
+                        f, X, Y, {out = O})
+                  assert.array_equal(numlu.zeros(3, {dtype = dout}), O)
+               end
+            end
+         end
+      end
+   end)
+
+   it("computes in the dtype of the result, not in that of out", function()
+      local A = numlu.array({math.maxinteger}, {dtype = I})
+      -- wraps in int64, then converted
+      assert.equals(-2.0^63, add(A, 1, {out = numlu.zeros(1)})[1])
+      assert.equals(2.0^63, add(A, 1.0, {out = numlu.zeros(1)})[1])
+   end)
+
+   it("converts long and strided results, own kernels and VML", function()
+      local n = 2 * 1024 + 37                    -- more than two pieces
+      local X = numlu.seq(1, 2 * n):reshape(2, n)
+      local K = numlu.seq(1, n, {dtype = I})
+      for _, name in ipairs{"add", "pow", "hypot"} do
+         local f = binary(name)
+         local want = f(X, 2):astype(Z)
+         local O = numlu.zeros(2, n, {dtype = Z})
+         f(X, 2, {out = O})
+         assert.array_equal(want, O)
+         -- a row of a larger array, backwards, from a row
+         local P = numlu.zeros(3, 2 * n, {dtype = Z})
+         f(X(2, ":"), 2, {out = P(2, {2 * n, 2, -2})})
+         assert.array_equal(want(2, ":"), P(2, {2 * n, 2, -2}))
+         assert.is_true(P(1, ":"):equal(numlu.zeros(2 * n, {dtype = Z})))
+         assert.is_true(P(2, {1, 2 * n, 2})
+                           :equal(numlu.zeros(n, {dtype = Z})))
+         -- a contiguous column of int64 with a converted operand
+         local Q = numlu.zeros(n, {dtype = Z})
+         f(K, X(1, ":"), {out = Q})
+         assert.array_equal(f(K:astype(F), X(1, ":"):copy()):astype(Z), Q)
+      end
+      -- operands of different element sizes
+      local L = numlu.concat({numlu.ones(n, {dtype = B}),
+                              numlu.zeros(n, {dtype = B})})
+      local V = numlu.linspace(1, 2, 2 * n)
+      for _, name in ipairs{"add", "hypot"} do
+         local f = binary(name)
+         local Q = numlu.zeros(2 * n, {dtype = Z})
+         assert.array_equal(f(L, V):astype(Z), f(L, V, {out = Q}))
+         assert.array_equal(f(V, L):astype(Z), f(V, L, {out = Q}))
+      end
+      local O = numlu.zeros(n, {dtype = Z})
+      exp(numlu.linspace(0, 1, n), {out = O})
+      assert.array_equal(exp(numlu.linspace(0, 1, n)):astype(Z), O)
+      add(K, 1, {out = O})
+      for k = 1, n, 97 do assert.is_true(O[k] == cmplx(k + 1, 0)) end
+   end)
+
+   it("may share memory with the operands", function()
+      for _, f in ipairs{add, binary "hypot"} do
+         local A = numlu.linspace(1, 9, 3000)
+         local n = #A
+         local C = A:copy()
+         f(A({1, n - 1}), A({2, n}), {out = A({2, n})})
+         assert.array_equal(f(C({1, n - 1}), C({2, n})), A({2, n}))
+         assert.equals(C[1], A[1])
+         A = C:copy()
+         f(A, A({n, 1, -1}), {out = A})
+         assert.array_equal(f(C, C({n, 1, -1})), A)
+         A = C:copy()
+         f(1.5, A, {out = A})
+         assert.array_equal(f(1.5, C), A)
+         assert.equals(1, numlu.__testrefs(A))
+      end
+      -- a stretched operand that is a column of out
+      local M = numlu.array{{1, 2}, {3, 4}}
+      sub(M, M(":", {1, 1}), {out = M})
+      assert.array_equal(numlu.array{{0, 1}, {0, 1}}, M)
+      -- a bool result into the int64 operand itself
+      local J = numlu.array({3, 1, 2}, {dtype = I})
+      lt(J, 3, {out = J})
+      assert.array_equal(numlu.array({0, 1, 1}, {dtype = I}), J)
+   end)
+
+   it("has exactly the shape of the result", function()
+      local A = numlu.ones(2, 3)
+      local text = "numlu.add: option 'out' has shape %s, the result has "
+         .. "shape 2x3"
+      for _, s in ipairs{{{3, 2}, "3x2"}, {{1, 3}, "1x3"}, {{6}, "6"},
+                         {{2, 3, 1}, "2x3x1"}, {{0, 3}, "0x3"},
+                         {{2, 1}, "2x1"}, {{2, 4}, "2x4"}} do
+         usage(text:format(s[2]), add, A, 1, {out = numlu.zeros(s[1])})
+      end
+      -- out is no operand of the broadcast, as it would be in NumPy
+      usage("numlu.add: option 'out' has shape 2x3, the result has shape "
+               .. "1x3", add, numlu.ones(1, 3), 1, {out = A})
+      usage("numlu.neg: option 'out' has shape 2x3, the result has shape 3",
+            neg, numlu.ones(3), {out = A})
+      add(numlu.ones(2, 1), numlu.ones(1, 3), {out = A})
+      assert.array_equal(numlu.full(2, 3, 2.0), A)
+      local E = numlu.zeros(0)
+      assert.is_true(rawequal(E, add(E, 1, {out = E})))
+   end)
+
+   it("is an array that can be written", function()
+      local A = numlu.ones(3)
+      usage("numlu.add: option 'out' is a read-only array; A:copy() gives "
+               .. "one that can be written", add, A, 1,
+            {out = A:readonly()})
+      local C = numlu.zeros(3)
+      C:free()
+      usage("numlu.add: option 'out' is an array that has been released "
+               .. "(A:free(), <close> or its finalizer)", add, A, 1,
+            {out = C})
+      usage("numlu.neg: option 'out' must be an array, got number",
+            neg, A, {out = 1})
+      usage("numlu.add: unknown option 'dtype' (allowed: out)", add, A, 1,
+            {dtype = F})
+      usage("bad argument #3 to '?' (options table expected, got "
+               .. "numlu.array)", add, A, 1, A)
+      usage("bad argument #2 to '?' (options table expected, got "
+               .. "numlu.array)", neg, A, A)
+      assert.array_equal(numlu.ones(3), A)
+   end)
+end)
+
+describe("memory", function()
+   local function garbage(fn) setmetatable({}, {__gc = fn}) end
+   after_each(function()
+      failAlloc(0)
+      collectgarbage()
+   end)
+
+   it("missing for the result or a copy of an operand is an error",
+      function()
+         local A = numlu.linspace(1, 9, 3000)
+         local C = A:copy()
+         collectgarbage()
+         local base = numlu.memstats()
+         garbage(function() failAlloc(1) end)
+         failAlloc(1)
+         usage("numlu.add: not enough memory for an array of shape 3000 of "
+                  .. "float64", add, A, 1)
+         for _, f in ipairs{add, binary "hypot"} do
+            local V, W = A({1, 2999}), A({2, 3000})
+            garbage(function() failAlloc(1) end)
+            failAlloc(1)
+            local ok, msg = pcall(f, V, 1, {out = W})
+            assert.is_false(ok)
+            assert.matches("not enough memory for the temporary memory of "
+                              .. "the call (buffers, or a copy of an operand "
+                              .. "that shares memory with option 'out')",
+                           msg, 1, true)
+         end
+         assert.array_equal(C, A)
+         assert.equals(1, numlu.__testrefs(C))
+         collectgarbage()
+         local after = numlu.memstats()
+         assert.equals(base.live_bytes, after.live_bytes)
+         assert.equals(base.live_buffers, after.live_buffers)
+      end)
+
+   it("stays valid when a finalizer releases the arrays of the call",
+      function()
+         -- the emergency collection for the copy of an operand
+         local A = numlu.seq(1, 3000)
+         local W = A({2, 3000})
+         garbage(function() free(W) free(A) end)
+         failAlloc(1)
+         local R = add(A({1, 2999}), 1, {out = W})
+         assert.is_true(rawequal(R, W))
+         assert.is_false(free(W))
+         assert.is_false(free(A))
+         -- for the result: the operand is checked again
+         local B1 = numlu.ones(3)
+         garbage(function() free(B1) end)
+         failAlloc(1)
+         usage("numlu.add: argument #2 is an array that has been released "
+                  .. "(A:free(), <close> or its finalizer)", add, 1, B1)
+      end)
+
+   it("of a loop with {out} does not grow", function()
+      local A = numlu.ones(1000)
+      collectgarbage()
+      local since = numlu.memstats().since_gc
+      for _ = 1, 100 do mul(A, 1.0, {out = A}) end
+      assert.equals(since, numlu.memstats().since_gc)
+   end)
+end)

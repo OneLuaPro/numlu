@@ -365,6 +365,37 @@ static const char *const expectSameKind[NL_NDTYPES] = {
   /*c128*/"0 0  0  0   0   0   0   0   0   0   0   1"
 };
 
+static void testScalar(void) {
+  /* [dtype][kind of the scalar], written out from design section 7 */
+  static const int expect[NL_NDTYPES][NL_NKINDS] = {
+    {NL_BOOL, NL_INT64, NL_FLOAT64, NL_COMPLEX128},
+    {NL_INT8, NL_INT8, NL_FLOAT64, NL_COMPLEX128},
+    {NL_UINT8, NL_UINT8, NL_FLOAT64, NL_COMPLEX128},
+    {NL_INT16, NL_INT16, NL_FLOAT64, NL_COMPLEX128},
+    {NL_UINT16, NL_UINT16, NL_FLOAT64, NL_COMPLEX128},
+    {NL_INT32, NL_INT32, NL_FLOAT64, NL_COMPLEX128},
+    {NL_UINT32, NL_UINT32, NL_FLOAT64, NL_COMPLEX128},
+    {NL_INT64, NL_INT64, NL_FLOAT64, NL_COMPLEX128},
+    {NL_FLOAT32, NL_FLOAT32, NL_FLOAT32, NL_COMPLEX64},
+    {NL_FLOAT64, NL_FLOAT64, NL_FLOAT64, NL_COMPLEX128},
+    {NL_COMPLEX64, NL_COMPLEX64, NL_COMPLEX64, NL_COMPLEX64},
+    {NL_COMPLEX128, NL_COMPLEX128, NL_COMPLEX128, NL_COMPLEX128}
+  };
+  int a, k;
+  for (a = 0; a < NL_NDTYPES; a++) {
+    for (k = 0; k < NL_NKINDS; k++) {
+      int got = nl_dtypeScalar(a, k);
+      NL_CHECK_MSG(got == expect[a][k], "%s with a scalar of kind %d gives "
+                   "%d, expected %d", nl_dtype(a)->name, k, got,
+                   expect[a][k]);
+    }
+  }
+  NL_CHECK_I64(nl_dtypeScalar(NL_NOTYPE, NL_KIND_INT), ==, NL_NOTYPE);
+  NL_CHECK_I64(nl_dtypeScalar(NL_NDTYPES, NL_KIND_INT), ==, NL_NOTYPE);
+  NL_CHECK_I64(nl_dtypeScalar(NL_FLOAT64, -1), ==, NL_NOTYPE);
+  NL_CHECK_I64(nl_dtypeScalar(NL_COMPLEX128, NL_NKINDS), ==, NL_NOTYPE);
+}
+
 static void testSameKind(void) {
   int a, b, c, bad = 0;
   for (a = 0; a < NL_NDTYPES; a++) {
@@ -618,6 +649,7 @@ int main(void) {
   NL_RUN(testDescriptors);
   NL_RUN(testNames);
   NL_RUN(testPromote);
+  NL_RUN(testScalar);
   NL_RUN(testSameKind);
   NL_RUN(testKinds);
   NL_RUN(testComplexLayout);
