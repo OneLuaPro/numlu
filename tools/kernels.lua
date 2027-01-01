@@ -629,13 +629,89 @@ print(Z:angle()[1] == math.pi / 2)              --> true
 print(numlu.array{-1.5, 2}:angle()[1] == math.pi) --> true
 ]]}
 
-unary{"logical_not", bool = "!x", result = "bool"}
+unary{"logical_not", bool = "!x", result = "bool",
+      doc = [[
+Turns every element of a bool array round: true where it is false.
+Only bool arrays; `A:eq(0)` tests the elements of other arrays for 0.
+`not M` is Lua's own operator, which gives `false` for every array.
+Also available as method `A:logical_not()`.
+NumPy: `np.logical_not(a)` (any dtype), `~a` · Fortran: `.not. A`
+@function logical_not
+@param A a bool array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for an array that is not bool and for a Lua value
+@usage local A = numlu.array{3, numlu.nan, 5}
+local valid = A:isnan():logical_not()
+print(valid[1], valid[2])              --> true  false
+]]}
 unary{"isnan", result = "bool", storage = true, int = "0",
-      real = "nl_isnan(x)", complex = "nl_cisnan(x)"}
+      real = "nl_isnan(x)", complex = "nl_cisnan(x)",
+      doc = [[
+Tests every element for NaN.
+The result is a bool array. A complex element counts as NaN if one of its
+parts is NaN; an integer or bool array has none. Storage types are taken as
+they are.
+For a Lua number or an lcomplex value the result is a Lua Boolean.
+Also available as method `A:isnan()`.
+NumPy: `np.isnan(a)` · Fortran: `ieee_is_nan(A)`
+@function isnan
+@param A an array (`numlu.array`) of any dtype, a Lua number or an lcomplex
+value
+@tparam[opt] table opts only with an array; `out`: an array of the shape of
+the result that takes it and is returned
+@return a new bool array (`numlu.array`), or the array of `out`; a Boolean
+for a Lua value
+@raise an `error()` for any other value, a Boolean too
+@usage local A = numlu.array{1, numlu.nan, 3}
+print(A:isnan()[1], A:isnan()[2])      --> false  true
+print(numlu.isnan(0 / 0))              --> true
+]]}
 unary{"isinf", result = "bool", storage = true, int = "0",
-      real = "nl_isinf(x)", complex = "nl_cisinf(x)"}
+      real = "nl_isinf(x)", complex = "nl_cisinf(x)",
+      doc = [[
+Tests every element for an infinity of either sign.
+The result is a bool array. A complex element counts as infinite if one of
+its parts is; an integer or bool array has none. Storage types are taken as
+they are.
+For a Lua number or an lcomplex value the result is a Lua Boolean.
+Also available as method `A:isinf()`.
+NumPy: `np.isinf(a)` · Fortran: `abs(A) > huge(A)`
+@function isinf
+@param A an array (`numlu.array`) of any dtype, a Lua number or an lcomplex
+value
+@tparam[opt] table opts only with an array; `out`: an array of the shape of
+the result that takes it and is returned
+@return a new bool array (`numlu.array`), or the array of `out`; a Boolean
+for a Lua value
+@raise an `error()` for any other value, a Boolean too
+@usage local A = numlu.array{1, -2, 0}
+print(numlu.div(1, A):isinf()[3])      --> true
+print(numlu.isinf(-math.huge))         --> true
+]]}
 unary{"isfinite", result = "bool", storage = true, int = "1",
-      real = "nl_isfinite(x)", complex = "nl_cisfinite(x)"}
+      real = "nl_isfinite(x)", complex = "nl_cisfinite(x)",
+      doc = [[
+Tests every element for a finite value, neither NaN nor an infinity.
+The result is a bool array. Both parts of a complex element must be finite;
+every element of an integer or bool array is. Storage types are taken as
+they are.
+For a Lua number or an lcomplex value the result is a Lua Boolean.
+Also available as method `A:isfinite()`.
+NumPy: `np.isfinite(a)` · Fortran: `ieee_is_finite(A)`
+@function isfinite
+@param A an array (`numlu.array`) of any dtype, a Lua number or an lcomplex
+value
+@tparam[opt] table opts only with an array; `out`: an array of the shape of
+the result that takes it and is returned
+@return a new bool array (`numlu.array`), or the array of `out`; a Boolean
+for a Lua value
+@raise an `error()` for any other value, a Boolean too
+@usage local A = numlu.array{1, numlu.nan, math.huge}
+local M = A:isfinite()
+print(M[1], M[2], M[3])                --> true  false  false
+]]}
 
 -- ---- Two inputs -----------------------------------------------------
 
@@ -895,22 +971,200 @@ print(A:maximum(0)[1], A:maximum(0)[2])  --> 0.0  5.0
 numlu.maximum(A, 0, {out = A})           -- in place
 ]]}
 
-binary{"logical_and", bool = "x & y", result = "bool"}
-binary{"logical_or", bool = "x | y", result = "bool"}
-binary{"logical_xor", bool = "x ^ y", result = "bool"}
+binary{"logical_and", bool = "x & y", result = "bool",
+       doc = [[
+True where both elements are true.
+Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
+other one. Lua's `M1 and M2` is not the same: it gives `M2`.
+Also available as method `A:logical_and(B)`.
+NumPy: `np.logical_and(a, b)` (any dtype), `a & b` · Fortran: `A .and. B`
+@function logical_and
+@param A a bool array (`numlu.array`) or a Lua Boolean
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for an operand that
+is not bool, a Lua number too
+@usage local A = numlu.array{1, 5, 9}
+local M = A:gt(2):logical_and(A:lt(8))
+print(M[1], M[2], M[3])                --> false  true  false
+]]}
+binary{"logical_or", bool = "x | y", result = "bool",
+       doc = [[
+True where at least one of the two elements is true.
+Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
+other one. Lua's `M1 or M2` is not the same: it gives `M1`.
+Also available as method `A:logical_or(B)`.
+NumPy: `np.logical_or(a, b)` (any dtype), `a | b` · Fortran: `A .or. B`
+@function logical_or
+@param A a bool array (`numlu.array`) or a Lua Boolean
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for an operand that
+is not bool, a Lua number too
+@usage local A = numlu.array{1, 5, 9}
+local M = A:lt(2):logical_or(A:gt(8))
+print(M[1], M[2], M[3])                --> true  false  true
+]]}
+binary{"logical_xor", bool = "x ^ y", result = "bool",
+       doc = [[
+True where exactly one of the two elements is true.
+Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
+other one. With a Lua Boolean a script turns a mask round on demand:
+`M:logical_xor(true)` is `M:logical_not()`.
+Also available as method `A:logical_xor(B)`.
+NumPy: `np.logical_xor(a, b)` (any dtype), `a ^ b` · Fortran: `A .neqv. B`
+@function logical_xor
+@param A a bool array (`numlu.array`) or a Lua Boolean
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for an operand that
+is not bool, a Lua number too
+@usage local M = numlu.array{true, true, false}
+local N = numlu.array{true, false, false}
+print(M:logical_xor(N)[1], M:logical_xor(N)[2]) --> false  true
+]]}
 
 binary{"eq", result = "bool", storage = "array", int = "x == y",
-       real = "x == y", complex = "x.re == y.re && x.im == y.im"}
+       real = "x == y", complex = "x.re == y.re && x.im == y.im",
+       doc = [[
+Tests element by element whether two values are equal.
+The result is a bool array. NaN equals nothing, not even NaN; find it with
+`isnan`. `0.0` and `-0.0` are equal. Results of a computation are better
+compared with a tolerance, by `isclose`; `equal` compares whole arrays.
+
+Int64 arrays are compared exactly with each other and with Lua integers;
+beside a float both become float64, which loses digits above 2^53. Arrays
+of a storage type are compared too: with an array of the same dtype, and
+with a number, for the integer ones by its exact value, so a uint8 array
+equals 300 or 2.5 nowhere. For float32 and complex64 the number is rounded
+to float32 first: `F:eq(0.1)` is true where `F` holds the float32 of 0.1.
+Also available as method `A:eq(B)`; `A == B` compares no elements.
+NumPy: `np.equal(a, b)`, `a == b` · Fortran: `A == B`
+@function eq
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+beside an array of another dtype
+@usage local A = numlu.array{1, 2, numlu.nan}
+print(A:eq(2)[1], A:eq(2)[2])          --> false  true
+print(A:eq(A)[3])                      --> false
+]]}
 binary{"ne", result = "bool", storage = "array", int = "x != y",
-       real = "x != y", complex = "x.re != y.re || x.im != y.im"}
+       real = "x != y", complex = "x.re != y.re || x.im != y.im",
+       doc = [[
+Tests element by element whether two values differ.
+The opposite of `eq`, with the same rules for dtypes and Lua numbers: NaN
+differs from everything, also from NaN. `A:ne(0)` makes a bool array of any
+array.
+Also available as method `A:ne(B)`.
+NumPy: `np.not_equal(a, b)`, `a != b` · Fortran: `A /= B`
+@function ne
+@param A an array (`numlu.array`), a Lua number or an lcomplex value
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast and for a storage type
+beside an array of another dtype
+@usage local A = numlu.array{0, 2, 0}
+print(A:ne(0)[1], A:ne(0)[2])          --> false  true
+]]}
 binary{"lt", result = "bool", storage = "scalar", int = "x < y",
-       real = "x < y"}
+       real = "x < y",
+       doc = [[
+Tests element by element whether `A` is less than `B`.
+The result is a bool array, false where one of the two is NaN. An array of a
+storage type is compared with a number only, by the rules of `eq`:
+`U:lt(300)` is true everywhere for a uint8 array. Two arrays of a storage
+type are converted first, with `A:astype("int64")` or `"float64"`.
+Also available as method `A:lt(B)`.
+NumPy: `np.less(a, b)`, `a < b` (which orders complex values too) ·
+Fortran: `A < B`
+@function lt
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a complex array or
+value, two arrays of a storage type and one beside an array of another dtype
+@usage local A = numlu.array{1, 2, 3}
+local M = A:lt(2)
+print(M[1], M[2], M[3])                --> true  false  false
+]]}
 binary{"le", result = "bool", storage = "scalar", int = "x <= y",
-       real = "x <= y"}
+       real = "x <= y",
+       doc = [[
+Tests element by element whether `A` is less than or equal to `B`.
+The result is a bool array, false where one of the two is NaN. Storage types
+as for `lt`.
+Also available as method `A:le(B)`.
+NumPy: `np.less_equal(a, b)`, `a <= b` (which orders complex values too) ·
+Fortran: `A <= B`
+@function le
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a complex array or
+value, two arrays of a storage type and one beside an array of another dtype
+@usage local A = numlu.array{1, 2, 3}
+local M = A:le(2)
+print(M[1], M[2], M[3])                --> true  true  false
+]]}
 binary{"gt", result = "bool", storage = "scalar", int = "x > y",
-       real = "x > y"}
+       real = "x > y",
+       doc = [[
+Tests element by element whether `A` is greater than `B`.
+The result is a bool array, false where one of the two is NaN. Storage types
+as for `lt`: for raw data `U:gt(250)` finds the values near the upper limit
+without a conversion.
+Also available as method `A:gt(B)`.
+NumPy: `np.greater(a, b)`, `a > b` (which orders complex values too) ·
+Fortran: `A > B`
+@function gt
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a complex array or
+value, two arrays of a storage type and one beside an array of another dtype
+@usage local U = numlu.array({10, 255, 90}, {dtype = "uint8"})
+local M = U:gt(250)
+print(M[1], M[2], M[3])                --> false  true  false
+]]}
 binary{"ge", result = "bool", storage = "scalar", int = "x >= y",
-       real = "x >= y"}
+       real = "x >= y",
+       doc = [[
+Tests element by element whether `A` is greater than or equal to `B`.
+The result is a bool array, false where one of the two is NaN. Storage types
+as for `lt`.
+Also available as method `A:ge(B)`.
+NumPy: `np.greater_equal(a, b)`, `a >= b` (which orders complex values too) ·
+Fortran: `A >= B`
+@function ge
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a complex array or
+value, two arrays of a storage type and one beside an array of another dtype
+@usage local A = numlu.array{1, 2, 3}
+local M = A:ge(2)
+print(M[1], M[2], M[3])                --> false  true  true
+]]}
 
 -- ---- Three inputs, and the check of a divisor -----------------------
 
@@ -942,5 +1196,35 @@ local B = A:clip(-1, 1)
 print(B[1], B[2], B[3])                       --> -1.0  0.5  1.0
 print(A:clip(0, numlu.array{5, 5, 6})[3])     --> 6.0
 ]]}
-where{}
+where{doc = [[
+Takes each element from `X` where the mask is true and from `Y` elsewhere.
+`X` and `Y` are arrays, which are stretched like the operands of `add`, or
+Lua values; the mask `M`, always a bool array, is stretched too. Both exist
+before the choice: `numlu.where(A:gt(0), A:log(), 0)` computes every
+logarithm.
+
+The dtype is the one that `X` and `Y` have in common, as for `concat`: two
+bool arrays stay bool, a storage type goes only with its own dtype. A Lua
+number beside an array is weak; beside an integer storage type it is an
+integer in its range. Two Lua integers give int64, otherwise two numbers
+give float64 or complex128; two Booleans give bool.
+There is no method: the mask stands first.
+NumPy: `np.where(m, x, y)` (any dtype as the mask) · Fortran:
+`merge(X, Y, M)`
+@function where
+@param M the mask, a bool array (`numlu.array`)
+@param X an array (`numlu.array`), a Lua number, an lcomplex value or a
+Boolean
+@param Y likewise
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a mask that is not bool, shapes that cannot be
+broadcast, dtypes that cannot be combined, a Boolean beside a number and a
+number outside the range of the storage type
+@usage local A = numlu.array{1, numlu.nan, 3}
+local B = numlu.where(A:isnan(), 0, A)
+print(B[1], B[2], B[3])                --> 1.0  0.0  3.0
+print(numlu.where(A:gt(2), 1, 0).dtype) --> int64
+]]}
 zero{}

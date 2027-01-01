@@ -93,19 +93,20 @@ describe("require 'numlu'", function()
          fields[#fields + 1] = tostring(k)
       end
       table.sort(fields)
-      assert.equals("_BACKEND _VERSION __array_mt abs acos acosh add "
-                       .. "adjoint allclose angle array asin asinh astype "
-                       .. "atan atan2 atanh blas ceil clip complex concat "
-                       .. "conj copy cos cosh diag diagonal div equal erf "
-                       .. "erfc exp expand eye features fft flip floor "
-                       .. "floordiv full gcoptions hypot imag io isarray "
-                       .. "isclose iscontiguous isfortran lapack linalg "
-                       .. "linspace log log10 log2 maximum memstats "
-                       .. "minimum mod mul nan neg ones permute pow "
-                       .. "printoptions random ravel readonly real "
-                       .. "reshape rint round seq sign signal sin sinh "
-                       .. "split sqrt squeeze stack stats sub tan tanh "
-                       .. "totable transpose tril triu trunc zeros",
+      assert.equals("_BACKEND _VERSION __array_mt abs acos acosh add adjoint "
+                       .. "allclose angle array asin asinh astype atan atan2 "
+                       .. "atanh blas ceil clip complex concat conj copy cos "
+                       .. "cosh diag diagonal div eq equal erf erfc exp "
+                       .. "expand eye features fft flip floor floordiv full "
+                       .. "gcoptions ge gt hypot imag io isarray isclose "
+                       .. "iscontiguous isfinite isfortran isinf isnan lapack "
+                       .. "le linalg linspace log log10 log2 logical_and "
+                       .. "logical_not logical_or logical_xor lt maximum "
+                       .. "memstats minimum mod mul nan ne neg ones permute "
+                       .. "pow printoptions random ravel readonly real "
+                       .. "reshape rint round seq sign signal sin sinh split "
+                       .. "sqrt squeeze stack stats sub tan tanh totable "
+                       .. "transpose tril triu trunc where zeros",
                     table.concat(fields, " "))
    end)
 end)

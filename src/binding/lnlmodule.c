@@ -473,11 +473,9 @@ static NL_NOINLINE int openCore(lua_State *L) {
   luaL_setfuncs(L, lnl_copyFuncs, 0);
   luaL_setfuncs(L, lnl_joinFuncs, 0);
   luaL_setfuncs(L, lnl_elemFuncs, 0);
+  luaL_setfuncs(L, lnl_selectFuncs, 0);
   luaL_setfuncs(L, lnl_printFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
-#if defined(LNL_TEST_HOOKS)
-  luaL_setfuncs(L, lnl_elemTestFuncs, 0);
-#endif
   /* numlu.complex, through which lanes.require "numlu" registers
      lcomplex's functions too (design section 6, #224) */
   lua_pushvalue(L, lcx);

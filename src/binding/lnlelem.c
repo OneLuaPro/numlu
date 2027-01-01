@@ -12,9 +12,11 @@
 ** floordiv, mod, pow, neg, abs and sqrt (task math-arith), floor, ceil,
 ** round, rint, trunc, sign, conj, angle, minimum, maximum and clip (task
 ** math-own), exp, log, log10, log2, the trigonometric and hyperbolic
-** functions with their inverses, atan2, hypot, erf and erfc (task math-vml;
-** design sections 7 and 9, #20, #32, #61, #68, #93, #151, #165, #200, #264,
-** #270, #271, #272, #273, #274)
+** functions with their inverses, atan2, hypot, erf and erfc (task math-vml),
+** eq, ne, lt, le, gt, ge, the logical functions, isnan, isinf, isfinite and
+** where (task math-compare; design sections 7, 9 and 11, #20, #32, #43, #61,
+** #68, #93, #151, #152, #165, #179, #182, #200, #264, #270, #271, #272,
+** #273, #274, #276)
 **
 ** Their ldoc blocks are the fields doc of tools/kernels.lua, which the
 ** generator writes to nlgen_doc.c in the build directory.
@@ -22,6 +24,7 @@
 
 #include "lnlelem.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "bebase.h"
@@ -141,19 +144,31 @@ static int compute(lnl_Call *call, Work *w, int result, const nl_Array *out,
 
 /* ---- Checks -------------------------------------------------------------- */
 
-void lnl_checkOperand(lua_State *L, int arg, const char *fname,
-                      lnl_Operand *o) {
+/* Reads the operand at argument arg into *o as lnl_checkOperand does;
+   takesBool: a Lua Boolean is a value too. expected names in the error what
+   the argument may be. */
+static void readOperand(lua_State *L, int arg, const char *fname,
+                        int takesBool, const char *expected,
+                        lnl_Operand *o) {
   o->arg = 0;
   o->a = NULL;
   o->kind = lnl_valueKind(L, arg);
   if (o->kind == NL_KIND_INT || o->kind == NL_KIND_FLOAT
-      || o->kind == NL_KIND_COMPLEX)
+      || o->kind == NL_KIND_COMPLEX
+      || (takesBool && o->kind == NL_KIND_BOOL))
     return;
   if (lnl_testArray(L, arg) == NULL && lua_type(L, arg) != LUA_TTABLE)
-    luaL_typeerror(L, arg, "numlu.array, number or complex value");
+    luaL_typeerror(L, arg, expected);
   o->a = lnl_checkArray(L, arg, fname);
   o->arg = arg;
   o->kind = nl_dtype(o->a->dtype)->kind;
+}
+
+static const char numberExpected[] = "numlu.array, number or complex value";
+
+void lnl_checkOperand(lua_State *L, int arg, const char *fname,
+                      lnl_Operand *o) {
+  readOperand(L, arg, fname, 0, numberExpected, o);
 }
 
 int lnl_checkOut(lua_State *L, const char *fname, int opts, int dtype,
@@ -335,7 +350,55 @@ static int powShortcut(lua_State *L, int arg) {
   return e == 2.0 ? NL_UN_SQUARE : e == 0.5 ? NL_UN_SQRT : NL_NOFUNCTION;
 }
 
+/* The comparison that gives for (b, a) what fn gives for (a, b) */
+static int turned(int fn) {
+  switch (fn) {
+  case NL_BIN_LT: return NL_BIN_GT;
+  case NL_BIN_LE: return NL_BIN_GE;
+  case NL_BIN_GT: return NL_BIN_LT;
+  case NL_BIN_GE: return NL_BIN_LE;
+  default: return fn;                           /* eq, ne */
+  }
+}
+
+/* Brings the Lua number or complex value at idx to the form in which an
+   array of the storage type dtype is compared with it, writes it to *v and
+   returns its dtype, the second one of the kernel. Integer dtypes compare
+   exactly, with int64 or float64; float32 and complex64 compare with the
+   value rounded to them (design section 11, #152). A real array equals a
+   complex value only if its imaginary part is 0, which is checked after
+   the rounding; otherwise NaN takes its place, which equals nothing. */
+static int compareValue(lua_State *L, int idx, int kind, int dtype,
+                        lnl_Element *v) {
+  const nl_DType *d = nl_dtype(dtype);
+  int to = d->kind != NL_KIND_INT ? dtype
+    : kind == NL_KIND_INT ? NL_INT64 : NL_FLOAT64;
+  if (kind == NL_KIND_COMPLEX && d->kind != NL_KIND_COMPLEX) {
+    if (to == NL_FLOAT32) {
+      float part[2];
+      lnl_toElement(L, idx, NL_COMPLEX64, v->bytes);
+      memcpy(part, v->bytes, sizeof part);
+      if (part[1] != 0.0f)
+        part[0] = NAN;
+      memcpy(v->bytes, part, sizeof part[0]);
+    } else {
+      lnl_toElement(L, idx, NL_COMPLEX128, v->bytes);
+      v->d = v->z.im != 0.0 ? (double)NAN : v->z.re;
+    }
+    return to;
+  }
+  lnl_toElement(L, idx, to, v->bytes);          /* fits always */
+  return to;
+}
+
 int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
+  /* the logical functions, which take bool alone, take a Lua Boolean too */
+  const int onlyBool = nl_kernBinaryResult[fn][NL_FLOAT64][NL_FLOAT64]
+    == NL_NOTYPE;
+  const int noComplex = nl_kernBinaryResult[fn][NL_COMPLEX128][NL_COMPLEX128]
+    == NL_NOTYPE;
+  const char *expected = onlyBool ? "numlu.array or boolean"
+    : numberExpected;
   lnl_Call call;
   lnl_OptValue v[1];
   lnl_Operand o[2];
@@ -345,12 +408,14 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
   const nl_Array *in[2];
   Work w;
   int args[3], dtype[2], result, divides, shortcut, valueAt = 0, k;
+  int anyComplex;
   int32_t ndim;
   int64_t shape[NL_MAXDIM];
   lnl_callBegin(L, &call, fname);
-  lnl_checkOperand(L, 1, fname, &o[0]);
-  lnl_checkOperand(L, 2, fname, &o[1]);
+  readOperand(L, 1, fname, onlyBool, expected, &o[0]);
+  readOperand(L, 2, fname, onlyBool, expected, &o[1]);
   lnl_checkOptions(L, 3, fname, elemOpts, v);
+  anyComplex = o[0].kind == NL_KIND_COMPLEX || o[1].kind == NL_KIND_COMPLEX;
   w.nin = 0;
   for (k = 0; k < 2; k++) {
     if (o[k].a == NULL) {
@@ -368,19 +433,40 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
     dtype[valueAt - 1] = nl_dtypeScalar(dtype[2 - valueAt],
                                         o[valueAt - 1].kind);
   result = nl_kernBinaryResult[fn][dtype[0]][dtype[1]];
-  if (w.nin == 1 && nl_dtype(in[0]->dtype)->cls == NL_CLASS_STORAGE)
-    result = NL_NOTYPE;                         /* the comparisons, whose
-                                                   table answers for two
-                                                   arrays: math-compare */
+  w.ctx = NULL;
+  w.block = NULL;
+  if (valueAt != 0 && nl_dtype(in[0]->dtype)->cls == NL_CLASS_STORAGE) {
+    /* only the comparisons have kernels for that: the array is their first
+       operand, and the result is the one of every dtype */
+    result = NL_NOTYPE;
+    k = compareValue(L, valueAt, o[valueAt - 1].kind, in[0]->dtype, &value);
+    scalarRun.run = nl_kernBinary[valueAt == 1 ? turned(fn) : fn]
+      [in[0]->dtype][k];
+    if (scalarRun.run != NULL && !(noComplex && anyComplex)) {
+      scalarRun.ctx = NULL;
+      scalarRun.nin = 2;
+      scalarRun.value[0] = NULL;
+      scalarRun.value[1] = value.bytes;
+      w.run = nl_kernScalar;
+      w.ctx = &scalarRun;
+      w.divisor = 0;
+      return finish(&call, &w,
+                    nl_kernBinaryResult[fn][NL_FLOAT64][NL_FLOAT64],
+                    v[0].type != 0, 3, in[0]->ndim, nl_arrayShape(in[0]),
+                    args);
+    }
+  }
   if (result == NL_NOTYPE) {
-    int onlyBool = nl_kernBinaryResult[fn][NL_FLOAT64][NL_FLOAT64]
-      == NL_NOTYPE;
-    int noComplex = nl_kernBinaryResult[fn][NL_COMPLEX128][NL_COMPLEX128]
-      == NL_NOTYPE;
-    int anyComplex = o[0].kind == NL_KIND_COMPLEX
-      || o[1].kind == NL_KIND_COMPLEX;
-    if (w.nin == 2 && !onlyBool && !(noComplex && anyComplex))
+    if (w.nin == 2 && !onlyBool && !(noComplex && anyComplex)) {
       lnl_checkPromote(L, fname, "", in[0], in[1]);
+      if (nl_kernBinary[fn][dtype[0]][NL_INT64] != NULL
+          || nl_kernBinary[fn][dtype[0]][dtype[0]] != NULL)
+        /* lt, le, gt, ge: they have a kernel for a Lua number */
+        return lnl_error(L, fname, "%s is a storage type and is ordered "
+                         "only against a Lua number; convert both arrays "
+                         "with A:astype(\"%s\")", nl_dtype(dtype[0])->name,
+                         nl_dtype(nl_dtypeOfKind(o[0].kind))->name);
+    }
     return refuse(L, fname, in[0]->dtype, dtype[valueAt == 1 ? 0 : 1],
                   onlyBool, noComplex);
   }
@@ -390,7 +476,6 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
       && nl_arrayCount(in[0]) > 0)
     return zeroDivisor(L, fname, "B", NL_INT64);
   w.divisor = divides && valueAt != 2 ? w.nin : 0; /* B: the last array */
-  w.ctx = NULL;
   w.run = nl_kernBinary[fn][dtype[0]][dtype[1]];
   w.block = be_vmlBinary[fn][dtype[0]][dtype[1]];
   if (fn == NL_BIN_POW && valueAt == 2
@@ -593,6 +678,136 @@ static int l_clip(lua_State *L) {
   return finish(&call, &w, common, v[0].type != 0, 4, ndim, shape, args);
 }
 
+/* ---- isnan, isinf, isfinite and where ------------------------------------ */
+
+/* The function fname(A [, {out}]) with the code fn, one of the three tests:
+   lnl_elemUnary, but for a Lua number or an lcomplex value in place of the
+   array it gives a Boolean (design section 8, #151), since Lua has no such
+   test. */
+static int testElements(lua_State *L, const char *fname, int fn) {
+  static const int64_t still[2] = {0, 0};
+  const int kind = lnl_valueKind(L, 1);
+  if (kind == NL_KIND_INT || kind == NL_KIND_FLOAT
+      || kind == NL_KIND_COMPLEX) {
+    const int dtype = nl_dtypeOfKind(kind);
+    lnl_Element value, answer;
+    char *p[2];
+    if (!lua_isnoneornil(L, 2))
+      return lnl_error(L, fname, "the argument is a Lua value, for which the "
+                       "result is a Boolean; a second argument goes only "
+                       "with an array");
+    lnl_toElement(L, 1, dtype, value.bytes);    /* fits always */
+    p[0] = (char *)answer.bytes;
+    p[1] = (char *)value.bytes;
+    nl_kernUnary[fn][dtype](NULL, 1, p, still);
+    lua_pushboolean(L, answer.b);
+    return 1;
+  }
+  if (lnl_testArray(L, 1) == NULL && lua_type(L, 1) != LUA_TTABLE)
+    luaL_typeerror(L, 1, numberExpected);
+  return lnl_elemUnary(L, fname, fn, NULL);
+}
+
+/* The dtypes of X and Y (o[0], o[1] at arguments 2 and 3) for the kernel of
+   where: arrays keep theirs, a Lua value is weak beside an array, and two
+   Lua values take the default dtype of the higher kind (design section 7).
+   A Boolean goes only with bool, as everywhere an element is written. */
+static void whereTypes(lua_State *L, const char *fname,
+                       const lnl_Operand o[2], int dtype[2]) {
+  static const char *const name[2] = {"X", "Y"};
+  int k;
+  for (k = 0; k < 2; k++)
+    if (o[k].a == NULL && o[k].kind == NL_KIND_BOOL
+        && o[1 - k].kind != NL_KIND_BOOL)
+      lnl_error(L, fname, "%s is a Boolean and %s is not; a Boolean goes "
+                "only with a Boolean or a bool array", name[k],
+                name[1 - k]);
+  if (o[0].a != NULL && o[1].a != NULL) {
+    lnl_checkPromote(L, fname, "", o[0].a, o[1].a);
+    dtype[0] = o[0].a->dtype;
+    dtype[1] = o[1].a->dtype;
+  } else if (o[0].a == NULL && o[1].a == NULL) {
+    dtype[0] = dtype[1] = nl_dtypeOfKind(o[0].kind > o[1].kind ? o[0].kind
+                                         : o[1].kind);
+  } else {
+    const nl_DType *d;
+    k = o[0].a != NULL ? 0 : 1;                 /* the array */
+    d = nl_dtype(o[k].a->dtype);
+    dtype[k] = d->code;
+    dtype[1 - k] = nl_dtypeScalar(d->code, o[1 - k].kind);
+    if (nl_dtypePromote(d->code, dtype[1 - k]) == NL_NOTYPE)
+      lnl_error(L, fname, "%s is a %s, which the storage type %s of %s does "
+                "not take; convert with %s:astype(\"%s\")", name[1 - k],
+                o[1 - k].kind == NL_KIND_COMPLEX ? "complex value"
+                : "Lua float", d->name, name[k], name[k],
+                o[1 - k].kind == NL_KIND_COMPLEX ? "complex128"
+                : "float64");
+  }
+}
+
+/* where(M, X, Y [, {out}]): M a bool array, X and Y arrays or Lua values */
+static int l_where(lua_State *L) {
+  static const char fname[] = "numlu.where";
+  static const char expected[] =
+    "numlu.array, number, complex value or boolean";
+  static const char *const name[2] = {"X", "Y"};
+  lnl_Call call;
+  lnl_OptValue v[1];
+  lnl_Operand o[2];
+  lnl_Element value[2];
+  nl_ScalarCtx scalar;
+  const nl_Array *in[3];
+  Work w;
+  int args[4], dtype[2], k;
+  int32_t ndim;
+  int64_t shape[NL_MAXDIM];
+  lnl_callBegin(L, &call, fname);
+  in[0] = lnl_checkArray(L, 1, fname);
+  if (in[0]->dtype != NL_BOOL)
+    return lnl_error(L, fname, "the mask M has dtype %s, it must be bool; "
+                     "M:ne(0) gives a bool array",
+                     nl_dtype(in[0]->dtype)->name);
+  if (lua_isnoneornil(L, 2) || lua_isnoneornil(L, 3))
+    return lnl_error(L, fname, "needs three arguments: the mask M, and X and "
+                     "Y to choose from");
+  args[0] = 1;
+  w.nin = 1;
+  for (k = 0; k < 2; k++) {
+    readOperand(L, k + 2, fname, 1, expected, &o[k]);
+    if (o[k].a != NULL) {
+      in[w.nin] = o[k].a;
+      args[w.nin++] = o[k].arg;
+    }
+  }
+  lnl_checkOptions(L, 4, fname, elemOpts, v);
+  whereTypes(L, fname, o, dtype);
+  w.divisor = 0;
+  w.block = NULL;
+  w.ctx = NULL;
+  w.run = nl_kernWhere[dtype[0]][dtype[1]];
+  if (w.nin < 3) {
+    scalar.run = w.run;
+    scalar.ctx = NULL;
+    scalar.nin = 3;
+    scalar.value[0] = NULL;
+    for (k = 0; k < 2; k++) {
+      scalar.value[k + 1] = NULL;
+      if (o[k].a == NULL) {
+        int code = lnl_toElement(L, k + 2, dtype[k], value[k].bytes);
+        if (code != LNL_ELEM_OK)                /* outside the range of an
+                                                   integer storage type */
+          return lnl_elementError(L, fname, code, k + 2, dtype[k], name[k]);
+        scalar.value[k + 1] = value[k].bytes;
+      }
+    }
+    w.run = nl_kernScalar;
+    w.ctx = &scalar;
+  }
+  lnl_checkBroadcast(L, fname, w.nin, in, &ndim, shape);
+  return finish(&call, &w, nl_dtypePromote(dtype[0], dtype[1]),
+                v[0].type != 0, 4, ndim, shape, args);
+}
+
 /* ---- The functions ------------------------------------------------------- */
 
 static int l_abs(lua_State *L) {
@@ -651,6 +866,10 @@ static int l_div(lua_State *L) {
   return lnl_elemBinary(L, "numlu.div", NL_BIN_DIV);
 }
 
+static int l_eq(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.eq", NL_BIN_EQ);
+}
+
 static int l_erf(lua_State *L) {
   return lnl_elemUnary(L, "numlu.erf", NL_UN_ERF, NULL);
 }
@@ -672,8 +891,32 @@ static int l_floordiv(lua_State *L) {
   return lnl_elemBinary(L, "numlu.floordiv", NL_BIN_FLOORDIV);
 }
 
+static int l_ge(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.ge", NL_BIN_GE);
+}
+
+static int l_gt(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.gt", NL_BIN_GT);
+}
+
 static int l_hypot(lua_State *L) {
   return lnl_elemBinary(L, "numlu.hypot", NL_BIN_HYPOT);
+}
+
+static int l_isfinite(lua_State *L) {
+  return testElements(L, "numlu.isfinite", NL_UN_ISFINITE);
+}
+
+static int l_isinf(lua_State *L) {
+  return testElements(L, "numlu.isinf", NL_UN_ISINF);
+}
+
+static int l_isnan(lua_State *L) {
+  return testElements(L, "numlu.isnan", NL_UN_ISNAN);
+}
+
+static int l_le(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.le", NL_BIN_LE);
 }
 
 static int l_log(lua_State *L) {
@@ -686,6 +929,26 @@ static int l_log10(lua_State *L) {
 
 static int l_log2(lua_State *L) {
   return lnl_elemUnary(L, "numlu.log2", NL_UN_LOG2, "math.log(x, 2)");
+}
+
+static int l_logical_and(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.logical_and", NL_BIN_LOGICAL_AND);
+}
+
+static int l_logical_not(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.logical_not", NL_UN_LOGICAL_NOT, NULL);
+}
+
+static int l_logical_or(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.logical_or", NL_BIN_LOGICAL_OR);
+}
+
+static int l_logical_xor(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.logical_xor", NL_BIN_LOGICAL_XOR);
+}
+
+static int l_lt(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.lt", NL_BIN_LT);
 }
 
 static int l_maximum(lua_State *L) {
@@ -702,6 +965,10 @@ static int l_mod(lua_State *L) {
 
 static int l_mul(lua_State *L) {
   return lnl_elemBinary(L, "numlu.mul", NL_BIN_MUL);
+}
+
+static int l_ne(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.ne", NL_BIN_NE);
 }
 
 static int l_neg(lua_State *L) {
@@ -769,19 +1036,32 @@ const luaL_Reg lnl_elemFuncs[] = {
   {"cos", l_cos},
   {"cosh", l_cosh},
   {"div", l_div},
+  {"eq", l_eq},
   {"erf", l_erf},
   {"erfc", l_erfc},
   {"exp", l_exp},
   {"floor", l_floorFn},
   {"floordiv", l_floordiv},
+  {"ge", l_ge},
+  {"gt", l_gt},
   {"hypot", l_hypot},
+  {"isfinite", l_isfinite},
+  {"isinf", l_isinf},
+  {"isnan", l_isnan},
+  {"le", l_le},
   {"log", l_log},
   {"log10", l_log10},
   {"log2", l_log2},
+  {"logical_and", l_logical_and},
+  {"logical_not", l_logical_not},
+  {"logical_or", l_logical_or},
+  {"logical_xor", l_logical_xor},
+  {"lt", l_lt},
   {"maximum", l_maximum},
   {"minimum", l_minimum},
   {"mod", l_mod},
   {"mul", l_mul},
+  {"ne", l_ne},
   {"neg", l_neg},
   {"pow", l_pow},
   {"rint", l_rint},
@@ -797,59 +1077,7 @@ const luaL_Reg lnl_elemFuncs[] = {
   {NULL, NULL}
 };
 
-#if defined(LNL_TEST_HOOKS)
-/* The functions that the hooks know: every rule and every kind of kernel
-   (own, VML, bool only) is among them */
-typedef struct TestFunction {
-  const char *fname;
-  int code;
-} TestFunction;
-
-static const TestFunction testUnary[] = {
-  {"numlu.neg", NL_UN_NEG},     {"numlu.abs", NL_UN_ABS},
-  {"numlu.sqrt", NL_UN_SQRT},   {"numlu.exp", NL_UN_EXP},
-  {"numlu.erf", NL_UN_ERF},     {"numlu.floor", NL_UN_FLOOR},
-  {"numlu.angle", NL_UN_ANGLE}, {"numlu.logical_not", NL_UN_LOGICAL_NOT},
-  {"numlu.isnan", NL_UN_ISNAN}, {NULL, 0}
-};
-
-static const TestFunction testBinary[] = {
-  {"numlu.add", NL_BIN_ADD},     {"numlu.sub", NL_BIN_SUB},
-  {"numlu.mul", NL_BIN_MUL},     {"numlu.div", NL_BIN_DIV},
-  {"numlu.floordiv", NL_BIN_FLOORDIV}, {"numlu.mod", NL_BIN_MOD},
-  {"numlu.pow", NL_BIN_POW},     {"numlu.hypot", NL_BIN_HYPOT},
-  {"numlu.atan2", NL_BIN_ATAN2}, {"numlu.minimum", NL_BIN_MINIMUM},
-  {"numlu.logical_and", NL_BIN_LOGICAL_AND}, {"numlu.lt", NL_BIN_LT},
-  {"numlu.eq", NL_BIN_EQ},       {NULL, 0}
-};
-
-/* The function named by argument 1, which is removed */
-static const TestFunction *testFunction(lua_State *L,
-                                        const TestFunction *f) {
-  const char *name = luaL_checkstring(L, 1);
-  while (f->fname != NULL && strcmp(f->fname + sizeof "numlu." - 1, name)
-         != 0)
-    f++;
-  if (f->fname == NULL)
-    luaL_argerror(L, 1, "unknown elementwise function");
-  lua_remove(L, 1);
-  return f;
-}
-
-static int l_testunary(lua_State *L) {
-  const TestFunction *f = testFunction(L, testUnary);
-  return lnl_elemUnary(L, f->fname, f->code,
-                       f->code == NL_UN_SQRT ? "math.sqrt(x)" : NULL);
-}
-
-static int l_testbinary(lua_State *L) {
-  const TestFunction *f = testFunction(L, testBinary);
-  return lnl_elemBinary(L, f->fname, f->code);
-}
-
-const luaL_Reg lnl_elemTestFuncs[] = {
-  {"__testbinary", l_testbinary},
-  {"__testunary", l_testunary},
+const luaL_Reg lnl_selectFuncs[] = {
+  {"where", l_where},
   {NULL, NULL}
 };
-#endif

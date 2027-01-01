@@ -8,8 +8,8 @@
 -- (smokecheck.lua), loads numlu.testing, and arrays and lcomplex values
 -- go to a lane and back; a lane computes with subnormal numbers. lanes is
 -- part of the installation the smoke test checks, so a missing lanes
--- fails it (test/lua skips instead). The later tasks add isnan
--- (math-compare), solve (linalg-solve) and one FFT (fft-1d).
+-- fails it (test/lua skips instead). The later tasks add solve
+-- (linalg-solve) and one FFT (fft-1d).
 
 local smokecheck = require "smokecheck"
 

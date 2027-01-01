@@ -52,9 +52,10 @@
    iscontiguous, isfortran, ravel, totable, tril, triu, methods too; #263,
    #264), lnl_joinFuncs in lnljoin.c (concat, stack, no methods: they take
    a list; #264), lnl_elemFuncs in lnlelem.c (the elementwise functions,
-   methods too; declared in lnlelem.h, #272), lnl_printFuncs in lnlprint.c
-   (printoptions; #265), then lnl_callFuncs in lnlcall.c (gcoptions,
-   memstats; declared in lnlcall.h, #253) */
+   methods too; declared in lnlelem.h, #272), lnl_selectFuncs there (where,
+   no method; #276), lnl_printFuncs in lnlprint.c (printoptions; #265),
+   then lnl_callFuncs in lnlcall.c (gcoptions, memstats; declared in
+   lnlcall.h, #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
 extern const luaL_Reg lnl_viewFuncs[];

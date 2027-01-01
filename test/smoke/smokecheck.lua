@@ -115,10 +115,22 @@ local function checkSubnormal(numlu)
    end
 end
 
+-- isnan finds a NaN made at run time: no compiler flag has optimized the
+-- test away (#26, #83)
+local function checkNan(numlu)
+   local zero = #"" + 0.0
+   local M = numlu.array{1.5, zero / zero, math.huge}:isnan()
+   if M.dtype ~= "bool" or M[1] or not M[2] or M[3]
+      or not numlu.isnan(zero / zero) or numlu.isnan(1.5) then
+      fail("numlu.isnan does not find the NaN in {1.5, 0/0, inf}")
+   end
+end
+
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
 -- _VERSION, _BACKEND, numlu.complex, the function table of the C API, two
--- small arrays, complex products and quotients and a subnormal number.
+-- small arrays, complex products and quotients, a subnormal number and
+-- isnan.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -169,6 +181,7 @@ function smokecheck.load(req)
    Z:free()
    checkComplex(numlu, lcomplex.cmplx)
    checkSubnormal(numlu)
+   checkNan(numlu)
 
    return numlu, {
       "numlu          " .. cmod,

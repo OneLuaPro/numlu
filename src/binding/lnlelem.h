@@ -9,8 +9,8 @@
 ** lnlelem.h - one call of an elementwise function: the operands (arrays
 ** and Lua scalars), the dtype of the result and {out = A} (task
 ** math-promote), and the functions bound with it (from math-arith on;
-** design sections 7 and 9, #20, #61, #151, #165, #200, #238, #270, #271,
-** #272, #273; G101, G102)
+** design sections 7, 9 and 11, #20, #61, #151, #152, #165, #200, #238, #270,
+** #271, #272, #273, #276; G101, G102, G103, G106)
 **
 ** A function of the reference is one line on top of it, for instance
 **
@@ -22,11 +22,14 @@
 ** - A Lua scalar is weakly typed: beside an array it takes the dtype of
 **   nl_dtypeScalar (nldtype.h), so an integer beside a float64 array is
 **   float64 and a float beside an int64 array makes both float64. Booleans
-**   are no operands, as in Lua.
+**   are no operands, as in Lua, except of the logical functions and where.
 ** - The dtype of the result comes from the tables of the kernels
 **   (nl_kernUnaryResult, nl_kernBinaryResult), which hold the rules of the
 **   single operations: + - * on bool give int64, / and ^ lead bool and
-**   int64 to float64, // and % keep int64. Storage types do not compute.
+**   int64 to float64, // and % keep int64. Storage types do not compute,
+**   but eq, ne, lt, le, gt and ge compare them with a Lua number: the
+**   integer ones exactly, float32 and complex64 with the number rounded to
+**   them.
 ** - The shapes are broadcast by the strict rule (lnl_checkBroadcast).
 ** - The array of {out = A} has exactly the shape of the result, which is
 **   computed in its own dtype and converted into the array by same_kind.
@@ -37,11 +40,11 @@
 ** - pow with the Lua number 2 or 0.5 as exponent is x * x or sqrt(x)
 **   (NL_UN_SQUARE, NL_UN_SQRT), every other exponent goes through VML.
 ** - clip has three operands, each an array or a Lua number, by the same
-**   rules; two numbers lo > hi are an error. conj keeps the dtype. Both
-**   are written out in lnlelem.c.
-**
-** Still to come with math-compare: an array of a storage type against a
-** Lua scalar.
+**   rules; two numbers lo > hi are an error. conj keeps the dtype. where
+**   takes a bool array and two operands that are only moved, so storage
+**   types and Booleans too. The three are written out in lnlelem.c.
+** - isnan, isinf and isfinite of a Lua number or an lcomplex value are a
+**   Boolean.
 */
 
 #ifndef LNLELEM_H
@@ -92,23 +95,18 @@ int lnl_elemUnary(lua_State *L, const char *fname, int fn,
                   const char *scalar);
 
 /* The function fname(A, B [, {out}]) with the code fn (NL_BIN_*); one of
-   the two may be a Lua number or an lcomplex value. Returns 1. */
+   the two may be a Lua number or an lcomplex value, for a function of bool
+   alone (logical_and ...) a Lua Boolean. Returns 1. */
 int lnl_elemBinary(lua_State *L, const char *fname, int fn);
 
-/* The elementwise functions bound so far (abs, add, angle, ceil, clip,
-   conj, div, floor, floordiv, maximum, minimum, mod, mul, neg, pow, rint,
-   round, sign, sqrt, sub, trunc), ended by {NULL, NULL}; luaopen_numlu puts
-   them into the core table and lnl_arrayMeta into the metatable of the
-   arrays. A new one is added here, with its text in the field doc of
-   tools/kernels.lua. */
+/* The elementwise functions of API catalog section 5 except where, ended by
+   {NULL, NULL}; luaopen_numlu puts them into the core table and
+   lnl_arrayMeta into the metatable of the arrays. A new one is added here,
+   with its text in the field doc of tools/kernels.lua. */
 extern const luaL_Reg lnl_elemFuncs[];
 
-#if defined(LNL_TEST_HOOKS)
-/* numlu.__testunary(name, A, opts) and numlu.__testbinary(name, A, B,
-   opts), only in the test copy of the module: the two functions above
-   under the name and code of an elementwise function, until math-compare
-   has bound the last of them; ended by {NULL, NULL} */
-extern const luaL_Reg lnl_elemTestFuncs[];
-#endif
+/* where, which is no method: its first argument is the mask; ended by
+   {NULL, NULL}, only for the core table */
+extern const luaL_Reg lnl_selectFuncs[];
 
 #endif /* LNLELEM_H */

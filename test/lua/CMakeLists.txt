@@ -70,8 +70,8 @@ numlu_busted_test(test_busted_lcomplex "${proc}/lcomplex_spec.lua" ${dir}
 numlu_busted_test(test_busted_hooks "${proc}/hooks_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 # Operands, dtypes of the results and {out = A} of the elementwise
-# functions (math-promote, design #271) against the test copy, whose
-# numlu.__testunary and numlu.__testbinary call them by name
+# functions (math-promote, design #271) against the test copy, which
+# counts references and makes nl_alloc fail
 numlu_busted_test(test_busted_elem "${proc}/elem_spec.lua"
   "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
 # The helpers of options tables, dtype names and axis numbers

@@ -119,6 +119,9 @@ carried-over code against this list.
   differ.
 - **`A == 0` is silently `false`**, and `A == A` is `true`: Lua compares a
   userdata with a number without asking numlu. Compare with `A:eq(0)`.
+- **A float beside an int64 array is compared in float64**, as in NumPy, so
+  above 2^53 neighbouring integers can count as equal; Lua compares such a
+  pair exactly. Integers beside int64 are exact.
 - **`and`, `or` and `not` have no metamethods**: `M1 and M2` silently gives
   `M2`. Use `M1 & M2`, `M1 | M2`, `~M` on bool arrays.
 - **Every array is true in `if`**: `if A:gt(0) then` always runs. Write
@@ -302,8 +305,15 @@ once: numlu has no aliases.
 - **The storage types do not compute**: int8, uint8, int16, uint16, int32,
   uint32, float32 and complex64 store, copy, slice, read and compare, and an
   arithmetic function on them is an error with a hint to `astype`. A
-  comparison (`equal`, `allclose`, `isclose`) of two arrays needs the same
-  dtype if one of them is a storage type. There is no uint64.
+  comparison (`eq`, `ne`, `equal`, `allclose`, `isclose`) of two arrays needs
+  the same dtype if one of them is a storage type, and so does `where`; `lt`,
+  `le`, `gt` and `ge` compare a storage type only with a number. There is no
+  uint64.
+- **`lt`, `le`, `gt` and `ge` do not order complex values**, where NumPy
+  compares the real parts first and then the imaginary parts.
+- **`logical_and`, `logical_or`, `logical_xor`, `logical_not` and the mask of
+  `where` take only bool**, where NumPy counts every number but 0 as true;
+  `A:ne(0)` makes the bool array. `where` with the mask alone is an error.
 - **Writing never drops a part of a value**: `assign` of a float64 array
   into an int64 array and `fill(2.5)` on int64 are errors, where NumPy's
   `a[:] = b` truncates; a value outside the range of an integer dtype is an
@@ -318,7 +328,7 @@ once: numlu has no aliases.
   NumPy warns and returns 0.
 - **An elementwise function needs an array**: `numlu.sqrt(2)` is an error
   with a hint to `math.sqrt`. `isnan`, `isinf` and `isfinite` also take a
-  Lua number.
+  Lua number and return a Boolean for it.
 - **`{out = A}` takes the place of `out=a`**, always in the options table
   (`np.add(a, b, c)` becomes `numlu.add(A, B, {out = C})`). The array has
   exactly the shape of the result; it does not take part in the

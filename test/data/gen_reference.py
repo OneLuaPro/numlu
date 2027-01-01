@@ -455,8 +455,59 @@ def vmlz_files(out):
         save(os.path.join(d, "power.npy"), r)
 
 
+# ----------------------------------------------------------------------
+# mask/: comparisons, tests and where (task math-compare, mask_spec.lua)
+
+MASK_FLOAT = [0.0, -0.0, 1.0, -1.0, 2.5, 0.1, 5e-324, 1e300, 2.0**53,
+              2.0**63, -2.0**63, INF, -INF, NAN]
+MASK_INT = [0, 1, -1, 2, 2**53, 2**53 + 1, 2**63 - 1, -2**63]
+MASK_COMPLEX = [0j, 1 + 0j, 1j, 1 + 1j, complex(-0.0, -0.0),
+                complex(INF, 1), complex(1, -INF), complex(INF, NAN),
+                complex(NAN, 0), complex(1, NAN)]
+# float32 against Python floats, which NumPy rounds to float32 first
+MASK_SINGLE = [0.0, 0.1, 1 / 3, 1.0, 16777216.0, 3.4e38, 1e-45, INF, -INF,
+               NAN]
+MASK_SCALARS = [0.0, 0.1, 1 / 3, 1.0, 16777217.0, 3.4e38, 1e300, -1e300,
+                1e-60, INF, NAN]
+
+
+def mask_files(out):
+    """The values float.npy, int.npy, complex.npy, single.npy and
+    scalars.npy (1-D); per comparison the result for every a (row) with
+    every b (column): float64, int64, int64 with float64 (mixed), complex
+    (eq, ne) and float32 with every scalar; isnan, isinf and isfinite of the
+    float and complex values; where of every float (row) and every int
+    (column), which is true where the float is above 0."""
+    d = os.path.join(out, "mask")
+    ops = [("eq", np.equal), ("ne", np.not_equal), ("lt", np.less),
+           ("le", np.less_equal), ("gt", np.greater),
+           ("ge", np.greater_equal)]
+    f = np.array(MASK_FLOAT)
+    i = np.array(MASK_INT, dtype=np.int64)
+    z = np.array(MASK_COMPLEX)
+    with np.errstate(all="ignore"):
+        s = np.array(MASK_SINGLE, dtype=np.float32)
+        for name, a in (("float", f), ("int", i), ("complex", z),
+                        ("single", s), ("scalars", np.array(MASK_SCALARS))):
+            save(os.path.join(d, name + ".npy"), a)
+        for op, fn in ops:
+            for name, a, b in (("float", f, f), ("int", i, i),
+                               ("mixed", i, f), ("complex", z, z)):
+                if name != "complex" or op in ("eq", "ne"):
+                    save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                         fn(a[:, None], b[None, :]))
+            save(os.path.join(d, "single_%s.npy" % op),
+                 np.stack([fn(s, x) for x in MASK_SCALARS], axis=1))
+        for name, a in (("float", f), ("complex", z)):
+            for op, fn in (("isnan", np.isnan), ("isinf", np.isinf),
+                           ("isfinite", np.isfinite)):
+                save(os.path.join(d, "%s_%s.npy" % (name, op)), fn(a))
+        save(os.path.join(d, "where.npy"),
+             np.where(f[:, None] > 0, f[:, None], i[None, :]))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
-          vml_files, vmlz_files]
+          vml_files, vmlz_files, mask_files]
 
 
 # ----------------------------------------------------------------------
