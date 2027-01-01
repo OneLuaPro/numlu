@@ -7,8 +7,9 @@
 
 /*
 ** lnlreduce.c - the reductions: sum, prod, mean (task red-sum), min, max,
-** all, any, count (task red-minmax; design sections 8, 11 and 13, #24, #26,
-** #35, #61, #72, #92, #94, #138, #140, #196, #222, #277, #278; G107)
+** all, any, count (task red-minmax), var, std (task red-var; design
+** sections 8, 11 and 13, #24, #26, #35, #61, #72, #92, #94, #138, #140,
+** #196, #222, #277, #278, #279; G107)
 **
 ** reduce() is one call of a reduction: the axis, which is optional by
 ** position, the options, and the three forms of the result - a Lua value
@@ -58,7 +59,7 @@ the array. Where the result is a Lua value, `out` is an error.
 The storage types (int8 to uint32, float32, complex64) do not compute;
 convert with `A:astype("float64")`. `min`, `max` and `count` only look at
 the elements and take them as they are. A NaN among the elements makes the
-result of `sum`, `prod`, `mean`, `min` and `max` NaN.
+result of `sum`, `prod`, `mean`, `var`, `std`, `min` and `max` NaN.
 @section reductions
 */
 
@@ -70,10 +71,18 @@ static const lnl_Option reduceOpts[] = {
   {NULL, 0, NULL}
 };
 
+/* Those of var and std; the common ones keep their places */
+static const lnl_Option spreadOpts[] = {
+  {"keepdims", LNL_OPT_BOOLEAN, NULL},
+  {"out", LNL_OPT_ARRAY, NULL},
+  {"ddof", LNL_OPT_INTEGER, NULL},
+  {NULL, 0, NULL}
+};
+
 /* The value of the function fn (NL_RED_*) over all elements: a Lua value,
    or an array with all axes of length 1 */
-static int reduceAll(lnl_Call *call, const nl_Array *a, int fn, int result,
-                     int keep) {
+static int reduceAll(lnl_Call *call, const nl_Array *a, int fn,
+                     const nl_ReduceOpts *opts, int result, int keep) {
   static const int args[1] = {1};
   lua_State *L = call->L;
   nl_ArrayStore held;
@@ -88,7 +97,8 @@ static int reduceAll(lnl_Call *call, const nl_Array *a, int fn, int result,
     r = lnl_newArray(call, result, a->ndim, ones, 0);
   }
   lnl_callHold(call, 1, args, ops);
-  nl_reduceAll(ops[0], fn, r != NULL ? (void *)nl_arrayData(r) : &value);
+  nl_reduceAll(ops[0], fn, opts,
+               r != NULL ? (void *)nl_arrayData(r) : &value);
   lnl_callDrop(call);
   if (r == NULL)
     lnl_pushElement(L, result, (const char *)&value);
@@ -127,11 +137,13 @@ static void checkElements(lua_State *L, const char *fname,
               "there is no value", axis + 1, lua_tostring(L, -1));
 }
 
-/* The function fname(A [, axis] [, {keepdims, out}]) with the code fn:
-   pushes the result. Returns 1. */
+/* The function fname(A [, axis] [, {keepdims, out}]) with the code fn, for
+   var and std also {ddof}: pushes the result. Returns 1. */
 static int reduce(lua_State *L, const char *fname, int fn) {
+  const int spread = fn == NL_RED_VAR || fn == NL_RED_STD;
+  nl_ReduceOpts how = {1};                      /* ddof */
   lnl_Call call;
-  lnl_OptValue v[2];
+  lnl_OptValue v[3];
   const nl_Array *a;
   nl_ArrayStore held1, held2;
   nl_Array *const ops[2] = {&held1.a, &held2.a};
@@ -150,7 +162,13 @@ static int reduce(lua_State *L, const char *fname, int fn) {
   } else if (!lua_isnoneornil(L, 2)) {
     return luaL_typeerror(L, 2, "axis or options table");
   }
-  lnl_checkOptions(L, opts, fname, reduceOpts, v);
+  lnl_checkOptions(L, opts, fname, spread ? spreadOpts : reduceOpts, v);
+  if (spread && v[2].type != 0) {
+    how.ddof = (int64_t)v[2].i;
+    if (how.ddof < 0)
+      return lnl_error(L, fname, "option 'ddof' must be >= 0, got %I",
+                       (LUAI_UACINT)v[2].i);
+  }
   result = nl_kernReduce[fn][a->dtype].result;
   if (result == NL_NOTYPE)
     return refuse(L, fname, a, fn);
@@ -163,7 +181,7 @@ static int reduce(lua_State *L, const char *fname, int fn) {
                      "array of length 1");
   checkElements(L, fname, a, fn, axis);
   if (axis < 0 || (a->ndim == 1 && !v[0].b))
-    return reduceAll(&call, a, fn, result, v[0].b);
+    return reduceAll(&call, a, fn, &how, result, v[0].b);
   for (k = 0; k < a->ndim; k++)
     if (k != axis)
       shape[ndim++] = nl_arrayShape(a)[k];
@@ -177,7 +195,7 @@ static int reduce(lua_State *L, const char *fname, int fn) {
     out = lnl_newArray(&call, result, ndim, shape, 0);
     lnl_callHold(&call, 1, args, ops);
   }
-  rc = nl_reduceAxis(out, ops[0], axis, fn, &call.lowMemory);
+  rc = nl_reduceAxis(out, ops[0], axis, fn, &how, &call.lowMemory);
   lnl_callDrop(&call);
   if (rc != NL_OK)                              /* NL_ENOMEM: everything
                                                    else is checked */
@@ -266,6 +284,69 @@ print(C(1, 1), C(2, 1))               --> -1.0  1.0
 */
 static int l_mean(lua_State *L) {
   return reduce(L, "numlu.mean", NL_RED_MEAN);
+}
+
+/***
+Variance of the elements.
+The sum of the squared distances from the mean, divided by N − 1, where N
+is the number of elements: the estimate from a sample, as in MATLAB.
+`{ddof = 0}` divides by N, as NumPy does without an option; `ddof` is the
+number that is subtracted from N.
+
+Both sums are pairwise, as for `sum`, and bool and int64 arrays are added
+in float64. For a complex array the distance is the absolute value of the
+difference, so the variance is real. An infinite element makes it NaN, and
+so do too few elements: with N − `ddof` at 0 or below there is no value, so
+the variance of a single element is NaN.
+
+float64 holds about 16 digits. Integers beyond 2^53, such as time stamps in
+nanoseconds, are rounded before they are added; subtract the first one in
+int64 before: `t:sub(t[1]):var()`.
+Also available as method `A:var(1)`.
+NumPy: `np.var(a, axis=0, ddof=1)` (`ddof` is 0 by default) · Fortran:
+`sum((A - sum(A) / size(A))**2) / (size(A) - 1)`
+@function var
+@tparam numlu.array A an array; not of a storage type
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `ddof`, an integer from 0 on (default 1),
+`keepdims` (default `false`), `out`
+@return a Lua number, or an array (`numlu.array`) of dtype float64, also
+for a complex array
+@raise an `error()` for a storage type, an axis that does not exist, a
+negative `ddof` and an `out` that does not fit
+@usage local A = numlu.array{{1, 2}, {3, 6}}
+local S = A:var(1)                    -- of each column
+print(S[1], S[2])                     --> 2.0  8.0
+print(A:var(1, {ddof = 0})[1])        --> 1.0
+*/
+static int l_var(lua_State *L) {
+  return reduce(L, "numlu.var", NL_RED_VAR);
+}
+
+/***
+Standard deviation of the elements.
+The square root of the variance, with the rules and options of `var`: by
+default the sum of the squared distances is divided by N − 1.
+Also available as method `A:std(1)`.
+NumPy: `np.std(a, axis=0, ddof=1)` (`ddof` is 0 by default) · Fortran:
+`sqrt(sum((A - sum(A) / size(A))**2) / (size(A) - 1))`
+@function std
+@tparam numlu.array A an array; not of a storage type
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `ddof`, an integer from 0 on (default 1),
+`keepdims` (default `false`), `out`
+@return a Lua number, or an array (`numlu.array`) of dtype float64, also
+for a complex array
+@raise an `error()` for a storage type, an axis that does not exist, a
+negative `ddof` and an `out` that does not fit
+@usage local A = numlu.array{{1, 2}, {5, 2}, {3, 8}}
+print(A:std(1)[1])                    --> 2.0
+local m = A:mean(1, {keepdims = true})
+local Z = A:sub(m):div(A:std(1, {keepdims = true})) -- z-scores
+print(Z(1, 1), Z(2, 1), Z(3, 1))      --> -1.0  1.0  0.0
+*/
+static int l_std(lua_State *L) {
+  return reduce(L, "numlu.std", NL_RED_STD);
 }
 
 /***
@@ -400,6 +481,8 @@ const luaL_Reg lnl_reduceFuncs[] = {
   {"mean", l_mean},
   {"min", l_min},
   {"prod", l_prod},
+  {"std", l_std},
   {"sum", l_sum},
+  {"var", l_var},
   {NULL, NULL}
 };

@@ -107,8 +107,9 @@ describe("require 'numlu'", function()
                        .. "mul nan ne neg ones permute pow printoptions "
                        .. "prod random ravel readonly real reshape rint "
                        .. "round seq sign signal sin sinh split sqrt "
-                       .. "squeeze stack stats sub sum tan tanh totable "
-                       .. "transpose tril triu trunc where zeros",
+                       .. "squeeze stack stats std sub sum tan tanh "
+                       .. "totable transpose tril triu trunc var where "
+                       .. "zeros",
                     table.concat(fields, " "))
    end)
 end)

@@ -3,12 +3,12 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- The reductions of the kernel generator (tasks red-sum and red-minmax;
--- design sections 11 and 14, API catalog section 21, #277, #278). A helper
--- module of
--- gen_kernels.lua, which loads it with loadfile, so that it shows up in
--- the depfile. It adds the declaration reduce and the form pairwise to the
--- environment of kernels.lua (described there) and writes
+-- The reductions of the kernel generator (tasks red-sum, red-minmax and
+-- red-var; design sections 11 and 14, API catalog section 21, #277, #278,
+-- #279). A helper module of gen_kernels.lua, which loads it with loadfile,
+-- so that it shows up in the depfile. It adds the declaration reduce and
+-- the form pairwise to the environment of kernels.lua (described there)
+-- and writes
 --   nlgen_reduce.c  the kernels and their table nl_kernReduce
 --
 -- A kernel reduces up to NL_RED_STRIP sequences in one call. With one
@@ -55,7 +55,8 @@ function M.declare(env, g)
       local line = debug.getinfo(2, "l").currentline
       g.checkKeys(t, line, {[1] = "string", bool = "form", int = "form",
                             real = "form", complex = "form",
-                            select = "string", as = "string"})
+                            select = "string", as = "string",
+                            about = "string"})
       local name = t[1]
       if type(name) ~= "string" or not name:match("^%l[%w_]*$") then
          g.entryError(line, "name of the function expected")
@@ -65,19 +66,30 @@ function M.declare(env, g)
                          .. "line " .. seen[name])
       end
       seen[name] = line
-      local e = {name = name, line = line, select = t.select, as = t.as}
+      local e = {name = name, line = line, select = t.select, as = t.as,
+                 about = t.about}
+      local special = e.select and "select" or e.as and "as"
+         or e.about and "about"
       if e.select and not SELECT[e.select] then
          g.entryError(line, "field 'select' must be '<' or '>'")
       elseif e.as and e.as ~= "bool" then
          g.entryError(line, "field 'as' must be 'bool'")
       elseif e.as and not t.int then
          g.entryError(line, "as = 'bool' needs the int form")
+      elseif e.about and e.about ~= "mean" then
+         g.entryError(line, "field 'about' must be 'mean'")
+      elseif e.about and t.real ~= PAIRWISE then
+         g.entryError(line, "about = 'mean' needs real = pairwise")
+      elseif (e.select and 1 or 0) + (e.as and 1 or 0)
+         + (e.about and 1 or 0) > 1 then
+         g.entryError(line, "only one of 'select', 'as' and 'about'")
       end
       for _, rep in ipairs{"bool", "int", "real", "complex"} do
          local f = t[rep]
-         if f and (e.select or e.as and rep ~= "int") then
+         if f and (e.select or e.as and rep ~= "int"
+                      or e.about and rep ~= "real") then
             g.entryError(line, "field '" .. rep .. "' does not go with '"
-                            .. (e.select and "select" or "as") .. "'")
+                            .. special .. "'")
          elseif f == PAIRWISE and (rep == "bool" or rep == "int") then
             g.entryError(line, "pairwise is for the real and the complex "
                             .. "form")
@@ -103,7 +115,8 @@ end
 -- The form of declaration e for elements of dtype d and its
 -- representation: bool without a bool form counts as int, both without an
 -- int form as real. select{} has one form for each dtype but the complex
--- ones and computes in the dtype itself ("same").
+-- ones and computes in the dtype itself ("same"). With about every form is
+-- real, also for complex elements.
 local function formOf(e, d)
    local rank = d.rank
    if e.select then
@@ -119,6 +132,8 @@ local function formOf(e, d)
       return e.int, "int"
    elseif d.class == "storage" then
       return nil
+   elseif e.about then
+      return e.real, "real"
    elseif rank == 0 and e.bool then
       return e.bool, "bool"
    elseif rank == 3 then
@@ -174,13 +189,25 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    local src = "const " .. d.ctype .. " *"
    local pw = f == PAIRWISE and f[rep] or nil
    local op = pw and pw.add or f
+   -- the mean that about subtracts has the representation of mean's value
+   local C = e.about and api.REP_CTYPE[d.rank == 3 and "complex" or "real"]
    local function add(s, ...)
       out[#out + 1] = select("#", ...) > 0 and s:format(...) or s
    end
-   -- x from the element at ref; every byte of a bool but 0 is true
-   local function load(ind, ref)
+   -- x from the element at ref; every byte of a bool but 0 is true. With
+   -- about x is the square of its distance from the mean c[index].
+   local function load(ind, ref, index)
       local value
-      if e.as == "bool" and d.kind == "complex" then
+      if e.about and d.rank == 3 then
+         add("%sconst nl_Complex z = %s;", ind, ref)
+         add("%sconst double re = z.re - c[%s].re;", ind, index)
+         add("%sconst double im = z.im - c[%s].im;", ind, index)
+         value = "re * re + im * im"
+      elseif e.about then
+         add("%sconst double d = %s - c[%s];", ind,
+             d.ctype == T and ref or api.valueAs(d, ref, rep), index)
+         value = "d * d"
+      elseif e.as == "bool" and d.kind == "complex" then
          add("%sconst %s z = %s;", ind, d.ctype, ref)
          value = "(z.re != 0) | (z.im != 0)"
       elseif e.as == "bool" or d.kind == "bool" and T == d.ctype then
@@ -199,7 +226,7 @@ local function reduceKernel(name, e, d, f, rep, api, out)
       add("%sif (%s == %d) {", ind, s, d.size)
       add("%s  %sq = (%s)%s;", ind, src, src, base)
       add("%s  for (%s) {", ind, head)
-      load(ind .. "    ", "q[" .. index .. "]")
+      load(ind .. "    ", "q[" .. index .. "]", index)
       body(ind .. "    ")
       add("%s  }", ind)
       add("%s} else {", ind)
@@ -208,7 +235,7 @@ local function reduceKernel(name, e, d, f, rep, api, out)
          index = "(" .. index .. ")"
       end
       load(ind .. "    ", "*(" .. src .. ")(" .. base .. " + " .. index
-              .. " * " .. s .. ")")
+              .. " * " .. s .. ")", index)
       body(ind .. "    ")
       add("%s  }", ind)
       add("%s}", ind)
@@ -220,7 +247,8 @@ local function reduceKernel(name, e, d, f, rep, api, out)
       add("/* kernels.lua:%d: %s %s, %s */", e.line, e.name, d.name,
           part == "Set" and "the first row" or "a further row")
       add("%s%s(%s *r, int64_t m, const char *p,", first, part, T)
-      add("%sint64_t s) {", (" "):rep(#first + #part + 1))
+      add("%sint64_t s%s) {", (" "):rep(#first + #part + 1),
+          C and ", const " .. C .. " *c" or "")
       add("  int64_t j;")
       loop("  ", "s", "p", "j", "j = 0; j < m; j++", function(ind)
          if part == "Set" then
@@ -236,11 +264,20 @@ local function reduceKernel(name, e, d, f, rep, api, out)
 
    add("/* kernels.lua:%d: %s %s */", e.line, e.name, d.name)
    add("%s(int first, int64_t n, int64_t m, void *acc,", first)
-   add("%sconst char *p, int64_t sn, int64_t sm) {", (" "):rep(#first + 1))
+   add("%sconst char *p, int64_t sn, int64_t sm,", (" "):rep(#first + 1))
+   add("%sconst void *mean) {", (" "):rep(#first + 1))
    add("  %s *r = (%s *)acc;", T, T)
+   -- the means as the last argument of Set and Add: those of the m
+   -- sequences, or the one of a single sequence for each of its lanes
+   local ofAll, ofOne = "", ""
+   if C then
+      add("  const %s *c = (const %s *)mean;", C, C)
+      ofAll, ofOne = ", c", ", of"
+   end
    if not pw then
       local lanes = e.select and d.kind == "float"
       add("  int64_t i;")
+      add("  (void)mean;")
       add("  if (first)")
       add("    %sSet(r, m, p, sm);", name)
       add("  if (m == 1) {")
@@ -278,40 +315,49 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    add("  const int64_t whole = n - n %% %d;", L)
    add("  int64_t i, j;")
    add("  (void)first;                                  /* always 1 */")
+   if not C then
+      add("  (void)mean;")
+   end
    add("  if (whole == 0) {")
-   add("    %sSet(r, m, p, sm);", name)
+   add("    %sSet(r, m, p, sm%s);", name, ofAll)
    add("    for (i = 1; i < n; i++)")
-   add("      %sAdd(r, m, p + i * sn, sm);", name)
+   add("      %sAdd(r, m, p + i * sn, sm%s);", name, ofAll)
    add("    return;")
    add("  }")
    add("  if (m == 1) {")
    add("    %s b[%d], a;", T, L)
-   add("    %sSet(b, %d, p, sn);", name, L)
+   if C then
+      add("    %s of[%d];", C, L)
+      add("    for (i = 0; i < %d; i++)", L)
+      add("      of[i] = c[0];")
+   end
+   add("    %sSet(b, %d, p, sn%s);", name, L, ofOne)
    add("    for (i = %d; i < whole; i += %d)", L, L)
-   add("      %sAdd(b, %d, p + i * sn, sn);", name, L)
+   add("      %sAdd(b, %d, p + i * sn, sn%s);", name, L, ofOne)
    join("    ", "a", function(k) return ("b[%d]"):format(k) end)
    add("    for (i = whole; i < n; i++) {")
-   load("      ", "*(" .. src .. ")(p + i * sn)")
+   load("      ", "*(" .. src .. ")(p + i * sn)", "0")
    add("      a = %s;", op)
    add("    }")
    add("    r[0] = a;")
    add("  } else {")
    add("    %s b[%d][NL_RED_STRIP];", T, L)
    add("    for (i = 0; i < %d; i++)", L)
-   add("      %sSet(b[i], m, p + i * sn, sm);", name)
+   add("      %sSet(b[i], m, p + i * sn, sm%s);", name, ofAll)
    add("    for (; i < whole; i++)")
-   add("      %sAdd(b[i %% %d], m, p + i * sn, sm);", name, L)
+   add("      %sAdd(b[i %% %d], m, p + i * sn, sm%s);", name, L, ofAll)
    add("    for (j = 0; j < m; j++)")
    join("      ", "r[j]", function(k) return ("b[%d][j]"):format(k) end)
    add("    for (; i < n; i++)")
-   add("      %sAdd(r, m, p + i * sn, sm);", name)
+   add("      %sAdd(r, m, p + i * sn, sm%s);", name, ofAll)
    add("  }")
    add("}")
    add("")
 end
 
 -- Writes nlgen_reduce.c into files; returns count plus its kernels. Two
--- functions with the same form for a dtype (sum and mean) share a kernel.
+-- functions with the same form for a dtype (sum and mean, var and std)
+-- share a kernel.
 function M.write(self, files, count, api)
    local out = {api.HEAD, '#include "nlcomplex.h"', '#include "nlkernel.h"',
                 '#include "nlmath.h"', ""}
@@ -326,6 +372,7 @@ function M.write(self, files, count, api)
          if f then
             local key = tostring(f == PAIRWISE or f) .. " " .. rep .. " "
                .. d.name .. (d.kind ~= "bool" and e.as or "")
+               .. (e.about or "")
             if not made[key] then
                made[key] = e.name:gsub("_(%l)", string.upper) .. d.id
                reduceKernel(made[key], e, d, f, rep, api, out)

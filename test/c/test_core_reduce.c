@@ -7,8 +7,8 @@
 
 /*
 ** test_core_reduce.c - the reductions: their table, the walk over a whole
-** array and the walk along one axis (tasks red-sum and red-minmax; design
-** section 11, #26, #61, #92, #140, #196, #277, #278)
+** array and the walk along one axis (tasks red-sum, red-minmax and red-var;
+** design section 11, #26, #61, #92, #94, #140, #196, #277, #278, #279)
 **
 ** The result dtypes are checked against a table written out here after
 ** section 21 of the API catalog. Every value is compared bit by bit with a
@@ -44,6 +44,11 @@ static int64_t rnd(int64_t lo, int64_t hi) {
   return lo + (int64_t)(next64() % (uint64_t)(hi - lo + 1));
 }
 
+/* The value of no elements, without the macro NAN, whose sign differs */
+static double positiveNan(void) {
+  return bitsDouble(UINT64_C(0x7ff8000000000000));
+}
+
 /* A number whose sums depend on the order: 53 random bits, magnitudes
    2^-10 ... 2^10 (tame: 0.5 ... 1.5, whose products stay finite) */
 static double rndReal(int tame) {
@@ -66,6 +71,13 @@ static int truth;                 /* of 64 bools so many are true */
 static int signs;                 /* PICK: 0 both signs, 1 none below 0, -1
                                      none above 0 */
 static int nans;                  /* PICK: whether there are NaNs */
+
+/* What var and std are told; a negative ddof stands for no options */
+static nl_ReduceOpts told = {-1};
+
+static const nl_ReduceOpts *optsOf(void) {
+  return told.ddof < 0 ? NULL : &told;
+}
 
 static double rndPick(void) {
   static const double some[6] = {0.0, -0.0, 0.0, -0.0, 1.0,
@@ -115,7 +127,9 @@ static void putRandom(int d, char *p, int what) {
 
 /* The elements that test the function fn */
 static int whatFor(int fn) {
-  return fn == NL_RED_PROD ? TAME : fn <= NL_RED_MEAN ? ORDER : PICK;
+  return fn == NL_RED_PROD ? TAME
+    : fn <= NL_RED_MEAN || fn == NL_RED_VAR || fn == NL_RED_STD ? ORDER
+    : PICK;
 }
 
 /* An array of random layout: order[0] is the axis with the smallest
@@ -240,6 +254,23 @@ static double refSum(const double *x, int64_t n, int lanes, int64_t leaf) {
   return sum;
 }
 
+/* var of the n numbers x[0], x[2], ... with the imaginary parts x[1], x[3],
+   ... (0 unless complex): x becomes the squared distances from the mean */
+static double refVar(double *x, int64_t n, int complexOne) {
+  const int64_t ddof = told.ddof < 0 ? 1 : told.ddof;
+  const int lanes = complexOne ? 4 : 8;
+  const double re = refSum(x, n, lanes, 16 * lanes) / (double)n;
+  const double im = refSum(x + 1, n, lanes, 16 * lanes) / (double)n;
+  int64_t i;
+  if (n <= ddof)
+    return positiveNan();
+  for (i = 0; i < n; i++) {
+    const double u = x[2 * i] - re, v = x[2 * i + 1] - im;
+    x[2 * i] = complexOne ? u * u + v * v : u * u;
+  }
+  return refSum(x, n, 8, 128) / (double)(n - ddof);
+}
+
 /* min (sign 1) and max (sign -1) of the n >= 1 elements in v: the first
    NaN, otherwise the first element that no other one is beyond */
 static Value refPick(int d, const Value *v, int64_t n, int sign) {
@@ -271,8 +302,9 @@ static Value refValue(int fn, int d, const Value *v, int64_t n) {
       r.iv = fn == NL_RED_ALL ? r.iv == n : r.iv > 0;
   } else if (n == 0) {
     r.iv = fn == NL_RED_PROD;
-    r.re = fn == NL_RED_PROD ? 1.0 : fn == NL_RED_SUM ? 0.0 : (double)NAN;
-    r.im = fn == NL_RED_MEAN ? (double)NAN : 0.0;
+    r.re = fn == NL_RED_PROD ? 1.0 : fn == NL_RED_SUM ? 0.0
+      : positiveNan();                          /* mean, var, std */
+    r.im = fn == NL_RED_MEAN ? positiveNan() : 0.0;
   } else if (result == NL_INT64) {
     uint64_t u = fn == NL_RED_PROD;
     for (i = 0; i < n; i++)
@@ -293,7 +325,11 @@ static Value refValue(int fn, int d, const Value *v, int64_t n) {
       x[2 * i] = kindOf(d) <= NL_KIND_INT ? (double)v[i].iv : v[i].re;
       x[2 * i + 1] = v[i].im;
     }
-    if (result == NL_FLOAT64) {
+    if (fn == NL_RED_VAR || fn == NL_RED_STD) {
+      r.re = refVar(x, n, kindOf(d) == NL_KIND_COMPLEX);
+      if (fn == NL_RED_STD && !isnan(r.re))
+        r.re = sqrt(r.re);
+    } else if (result == NL_FLOAT64) {
       r.re = refSum(x, n, 8, 128);
     } else {
       r.re = refSum(x, n, 4, 64);
@@ -362,13 +398,13 @@ static void checkAll(const Made *v, int fn) {
   memset(want, 0x5a, sizeof want);
   if (n == 0 && nl_reduceNeedsElement(fn)) {    /* no value: nothing is
                                                    written */
-    NL_CHECK_I64(nl_reduceAll(a, fn, got), ==, NL_EINVAL);
+    NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==, NL_EINVAL);
     NL_CHECK(memcmp(got, want, sizeof got) == 0);
     free(list);
     return;
   }
   putValue(result, refValue(fn, a->dtype, list, n), result, (char *)want);
-  NL_CHECK_I64(nl_reduceAll(a, fn, got), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==, NL_OK);
   NL_CHECK_MSG(memcmp(got, want, sizeof got) == 0,
                "all: fn %d, %s, %d axes, %" PRId64 " elements: %a instead "
                "of %a", fn, nl_dtype(a->dtype)->name, (int)a->ndim, n,
@@ -425,7 +461,7 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
       if (k == a->ndim)
         break;
     }
-  NL_CHECK_I64(nl_reduceAxis(out.a, a, axis, fn, NULL), ==,
+  NL_CHECK_I64(nl_reduceAxis(out.a, a, axis, fn, optsOf(), NULL), ==,
                none ? NL_EINVAL : NL_OK);
   NL_CHECK_MSG(memcmp(before, memory, (size_t)bytes) == 0,
                "axis %d of %d (length %" PRId64 "): fn %d, %s into %s",
@@ -456,7 +492,9 @@ static const int RESULTS[NL_NREDUCE][6] = {
   [NL_RED_MAX]   = {S, S, S, _, S, _},
   [NL_RED_ALL]   = {B, _, _, _, _, _},
   [NL_RED_ANY]   = {B, _, _, _, _, _},
-  [NL_RED_COUNT] = {I, I, I, I, I, I}
+  [NL_RED_COUNT] = {I, I, I, I, I, I},
+  [NL_RED_VAR]   = {F, F, F, F, _, _},
+  [NL_RED_STD]   = {F, F, F, F, _, _}
 };
 
 static void testTable(void) {
@@ -471,8 +509,8 @@ static void testTable(void) {
         want = d;
       NL_CHECK_I64(kern->result, ==, want);
       NL_CHECK((kern->run != NULL) == (want != _));
-      pairwise = (fn == NL_RED_SUM || fn == NL_RED_MEAN)
-                 && (want == F || want == Z);
+      pairwise = (fn == NL_RED_SUM || fn == NL_RED_MEAN || fn == NL_RED_VAR
+                  || fn == NL_RED_STD) && (want == F || want == Z);
       NL_CHECK_I64(kern->leaf, ==, !pairwise ? 0 : want == F ? 128 : 64);
     }
 }
@@ -503,6 +541,8 @@ static void testRandom(void) {
     if (!make(&a, d, ndim, shape, rnd(0, 3) == 0))
       abort();
     fillRandom(a.a, whatFor(fn));
+    told.ddof = rnd(-1, 3);                     /* also more than there are
+                                                   elements */
     checkAll(&a, fn);
     if (nl_dtype(result)->cls != NL_CLASS_STORAGE && rnd(0, 3) == 0)
       do {                                      /* not complex128 itself:
@@ -512,6 +552,7 @@ static void testRandom(void) {
     checkAxis(&a, fn, (int32_t)rnd(0, ndim - 1), to, (int)rnd(0, 1), 0);
     drop(&a);
   }
+  told.ddof = -1;
 }
 
 /* The lengths around the blocks of the kernels and the splits of the
@@ -589,7 +630,7 @@ static void testDecided(void) {
       memset(nl_arrayData(&s.a), usual, (size_t)n);
       if (places[i] >= 0)
         nl_arrayData(&s.a)[places[i]] = (char)!usual;
-      NL_CHECK_I64(nl_reduceAll(&s.a, fn, &value), ==, NL_OK);
+      NL_CHECK_I64(nl_reduceAll(&s.a, fn, NULL, &value), ==, NL_OK);
       NL_CHECK_I64(value, ==, places[i] >= 0 ? !usual : usual);
     }
   nl_arrayRelease(&s.a);
@@ -602,7 +643,7 @@ static Value valueOf(int fn, int dtype, int64_t n, const double *x) {
   if (nl_arrayNew(&s.a, dtype, 1, &n, 0, NULL) != NL_OK)
     abort();
   memcpy(nl_arrayData(&s.a), x, (size_t)(n * esOf(dtype)));
-  NL_CHECK_I64(nl_reduceAll(&s.a, fn, &z), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAll(&s.a, fn, NULL, &z), ==, NL_OK);
   nl_arrayRelease(&s.a);
   return readValue(NL_COMPLEX128, (const char *)&z);
 }
@@ -615,6 +656,9 @@ static void testSpecial(void) {
   const double one[2] = {inf, 0.0};
   const double bad[4] = {1.0, nan, 2.0, 3.0};
   const double big[4] = {1e308, 1e308, 1.0, 1.0};
+  const double equal[4] = {-3.0, 4.0, -3.0, 4.0};
+  const double huge[2] = {1e200, -1e200};
+  const double plane[6] = {1.0, 2.0, 1.0, -2.0, 4.0, 0.0};
   Value v;
   int fn;
   v = valueOf(NL_RED_SUM, NL_FLOAT64, 1, zeros);
@@ -643,6 +687,25 @@ static void testSpecial(void) {
     v = valueOf(fn, NL_COMPLEX128, 1, one);     /* each part alone */
     NL_CHECK(v.re == inf && v.im == 0);
   }
+  for (fn = NL_RED_VAR; fn <= NL_RED_STD; fn++) {
+    v = valueOf(fn, NL_FLOAT64, 4, bad);
+    NL_CHECK(isnan(v.re));
+    v = valueOf(fn, NL_FLOAT64, 3, mixed);      /* inf - inf */
+    NL_CHECK(isnan(v.re));
+    v = valueOf(fn, NL_COMPLEX128, 1, one);
+    NL_CHECK(isnan(v.re) && v.im == 0);
+    v = valueOf(fn, NL_FLOAT64, 1, big);        /* n - 1 is 0: NaN without a
+                                                   sign */
+    NL_CHECK(isnan(v.re) && !signbit(v.re));
+    v = valueOf(fn, NL_FLOAT64, 4, zeros);
+    NL_CHECK(v.re == 0 && !signbit(v.re));
+    v = valueOf(fn, NL_COMPLEX128, 2, equal);
+    NL_CHECK(v.re == 0 && v.im == 0);
+    v = valueOf(fn, NL_FLOAT64, 2, huge);       /* the squares overflow */
+    NL_CHECK_F64(v.re, ==, inf);
+  }
+  v = valueOf(NL_RED_VAR, NL_COMPLEX128, 3, plane);
+  NL_CHECK_F64(v.re, ==, 7.0);                  /* (5 + 5 + 4) / 2 */
   v = valueOf(NL_RED_MEAN, NL_FLOAT64, 4, big); /* the sum overflows, as
                                                    in NumPy */
   NL_CHECK_F64(v.re, ==, inf);
@@ -663,9 +726,10 @@ static void testStrideZero(void) {
                    NL_ARRAY_READONLY) != NL_OK
       || nl_arrayNew(&out.a, NL_FLOAT64, 1, &n, 0, NULL) != NL_OK)
     abort();
-  NL_CHECK_I64(nl_reduceAll(&v.a, NL_RED_SUM, &sum), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAll(&v.a, NL_RED_SUM, NULL, &sum), ==, NL_OK);
   NL_CHECK_F64(sum, ==, 1200);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &v.a, 1, NL_RED_SUM, NULL), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &v.a, 1, NL_RED_SUM, NULL, NULL), ==,
+               NL_OK);
   for (i = 0; i < 3; i++)
     NL_CHECK_F64(((double *)nl_arrayData(&out.a))[i], ==, 200.0 * (i + 1));
   nl_arrayRelease(&out.a);
@@ -706,7 +770,7 @@ static void testOverlap(void) {
         nl_memStats(&m0);
         if (fail)
           nl_testFailAlloc(1);
-        rc = nl_reduceAxis(&out.a, a.a, axis, NL_RED_SUM, NULL);
+        rc = nl_reduceAxis(&out.a, a.a, axis, NL_RED_SUM, NULL, NULL);
         nl_testFailAlloc(0);
         nl_memStats(&m1);
         NL_CHECK_I64(rc, ==, fail ? NL_ENOMEM : NL_OK);
@@ -729,12 +793,50 @@ static void testNoAllocation(void) {
     abort();
   fillRandom(a.a, 0);
   nl_testFailAlloc(1);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_MEAN, NULL), ==,
+  NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_MEAN, NULL, NULL), ==,
                NL_OK);
-  NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_MEAN, &sum), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_MEAN, NULL, &sum), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_STD, NULL, NULL), ==,
+               NL_OK);
+  NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_STD, NULL, &sum), ==, NL_OK);
   nl_testFailAlloc(0);
   nl_arrayRelease(&out.a);
   drop(&a);
+}
+
+/* A negative ddof is refused before anything is written, one beyond the
+   number of elements gives NaN, and only var and std look at it */
+static void testDdof(void) {
+  static const int64_t shape[2] = {3, 1}, one = 1;
+  const double x[3] = {1.0, 2.0, 6.0};          /* 4 + 1 + 9 = 14 */
+  nl_ReduceOpts opts = {-1};
+  nl_ArrayStore a, out;
+  double value = 7.0;
+  if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 0, NULL) != NL_OK
+      || nl_arrayNew(&out.a, NL_FLOAT64, 1, &one, 0, NULL) != NL_OK)
+    abort();
+  memcpy(nl_arrayData(&a.a), x, sizeof x);
+  NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_VAR, &opts, &value), ==,
+               NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, NL_RED_STD, &opts, NULL), ==,
+               NL_EINVAL);
+  NL_CHECK_F64(value, ==, 7.0);
+  for (opts.ddof = 0; opts.ddof < 5; opts.ddof++) {
+    double mean;
+    NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_VAR, &opts, &value), ==, NL_OK);
+    if (opts.ddof < 3)
+      NL_CHECK_F64(value, ==, 14.0 / (double)(3 - opts.ddof));
+    else
+      NL_CHECK(isnan(value));
+    NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_MEAN, &opts, &mean), ==, NL_OK);
+    NL_CHECK_F64(mean, ==, 3.0);
+  }
+  opts.ddof = INT64_MAX;
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, NL_RED_STD, &opts, NULL), ==,
+               NL_OK);
+  NL_CHECK(isnan(*(const double *)nl_arrayData(&out.a)));
+  nl_arrayRelease(&a.a);
+  nl_arrayRelease(&out.a);
 }
 
 static void testErrors(void) {
@@ -745,59 +847,60 @@ static void testErrors(void) {
   if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK
       || nl_arrayNew(&out.a, NL_FLOAT64, 1, &shape[1], 1, NULL) != NL_OK)
     abort();
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL), ==, NL_OK);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 1, 0, NULL), ==, NL_ESHAPE);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, -1, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 2, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, -1, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, NL_NREDUCE, NULL), ==,
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL, NULL), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 1, 0, NULL, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, -1, 0, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 2, 0, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, -1, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, NL_NREDUCE, NULL, NULL), ==,
                NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(NULL, &a.a, 0, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, NULL, 0, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAll(&a.a, NL_NREDUCE, &value), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAll(&a.a, -1, &value), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAll(NULL, 0, &value), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAll(&a.a, 0, NULL), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_ALL, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(NULL, &a.a, 0, 0, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, NULL, 0, 0, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&a.a, NL_NREDUCE, NULL, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&a.a, -1, NULL, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(NULL, 0, NULL, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&a.a, 0, NULL, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_ALL, NULL, &value), ==, NL_EINVAL);
   for (d = -1; d <= NL_NREDUCE; d++)
     NL_CHECK_I64(nl_reduceNeedsElement(d), ==,
                  d == NL_RED_MIN || d == NL_RED_MAX);
   /* three axes, and two of another length */
   if (nl_arrayNew(&small.a, NL_FLOAT64, 3, other, 1, NULL) != NL_OK)
     abort();
-  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL, NULL), ==, NL_ESHAPE);
   nl_arrayRelease(&small.a);
   if (nl_arrayNew(&small.a, NL_FLOAT64, 2, other, 1, NULL) != NL_OK)
     abort();
-  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
-  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 1, 0, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 1, 0, NULL, NULL), ==, NL_ESHAPE);
   nl_arrayRelease(&small.a);
   /* the axis with its whole length instead of 1 */
   if (nl_arrayNew(&small.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK)
     abort();
-  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
-  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 1, 0, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 0, 0, NULL, NULL), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&small.a, &a.a, 1, 0, NULL, NULL), ==, NL_ESHAPE);
   nl_arrayRelease(&small.a);
   /* read-only, released, a dtype that does not take the result */
   out.a.flags |= NL_ARRAY_READONLY;
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL, NULL), ==, NL_EINVAL);
   out.a.flags &= ~(uint32_t)NL_ARRAY_READONLY;
   nl_arrayClone(&none.a, &a.a);
   nl_arrayRelease(&none.a);
-  NL_CHECK_I64(nl_reduceAll(&none.a, 0, &value), ==, NL_EINVAL);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &none.a, 0, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&none.a, 0, NULL, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &none.a, 0, 0, NULL, NULL), ==,
+               NL_EINVAL);
   nl_arrayRelease(&out.a);
-  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL, NULL), ==, NL_EINVAL);
   for (d = 0; d < NL_NDTYPES; d++) {
     nl_ArrayStore src;
     if (nl_arrayNew(&out.a, d, 1, &shape[1], 1, NULL) != NL_OK
         || nl_arrayNew(&src.a, d, 2, shape, 1, NULL) != NL_OK)
       abort();
-    NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL), ==,
+    NL_CHECK_I64(nl_reduceAxis(&out.a, &a.a, 0, 0, NULL, NULL), ==,
                  nl_dtypeSameKind(NL_FLOAT64, d) ? NL_OK : NL_EINVAL);
     if (nl_kernReduce[0][d].run == NULL) {      /* a storage type */
-      NL_CHECK_I64(nl_reduceAll(&src.a, 0, &value), ==, NL_EINVAL);
-      NL_CHECK_I64(nl_reduceAxis(&out.a, &src.a, 0, 0, NULL), ==,
+      NL_CHECK_I64(nl_reduceAll(&src.a, 0, NULL, &value), ==, NL_EINVAL);
+      NL_CHECK_I64(nl_reduceAxis(&out.a, &src.a, 0, 0, NULL, NULL), ==,
                    NL_EINVAL);
     }
     nl_arrayRelease(&src.a);
@@ -817,6 +920,7 @@ int main(void) {
   NL_RUN(testStrideZero);
   NL_RUN(testOverlap);
   NL_RUN(testNoAllocation);
+  NL_RUN(testDdof);
   NL_RUN(testErrors);
   printf("test_core_reduce: %lld whole arrays, %lld along an axis\n",
          allCalls, axisCalls);

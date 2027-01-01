@@ -84,6 +84,10 @@
 --                         of the elements
 --   as = "bool"           beside int: every dtype; x is 1 for an element
 --                         that is not 0 (NaN is not), 0 otherwise
+--   about = "mean"        beside real = pairwise: x is the square of the
+--                         distance between the element and the mean of its
+--                         sequence, which the walk computes first; complex
+--                         elements too, whose distance is real
 -- The ldoc blocks stand in src/binding/lnlreduce.c.
 
 -- luacheck: read globals convert conj fill equal isclose
@@ -1262,3 +1266,5 @@ reduce{"max", select = ">"}
 reduce{"all", bool = "a & x"}
 reduce{"any", bool = "a | x"}
 reduce{"count", as = "bool", int = "nl_iadd(a, x)"}
+reduce{"var", about = "mean", real = pairwise}
+reduce{"std", about = "mean", real = pairwise}

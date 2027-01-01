@@ -28,7 +28,7 @@ print(y(":", {1, 4, 2}))                     -- every second column
 -->   50.0  40.0
 ```
 
-> **Status:** under development, version 0.1 is not released yet, and names may still change. Working today: creating, indexing, writing, joining and printing arrays, views and slices, the elementwise functions (arithmetic, rounding, `exp`, `log`, trigonometric and more, real and complex), comparisons and `where`, the reductions `sum`, `prod`, `mean`, `min`, `max`, `all`, `any` and `count`, arrays shared between lanes, and the C API. Still to come: the other reductions such as `std`, sorting, the operators `+ - * /` on arrays, linear algebra, random numbers, statistics, file formats and FFT. [PLAN.md](PLAN.md) shows the state task by task.
+> **Status:** under development, version 0.1 is not released yet, and names may still change. Working today: creating, indexing, writing, joining and printing arrays, views and slices, the elementwise functions (arithmetic, rounding, `exp`, `log`, trigonometric and more, real and complex), comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`, `std`, `min`, `max`, `all`, `any` and `count`, arrays shared between lanes, and the C API. Still to come: the other reductions such as `minloc` and `cumsum`, sorting, the operators `+ - * /` on arrays, linear algebra, random numbers, statistics, file formats and FFT. [PLAN.md](PLAN.md) shows the state task by task.
 
 ## Goals
 

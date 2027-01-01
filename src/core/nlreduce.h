@@ -7,8 +7,8 @@
 
 /*
 ** nlreduce.h - the walk of the reductions: sum, prod, mean (task red-sum),
-** min, max, all, any, count (red-minmax; design section 11, #26, #61, #92,
-** #140, #196, #277, #278)
+** min, max, all, any, count (red-minmax), var, std (red-var; design section
+** 11, #26, #35, #61, #92, #94, #140, #196, #277, #278, #279)
 **
 ** A reduction makes one value of many elements: over the whole array
 ** (nl_reduceAll) or along one axis, one value per place of the other axes
@@ -30,13 +30,18 @@
 ** stride NumPy adds the elements one after the other; numlu is pairwise
 ** there too. A product is computed one element after the other.
 **
+** var and std go over the elements twice: first for the mean, then for the
+** pairwise sum of the squared distances from it, as np.var does; for a
+** complex array these are real. The sum is divided by n - ddof.
+**
 ** min and max give one of the elements: the first in this order that is the
 ** smallest or the largest, so -0.0 and 0.0 are equal, or the first NaN.
 ** all and any may stop at the first element that decides.
 **
 ** Without elements the sum and the count are 0, the product 1, the mean
 ** NaN, all true and any false; min and max have no value
-** (nl_reduceNeedsElement). A sum of only -0.0 is 0.0, as in NumPy.
+** (nl_reduceNeedsElement). var and std are NaN for n <= ddof elements. A
+** sum of only -0.0 is 0.0, as in NumPy.
 */
 
 #ifndef NLREDUCE_H
@@ -49,6 +54,13 @@
 #include "nlarray.h"
 #include "nlstatus.h"
 
+/* What a reduction can be told; NULL in place of it for the defaults */
+typedef struct nl_ReduceOpts {
+  int64_t ddof;                   /* >= 0: var and std divide by n - ddof;
+                                     the default is 1, the other functions
+                                     do not read it */
+} nl_ReduceOpts;
+
 /* 1 if the function fn has no value without elements (min, max), 0
    otherwise and for an unknown function */
 int nl_reduceNeedsElement(int fn);
@@ -56,22 +68,25 @@ int nl_reduceNeedsElement(int fn);
 /* Reduces all elements of a with the function fn (NL_RED_*) into *value,
    which has room and alignment for one element of the dtype
    nl_kernReduce[fn][a->dtype].result. Returns NL_OK, or NL_EINVAL for an
-   unknown function, a dtype it refuses, an array without a buffer and an
-   empty one where the function needs an element.
-   Allocates nothing (borrows a, which the caller holds). */
-int nl_reduceAll(const nl_Array *a, int fn, void *value);
+   unknown function, a dtype it refuses, an array without a buffer, an
+   empty one where the function needs an element, and a negative ddof.
+   Allocates nothing (borrows a, which the caller holds, and opts). */
+int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
+                 void *value);
 
 /* Reduces a along axis (from 0) into out, whose shape is that of a either
    without the axis or with length 1 there, and whose dtype takes the
    result by same_kind; the values are converted to it. out may share
    memory with a: the values then go through a temporary array of the size
    of out. Returns NL_OK; NL_EINVAL for an unknown function or axis, a
-   dtype that is refused, an array without a buffer and a read-only out;
+   dtype that is refused, an array without a buffer, a read-only out and a
+   negative ddof;
    NL_EINVAL also for an axis of length 0 where the function needs an
    element, even if out is empty; NL_ESHAPE for another shape of out;
    NL_ENOMEM without memory for the temporary array, and then nothing is
-   written (borrows out, a and lowMemory, which may be NULL). */
+   written (borrows out, a, opts and lowMemory, which may be NULL). */
 int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
-                  int fn, const nl_LowMemory *lowMemory);
+                  int fn, const nl_ReduceOpts *opts,
+                  const nl_LowMemory *lowMemory);
 
 #endif /* NLREDUCE_H */

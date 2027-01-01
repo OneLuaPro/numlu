@@ -26,6 +26,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "nlcomplex.h"
 
@@ -92,6 +93,16 @@ static inline int64_t nl_imax(int64_t x, int64_t y) {
 }
 
 /* ---- float64 ------------------------------------------------------------- */
+
+/* The positive quiet NaN, as numlu.nan. The macro NAN has the sign bit set
+   with icx on Windows, whose math.h computes it as -(INFINITY * 0), and C
+   code that prints the value shows "-nan" then. */
+static inline double nl_nan(void) {
+  const uint64_t bits = UINT64_C(0x7FF8000000000000);
+  double x;
+  memcpy(&x, &bits, sizeof x);
+  return x;
+}
 
 /* x // y on floats as Lua computes it (NumPy's floor_divide differs:
    1.0 // 0.1 is 10 here and 9 there, design section 9) */

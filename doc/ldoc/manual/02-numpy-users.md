@@ -98,7 +98,9 @@ carried-over code against this list.
 - **`min` and `max` give the first of equal elements**: `-0.0` and `0.0` are
   equal, and the one with the smaller index is the result. NumPy may give
   either.
-- **`var` and `std` divide by N − 1** (`{ddof = 1}`); NumPy divides by N.
+- **`var` and `std` divide by N − 1** (`{ddof = 1}`); NumPy divides by N,
+  which is `{ddof = 0}`. With N − `ddof` at 0 or below the result is always
+  NaN; NumPy gives `inf` for most of these cases.
 - **`cov` and `corrcoef` expect the variables in columns**, as MATLAB does:
   100 measurements of 3 channels are a 100 × 3 array and give a 3 × 3
   result. NumPy expects variables in rows and returns 100 × 100 without an

@@ -508,7 +508,8 @@ def mask_files(out):
 
 
 # ----------------------------------------------------------------------
-# reduce/: sum, prod and mean (task red-sum, reduce_spec.lua)
+# reduce/: sum, prod and mean (task red-sum), var and std (task red-var;
+# reduce_spec.lua)
 
 # around the blocks and splits of the pairwise sum
 REDUCE_LENGTHS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65, 71,
@@ -523,7 +524,8 @@ def reduce_files(out):
     for the first n elements, n from lengths.npy. NumPy computes them from
     1-D arrays, so every one is pairwise. The mean of complex values is
     np.sum with each part divided by n: np.mean multiplies by 1 / n there,
-    which rounds twice."""
+    which rounds twice; var and std of complex values start from this mean.
+    Both have ddof = 1, var0 has NumPy's default 0."""
     d = os.path.join(out, "reduce")
     rng = np.random.Generator(np.random.PCG64(277))
 
@@ -542,15 +544,24 @@ def reduce_files(out):
         return complex(s.real / np.float64(len(a)),
                        s.imag / np.float64(len(a)))
 
+    def var(a, ddof=1):
+        if a.dtype != np.complex128:
+            return np.var(a, ddof=ddof)
+        x = a - mean(a)
+        return np.sum(x.real**2 + x.imag**2) / np.float64(
+            max(len(a) - ddof, 0))
+
     # the product of all ones, so that the one of bool is not always 0
     data["bool"][:9] = True
     save(os.path.join(d, "lengths.npy"), np.array(REDUCE_LENGTHS))
     with np.errstate(all="ignore"), warnings.catch_warnings():
-        warnings.simplefilter("ignore")         # the mean of no elements
+        warnings.simplefilter("ignore")         # too few elements
         for name, a in data.items():
             save(os.path.join(d, name + ".npy"), a)
             for op, fn in (("sum", np.sum), ("prod", np.prod),
-                           ("mean", mean)):
+                           ("mean", mean), ("var", var),
+                           ("var0", lambda x: var(x, 0)),
+                           ("std", lambda x: np.sqrt(var(x)))):
                 save(os.path.join(d, "%s_%s.npy" % (name, op)),
                      np.array([fn(a[:n]) for n in REDUCE_LENGTHS]))
 

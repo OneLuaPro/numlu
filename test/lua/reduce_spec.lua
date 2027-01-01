@@ -4,9 +4,9 @@
 -- See LICENSE for the full text.
 
 -- reduce_spec.lua - the reductions sum, prod and mean (task red-sum), min,
--- max, all, any and count (task red-minmax; API catalog sections 7 and 21,
--- design sections 5, 8 and 11, #24, #26, #61, #72, #92, #94, #138, #140,
--- #196, #222, #277, #278) against NumPy's results in test/data/reduce and
+-- max, all, any and count (task red-minmax), var and std (task red-var; API
+-- catalog sections 7 and 21, design sections 5, 8 and 11, #24, #26, #35,
+-- #61, #72, #92, #94, #138, #140, #196, #222, #277, #278, #279) against NumPy's results in test/data/reduce and
 -- test/data/minmax (gen_reference.py), bit by bit, and against the rules
 -- for axis, {keepdims}, {out}, empty arrays and storage types. The walk in
 -- every layout is checked in test/c/test_core_reduce.c, memory errors and
@@ -24,10 +24,14 @@ local cmplx = numlu.complex.cmplx
 local cmt = numlu.complex
 local sum, prod, mean = numlu.sum, numlu.prod, numlu.mean
 local FUNCS = {sum = sum, prod = prod, mean = mean}
+local var, std = numlu.var, numlu.std
+-- those that compute, so not for storage types
+local COMPUTE = {sum = sum, prod = prod, mean = mean, var = var, std = std}
 local min, max, count = numlu.min, numlu.max, numlu.count
 -- every reduction
 local EVERY = {sum = sum, prod = prod, mean = mean, min = min, max = max,
-               all = numlu.all, any = numlu.any, count = count}
+               all = numlu.all, any = numlu.any, count = count,
+               var = var, std = std}
 local I = {dtype = "int64"}
 local Z = {dtype = "complex128"}
 local KEEP = {keepdims = true}
@@ -38,13 +42,18 @@ local RESULT = {
           complex128 = "complex128"},
    mean = {bool = "float64", int64 = "float64", float64 = "float64",
            complex128 = "complex128"},
+   var = {bool = "float64", int64 = "float64", float64 = "float64",
+          complex128 = "float64"},
 }
 RESULT.prod = RESULT.sum
+RESULT.std = RESULT.var
 -- what the functions give for no elements (NaN is "nan" below)
 local EMPTY = {
    sum = {int64 = 0, float64 = 0.0, complex128 = cmplx(0, 0)},
    prod = {int64 = 1, float64 = 1.0, complex128 = cmplx(1, 0)},
    mean = {float64 = numlu.nan, complex128 = cmplx(numlu.nan, numlu.nan)},
+   var = {float64 = numlu.nan},
+   std = {float64 = numlu.nan},
 }
 local STORAGE = {"int8", "uint8", "int16", "uint16", "int32", "uint32",
                  "float32", "complex64"}
@@ -115,7 +124,7 @@ local function onesFor(name, ...)
    return A
 end
 
-describe("sum, prod and mean", function()
+describe("sum, prod, mean, var and std", function()
    it("are functions and methods, as every reduction", function()
       for name, f in pairs(EVERY) do
          assert.is_function(rawget(numlu, name))
@@ -134,7 +143,7 @@ describe("sum, prod and mean", function()
          V = V({1, 2 * n, 2})
          local R = numlu.zeros(3, n, {dtype = A.dtype})
          R(2, ":"):assign(A)
-         for name, f in pairs(FUNCS) do
+         for name, f in pairs(COMPUTE) do
             local ref = read(kind .. "_" .. name)
             assert.equals(RESULT[name][A.dtype], ref.dtype)
             for k = 1, lengths.n do
@@ -146,6 +155,11 @@ describe("sum, prod and mean", function()
                same(ref[k], f(R(":", {1, m}), 2)[2], what .. ", a row")
                same(ref[k], f(R({2, 2}, {1, m})), what .. ", 1 x n")
             end
+         end
+         local ref = read(kind .. "_var0")      -- NumPy's own default
+         for k = 1, lengths.n do
+            same(ref[k], A({1, lengths[k]}):var({ddof = 0}), "var0 " .. kind)
+            same(ref[k], R(":", {1, lengths[k]}):var(2, {ddof = 0})[2])
          end
       end
    end)
@@ -196,7 +210,7 @@ describe("sum, prod and mean", function()
    end)
 
    it("have the result dtypes of the catalog", function()
-      for name, f in pairs(FUNCS) do
+      for name, f in pairs(COMPUTE) do
          for dtype, want in pairs(RESULT[name]) do
             local A = numlu.ones(2, 3, {dtype = dtype})
             local value = A:sum() and f(A)
@@ -239,7 +253,7 @@ describe("sum, prod and mean", function()
    end)
 
    it("have a value for no elements", function()
-      for name, f in pairs(FUNCS) do
+      for name, f in pairs(COMPUTE) do
          for dtype, result in pairs(RESULT[name]) do
             local D = {dtype = dtype}
             local e = EMPTY[name][result]
@@ -278,6 +292,104 @@ describe("sum, prod and mean", function()
       V:sum(1, {out = B({5, 1, -2}, 2)})
       is("float64", {10}, {0.0, 0.0, 0.0, 0.0, 0.0,
                            46.0, 0.0, 30.0, 0.0, 14.0}, B:ravel())
+   end)
+end)
+
+describe("var and std", function()
+   it("divide by N - 1, or by N - ddof", function()
+      local A = numlu.array{{1, 2, 3}, {5, 2, 8}, {3, 8, 1}}
+      is("float64", {3}, {4.0, 12.0, 13.0}, A:var(1))
+      is("float64", {3}, {1.0, 9.0, 13.0}, A:var(2))
+      is("float64", {3}, {2.0, math.sqrt(12), math.sqrt(13)}, A:std(1))
+      is("float64", {1, 3}, {2.0, math.sqrt(12), math.sqrt(13)},
+         A:std(1, KEEP))
+      local x = A(":", 1)                       -- 1, 5, 3
+      same(4.0, x:var())
+      same(4.0, x:var(1))
+      same(4.0, x:var({ddof = 1}))
+      same(4.0, x:var(1, {ddof = 1.0}))
+      same(8 / 3, x:var({ddof = 0}))
+      same(8.0, x:var(nil, {ddof = 2}))
+      same(math.sqrt(8 / 3), x:std({ddof = 0}))
+      is("float64", {1}, {8.0}, x:var(1, {ddof = 2, keepdims = true}))
+      is("float64", {1, 1}, {A:ravel():std()}, A:std(KEEP))
+      local B = numlu.zeros(3, Z)
+      assert.is_true(rawequal(B, A:var(1, {out = B, ddof = 0})))
+      is("complex128", {3}, {cmplx(8 / 3, 0), cmplx(8, 0),
+                             cmplx(26 / 3, 0)}, B)
+      A:var(1, {out = A(1, ":"), ddof = 0})     -- in the array itself
+      is("float64", {3}, {8 / 3, 8.0, 26 / 3}, A(1, ":"))
+   end)
+
+   it("are NaN for too few elements", function()
+      local nan = numlu.nan
+      for _, f in ipairs{var, std} do
+         for _, dtype in ipairs{"bool", "int64", "float64", "complex128"} do
+            local one = numlu.ones(1, {dtype = dtype})
+            same(nan, f(one))
+            same(0.0, f(one, {ddof = 0}))
+            local A = numlu.ones(2, 3, {dtype = dtype})
+            is("float64", {3}, {0.0, 0.0, 0.0}, f(A, 1))
+            is("float64", {3}, {nan, nan, nan}, f(A, 1, {ddof = 2}))
+            is("float64", {2}, {0.0, 0.0}, f(A, 2, {ddof = 2}))
+         end
+         -- NumPy gives inf here
+         same(nan, f(numlu.array{1, 2}, {ddof = 2}))
+         same(nan, f(numlu.array{1, 2}, {ddof = 3}))
+         same(nan, f(numlu.array{1, 2}, {ddof = math.maxinteger}))
+         same(nan, f(numlu.zeros(0), {ddof = 0}))
+      end
+   end)
+
+   it("are real for complex arrays", function()
+      local z = numlu.array{cmplx(1, 2), cmplx(1, -2), cmplx(4, 0)}
+      same(7.0, z:var())
+      same(math.sqrt(7), z:std(1))
+      -- the distance does not change when the plane is turned
+      same(7.0, z:mul(cmplx(0, 1)):var())
+      same(7.0, z:real():var() + z:imag():var())
+   end)
+
+   it("add int64 and bool in float64", function()
+      local big = numlu.array({math.maxinteger, math.mininteger}, I)
+      same(2.0^127, big:var())
+      same(2.0^126, big:var({ddof = 0}))
+      same(0.25, numlu.array{true, false, true, false}:var({ddof = 0}))
+      -- time stamps in ns: float64 rounds them to multiples of 256
+      local t = numlu.array({1750000000000000001, 1750000000000000002,
+                             1750000000000000003}, I)
+      same(0.0, t:var())
+      same(1.0, t:sub(t[1]):var())
+   end)
+
+   it("follow IEEE for NaN and infinities", function()
+      local nan, inf = numlu.nan, math.huge
+      for _, f in ipairs{var, std} do
+         for _, x in ipairs{nan, inf, -inf} do
+            same(nan, f(numlu.array{1, x, 2}))
+            is("float64", {2}, {nan, 0.0},
+               f(numlu.array{{x, 1}, {3, 1}}, 1))
+            same(nan, f(numlu.array({cmplx(0, x), cmplx(1, 1)}, Z)))
+         end
+         same(inf, f(numlu.array{1e200, -1e200}))       -- overflow
+         same(0.0, f(numlu.array{-0.0, 0.0}))
+      end
+   end)
+
+   it("refuse a wrong ddof", function()
+      local A = numlu.ones(2, 3)
+      for name, f in pairs{var = var, std = std} do
+         local p = "numlu." .. name .. ": "
+         usage(p .. "option 'ddof' must be >= 0, got -1", f, A, {ddof = -1})
+         usage(p .. "option 'ddof' must be an integer, got 1.5",
+               f, A, 1, {ddof = 1.5})
+         usage(p .. "option 'ddof' must be an integer, got string",
+               f, A, 1, {ddof = "1"})
+         usage(p .. "unknown option 'dof' (allowed: keepdims, out, ddof)",
+               f, A, {dof = 0})
+      end
+      usage("numlu.mean: unknown option 'ddof' (allowed: keepdims, out)",
+            mean, A, {ddof = 0})
    end)
 end)
 
@@ -615,8 +727,8 @@ describe("a reduction refuses", function()
       end
    end)
 
-   it("storage types in sum, prod and mean", function()
-      for name, f in pairs(FUNCS) do
+   it("storage types where it computes", function()
+      for name, f in pairs(COMPUTE) do
          for _, dtype in ipairs(STORAGE) do
             local S = numlu.ones(2, 2, {dtype = dtype})
             usage(("numlu.%s: %s is a storage type and does not compute; "

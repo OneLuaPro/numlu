@@ -12,13 +12,13 @@ with the standard Lua 5.5.
 **Status:** numlu is under development; version 0.1 is not released yet, and
 names may still change. Working today: creating, indexing, writing, joining
 and printing arrays, views and slices, the elementwise functions,
-comparisons and `where`, the reductions `sum`, `prod`, `mean`, `min`,
-`max`, `all`, `any` and `count`, arrays shared between lanes, and the C API.
-Still to come: the other reductions such as `std`, sorting, the operators
-`+ - * /` on arrays, linear algebra, random numbers, statistics, file
-formats and FFT. The manual describes numlu as it is designed, so some
-examples use functions that do not exist yet; the reference (the modules in
-the index) lists only what exists today. The file
+comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`,
+`std`, `min`, `max`, `all`, `any` and `count`, arrays shared between lanes,
+and the C API. Still to come: the other reductions such as `minloc` and
+`cumsum`, sorting, the operators `+ - * /` on arrays, linear algebra, random
+numbers, statistics, file formats and FFT. The manual describes numlu as it
+is designed, so some examples use functions that do not exist yet; the
+reference (the modules in the index) lists only what exists today. The file
 [PLAN.md](https://github.com/OneLuaPro/numlu/blob/main/PLAN.md) shows the
 state task by task.
 
