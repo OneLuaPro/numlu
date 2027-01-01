@@ -24,6 +24,7 @@ the tests also write out (in Lua) are noted in the docstrings.
 """
 
 import argparse
+import ctypes
 import filecmp
 import hashlib
 import os
@@ -32,6 +33,7 @@ import tempfile
 
 import numpy as np
 import scipy
+import scipy.special
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIREMENTS = os.path.join(HERE, "requirements.txt")
@@ -298,7 +300,91 @@ def own_files(out):
                  np.clip(a[:, None], lo[None, :], hi[None, :]))
 
 
-GROUPS = [npy_files, create_files, compare_files, arith_files, own_files]
+# ----------------------------------------------------------------------
+# vml/: the functions computed by oneMKL (task math-vml, vml_spec.lua)
+
+# NumPy's float64 results of these functions depend on the processor in
+# the last digit, so the files hold the exact values rounded to float64:
+# computed in the 80-bit long double of x86 and rounded, which can be wrong
+# only where the exact value lies within about 2**-11 of a unit in the
+# last place of the middle between two float64 values. The test then allows
+# one unit in the last place. check_near() compares every file with
+# NumPy's or SciPy's own float64 result.
+VML_VALUES = [
+    0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 1.5, -1.5, 3.0, 8.0, 10.0,
+    -10.0, 100.0, 1000.0, 1024.0, 0.1, -0.3, 0.7, 1 / 3, 7.25, -5.5,
+    np.pi, np.pi / 2, -np.pi / 2, np.pi / 4,
+    1 - 2.0**-53, 1 + 2.0**-52, -1 + 2.0**-53,       # the ends of domains
+    5e-324, -5e-324, 1e-310, 2.0**-1022, 1e-200, 1e-20, -1e-20, 1e-8,
+    1e5, 1e22, -1e22, 1e300, 1.7976931348623157e308,
+    -1.7976931348623157e308,
+    709.78, 709.79, -708.5, -740.0, -745.1, -745.2, 710.4, 710.5,
+    5.9, -5.9, 6.1, 19.0, 22.0, 26.5, 26.6, 27.3,    # tanh, erf, erfc
+    INF, -INF, NAN]
+VML_PAIR = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 3.0, -3.0, 4.0,
+            10.0, 0.1, -0.3, 1 / 3, 2.5, 100.0, -7.25, 1 + 2.0**-52,
+            1023.0, -1074.0, 5e-324, 1e-310, 1e-200, 1e200, -1e200,
+            1.7976931348623157e308, INF, -INF, NAN]
+
+
+def rounded(fn):
+    """fn in long double, rounded to float64."""
+    def f(*args):
+        return fn(*[np.asarray(a, dtype=np.longdouble)
+                    for a in args]).astype(np.float64)
+    return f
+
+
+def libm(name):
+    """A long double function of the C library that NumPy does not have,
+    rounded to float64."""
+    f = getattr(ctypes.CDLL("libm.so.6"), name)
+    f.argtypes = [ctypes.c_longdouble]
+    f.restype = ctypes.c_longdouble
+    return lambda a: np.array([f(float(x)) for x in a])
+
+
+def check_near(name, r, other):
+    """r is another result but for its last digits; zeros and infinities
+    with the same sign (SciPy's erfc is off by up to 1e-13)."""
+    np.testing.assert_allclose(r, other, rtol=2e-13, atol=0,
+                               err_msg=name)
+    ok = ~np.isnan(r)
+    if np.any(np.signbit(r[ok]) != np.signbit(other[ok])):
+        sys.exit("gen_reference.py: %s: a sign differs" % name)
+
+
+def vml_files(out):
+    """The values x.npy (1-D) and per function of one argument its result;
+    pair.npy (1-D), and pow, hypot and atan2 of every value a (row) with
+    every value b (column)."""
+    if np.finfo(np.longdouble).nmant != 63:
+        sys.exit("gen_reference.py: needs the 80-bit long double of x86")
+    d = os.path.join(out, "vml")
+    x, p = np.array(VML_VALUES), np.array(VML_PAIR)
+    save(os.path.join(d, "x.npy"), x)
+    save(os.path.join(d, "pair.npy"), p)
+    ops = [("exp", np.exp), ("log", np.log), ("log10", np.log10),
+           ("log2", np.log2), ("sin", np.sin), ("cos", np.cos),
+           ("tan", np.tan), ("asin", np.arcsin), ("acos", np.arccos),
+           ("atan", np.arctan), ("sinh", np.sinh), ("cosh", np.cosh),
+           ("tanh", np.tanh), ("asinh", np.arcsinh), ("acosh", np.arccosh),
+           ("atanh", np.arctanh)]
+    with np.errstate(all="ignore"):
+        results = [(n, rounded(fn)(x), fn(x)) for n, fn in ops]
+        results += [("erf", libm("erfl")(x), scipy.special.erf(x)),
+                    ("erfc", libm("erfcl")(x), scipy.special.erfc(x))]
+        a, b = p[:, None], p[None, :]
+        results += [(n, rounded(fn)(a, b), fn(a, b))
+                    for n, fn in (("pow", np.power), ("hypot", np.hypot),
+                                  ("atan2", np.arctan2))]
+    for name, r, other in results:
+        check_near(name, r, other)
+        save(os.path.join(d, name + ".npy"), r)
+
+
+GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
+          vml_files]
 
 
 # ----------------------------------------------------------------------

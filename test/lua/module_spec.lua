@@ -93,18 +93,19 @@ describe("require 'numlu'", function()
          fields[#fields + 1] = tostring(k)
       end
       table.sort(fields)
-      assert.equals("_BACKEND _VERSION __array_mt abs add "
-                       .. "adjoint allclose angle array astype blas "
-                       .. "ceil clip complex concat conj copy diag "
-                       .. "diagonal div equal expand eye features fft "
-                       .. "flip floor floordiv full gcoptions imag io "
-                       .. "isarray isclose iscontiguous isfortran "
-                       .. "lapack linalg linspace maximum memstats "
+      assert.equals("_BACKEND _VERSION __array_mt abs acos acosh add "
+                       .. "adjoint allclose angle array asin asinh astype "
+                       .. "atan atan2 atanh blas ceil clip complex concat "
+                       .. "conj copy cos cosh diag diagonal div equal erf "
+                       .. "erfc exp expand eye features fft flip floor "
+                       .. "floordiv full gcoptions hypot imag io isarray "
+                       .. "isclose iscontiguous isfortran lapack linalg "
+                       .. "linspace log log10 log2 maximum memstats "
                        .. "minimum mod mul nan neg ones permute pow "
                        .. "printoptions random ravel readonly real "
-                       .. "reshape rint round seq sign signal split "
-                       .. "sqrt squeeze stack stats sub totable "
-                       .. "transpose tril triu trunc zeros",
+                       .. "reshape rint round seq sign signal sin sinh "
+                       .. "split sqrt squeeze stack stats sub tan tanh "
+                       .. "totable transpose tril triu trunc zeros",
                     table.concat(fields, " "))
    end)
 end)
@@ -212,6 +213,12 @@ describe("the strict module tables (section 8, #25, #97, #159, #246)",
              "; did you mean numlu._VERSION?")
       raises(function() return numlu.complx end,
              "numlu.complx does not exist; did you mean numlu.complex?")
+      -- NumPy's older names of the inverse functions need no fixed hint
+      raises(function() return numlu.arcsin end, "; did you mean numlu.asin?")
+      raises(function() return numlu.arctan2 end,
+             "; did you mean numlu.atan2?")
+      raises(function() return numlu.arccosh end,
+             "; did you mean numlu.acosh?")
    end)
 
    it("never propose internal names or names of two bytes", function()

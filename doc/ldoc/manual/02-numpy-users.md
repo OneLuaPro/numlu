@@ -62,6 +62,11 @@ carried-over code against this list.
   `np.clip(a, None, 5)` is `A:minimum(5)`. Two numbers `lo > hi` are an
   error, where NumPy sets every element to `hi`; between arrays `hi` wins as
   in NumPy.
+- **Outside of the domain there is no warning**: `log` of a negative number
+  and `asin(2)` give NaN, `log(0)` gives `-inf`, as in NumPy, but silently.
+- **The last digit of `exp`, `sin` and the like can differ** from NumPy,
+  which has its own code for some of these functions. Compare with
+  `allclose`.
 - **`^` on int64 gives float64**, as Lua's `^` does; NumPy keeps int64.
 - **`bool + bool` gives int64** (NumPy: logical or). `diff` on a bool array
   gives int64 (NumPy: XOR, bool), and so do `minimum`, `maximum` and `clip`
@@ -239,6 +244,20 @@ matrices</td>
 <tr><td><code>np.linalg.matrix_rank</code></td><td><code>numlu.linalg.rank</code></td></tr>
 <tr><td><code>np.trapezoid</code></td>
 <td><code>numlu.trapz</code> (MATLAB's name)</td></tr>
+<tr><td><code>np.arcsin</code>, <code>np.arccos</code>,
+<code>np.arctan</code>, <code>np.arctan2(y, x)</code></td>
+<td><code>numlu.asin</code>, <code>numlu.acos</code>,
+<code>numlu.atan</code>, <code>numlu.atan2(Y, X)</code> (as in Fortran)</td></tr>
+<tr><td><code>np.arcsinh</code>, <code>np.arccosh</code>,
+<code>np.arctanh</code></td>
+<td><code>numlu.asinh</code>, <code>numlu.acosh</code>,
+<code>numlu.atanh</code></td></tr>
+<tr><td><code>np.power</code></td><td><code>numlu.pow</code></td></tr>
+<tr><td><code>np.deg2rad(a)</code>, <code>np.rad2deg(a)</code></td>
+<td><code>A:mul(math.pi / 180)</code>,
+<code>A:mul(180 / math.pi)</code></td></tr>
+<tr><td><code>scipy.special.erf</code>, <code>erfc</code></td>
+<td><code>numlu.erf</code>, <code>numlu.erfc</code></td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>

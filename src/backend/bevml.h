@@ -8,7 +8,7 @@
 /*
 ** bevml.h - the tables of the elementwise functions computed by VML (task
 ** gen-math; design sections 9, 10 and 14, #165, #200, #202, #228, #232,
-** #270)
+** #270, #274)
 **
 ** tools/gen_kernels.lua writes the block functions from tools/kernels.lua
 ** into the build directory (nlgen_vml.c, part of numlu::backend). This
@@ -49,8 +49,16 @@ extern const nl_IterBlockFn
    array as exponent, also of one element, goes through be_vmlBinary: for
    real values the two differ in the last digit, so the form of the call
    decides, never the layout (#200). The caller takes the exponents 2 and
-   0.5 out before (NL_UN_SQUARE, NL_UN_SQRT). */
+   0.5 out before (NL_UN_SQUARE, NL_UN_SQRT), and for a float64 result the
+   ones that be_vmlPowxAvoid names. */
 extern const nl_IterBlockFn be_vmlPowx[NL_NDTYPES][NL_NDTYPES];
+
+/* 1 if the real exponent e must go through be_vmlScalar instead, like an
+   exponent array: for -0.5 and 1.5 vmdPowx computes with a square root and
+   gives NaN for -Inf (right: 0 and Inf) and for -0.5 -Inf for -0.0 (right:
+   Inf); vmdPow and vmzPowx are right (known defect M6, design section 15,
+   #274) */
+int be_vmlPowxAvoid(double e);
 
 /* The number of block functions in the tables, as the generator counted
    them */

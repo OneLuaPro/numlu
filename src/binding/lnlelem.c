@@ -11,8 +11,10 @@
 ** function; task math-promote), and the functions add, sub, mul, div,
 ** floordiv, mod, pow, neg, abs and sqrt (task math-arith), floor, ceil,
 ** round, rint, trunc, sign, conj, angle, minimum, maximum and clip (task
-** math-own; design sections 7 and 9, #20, #32, #61, #93, #151, #165, #200,
-** #264, #270, #271, #272, #273)
+** math-own), exp, log, log10, log2, the trigonometric and hyperbolic
+** functions with their inverses, atan2, hypot, erf and erfc (task math-vml;
+** design sections 7 and 9, #20, #32, #61, #68, #93, #151, #165, #200, #264,
+** #270, #271, #272, #273, #274)
 **
 ** Their ldoc blocks are the fields doc of tools/kernels.lua, which the
 ** generator writes to nlgen_doc.c in the build directory.
@@ -405,7 +407,9 @@ int lnl_elemBinary(lua_State *L, const char *fname, int fn) {
       scalarRun.value[1 - at] = NULL;
       w.run = nl_kernScalar;
       w.ctx = &scalarRun;
-    } else if (fn == NL_BIN_POW && valueAt == 2) {
+    } else if (fn == NL_BIN_POW && valueAt == 2
+               && !(result == NL_FLOAT64
+                    && be_vmlPowxAvoid((double)lua_tonumber(L, 2)))) {
       /* a scalar exponent has functions of its own, for float64 and
          complex128 (bevml.h, #200) */
       dtype[1] = result;
@@ -595,6 +599,14 @@ static int l_abs(lua_State *L) {
   return lnl_elemUnary(L, "numlu.abs", NL_UN_ABS, "math.abs(x)");
 }
 
+static int l_acos(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.acos", NL_UN_ACOS, "math.acos(x)");
+}
+
+static int l_acosh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.acosh", NL_UN_ACOSH, NULL);
+}
+
 static int l_add(lua_State *L) {
   return lnl_elemBinary(L, "numlu.add", NL_BIN_ADD);
 }
@@ -603,12 +615,52 @@ static int l_angle(lua_State *L) {
   return lnl_elemUnary(L, "numlu.angle", NL_UN_ANGLE, NULL);
 }
 
+static int l_asin(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.asin", NL_UN_ASIN, "math.asin(x)");
+}
+
+static int l_asinh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.asinh", NL_UN_ASINH, NULL);
+}
+
+static int l_atan(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.atan", NL_UN_ATAN, "math.atan(x)");
+}
+
+static int l_atan2(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.atan2", NL_BIN_ATAN2);
+}
+
+static int l_atanh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.atanh", NL_UN_ATANH, NULL);
+}
+
 static int l_ceil(lua_State *L) {
   return lnl_elemUnary(L, "numlu.ceil", NL_UN_CEIL, "math.ceil(x)");
 }
 
+static int l_cos(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.cos", NL_UN_COS, "math.cos(x)");
+}
+
+static int l_cosh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.cosh", NL_UN_COSH, NULL);
+}
+
 static int l_div(lua_State *L) {
   return lnl_elemBinary(L, "numlu.div", NL_BIN_DIV);
+}
+
+static int l_erf(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.erf", NL_UN_ERF, NULL);
+}
+
+static int l_erfc(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.erfc", NL_UN_ERFC, NULL);
+}
+
+static int l_exp(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.exp", NL_UN_EXP, "math.exp(x)");
 }
 
 /* not l_floor: that is a macro of luaconf.h */
@@ -618,6 +670,22 @@ static int l_floorFn(lua_State *L) {
 
 static int l_floordiv(lua_State *L) {
   return lnl_elemBinary(L, "numlu.floordiv", NL_BIN_FLOORDIV);
+}
+
+static int l_hypot(lua_State *L) {
+  return lnl_elemBinary(L, "numlu.hypot", NL_BIN_HYPOT);
+}
+
+static int l_log(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.log", NL_UN_LOG, "math.log(x)");
+}
+
+static int l_log10(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.log10", NL_UN_LOG10, "math.log(x, 10)");
+}
+
+static int l_log2(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.log2", NL_UN_LOG2, "math.log(x, 2)");
 }
 
 static int l_maximum(lua_State *L) {
@@ -656,6 +724,14 @@ static int l_sign(lua_State *L) {
   return lnl_elemUnary(L, "numlu.sign", NL_UN_SIGN, NULL);
 }
 
+static int l_sin(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.sin", NL_UN_SIN, "math.sin(x)");
+}
+
+static int l_sinh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.sinh", NL_UN_SINH, NULL);
+}
+
 static int l_sqrt(lua_State *L) {
   return lnl_elemUnary(L, "numlu.sqrt", NL_UN_SQRT, "math.sqrt(x)");
 }
@@ -664,20 +740,44 @@ static int l_sub(lua_State *L) {
   return lnl_elemBinary(L, "numlu.sub", NL_BIN_SUB);
 }
 
+static int l_tan(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.tan", NL_UN_TAN, "math.tan(x)");
+}
+
+static int l_tanh(lua_State *L) {
+  return lnl_elemUnary(L, "numlu.tanh", NL_UN_TANH, NULL);
+}
+
 static int l_trunc(lua_State *L) {
   return lnl_elemUnary(L, "numlu.trunc", NL_UN_TRUNC, NULL);
 }
 
 const luaL_Reg lnl_elemFuncs[] = {
   {"abs", l_abs},
+  {"acos", l_acos},
+  {"acosh", l_acosh},
   {"add", l_add},
   {"angle", l_angle},
+  {"asin", l_asin},
+  {"asinh", l_asinh},
+  {"atan", l_atan},
+  {"atan2", l_atan2},
+  {"atanh", l_atanh},
   {"ceil", l_ceil},
   {"clip", l_clip},
   {"conj", l_conj},
+  {"cos", l_cos},
+  {"cosh", l_cosh},
   {"div", l_div},
+  {"erf", l_erf},
+  {"erfc", l_erfc},
+  {"exp", l_exp},
   {"floor", l_floorFn},
   {"floordiv", l_floordiv},
+  {"hypot", l_hypot},
+  {"log", l_log},
+  {"log10", l_log10},
+  {"log2", l_log2},
   {"maximum", l_maximum},
   {"minimum", l_minimum},
   {"mod", l_mod},
@@ -687,8 +787,12 @@ const luaL_Reg lnl_elemFuncs[] = {
   {"rint", l_rint},
   {"round", l_round},
   {"sign", l_sign},
+  {"sin", l_sin},
+  {"sinh", l_sinh},
   {"sqrt", l_sqrt},
   {"sub", l_sub},
+  {"tan", l_tan},
+  {"tanh", l_tanh},
   {"trunc", l_trunc},
   {NULL, NULL}
 };

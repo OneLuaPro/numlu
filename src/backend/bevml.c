@@ -55,6 +55,10 @@ void be_vmlMixed(nl_IterBlockFn block, int a, int b, int rep, int64_t n,
   }
 }
 
+int be_vmlPowxAvoid(double e) {
+  return e == -0.5 || e == 1.5;
+}
+
 void be_vmlScalar(void *ctx, int64_t n, char *const p[]) {
   const be_ScalarCtx *c = (const be_ScalarCtx *)ctx;
   nl_Complex buf[NL_ITER_BUFFER];       /* aligned for every dtype */

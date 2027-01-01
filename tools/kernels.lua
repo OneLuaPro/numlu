@@ -137,27 +137,333 @@ local A = numlu.array{-4}
 print(A:astype("complex128"):sqrt()[1])            --> 2.0i
 ]]}
 
-unary{"exp", real = vml("Exp"), complex = vml("Exp")}
-unary{"log", real = vml("Ln"), complex = vml("Ln")}
-unary{"log10", real = vml("Log10"), complex = vml("Log10")}
+unary{"exp", real = vml("Exp"), complex = vml("Exp"),
+      doc = [[
+The exponential function, e to the power of every element.
+From about 709.78 on the result is `inf`, below about -745.13 it is 0. For
+powers of another base take `numlu.pow(2, A)`. A complex array gives the
+complex exponential.
+Also available as method `A:exp()`.
+NumPy: `np.exp(a)` (a warning for a result beyond the range) · Fortran:
+`exp(A)`
+@function exp
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.exp(x)`) and a storage type
+@usage local A = numlu.array{0, 1, 710}
+print(A:exp()[1], A:exp()[3])          --> 1.0  inf
+local t = numlu.linspace(0, 1, 5)
+local decay = t:div(-0.2):exp()        -- exp(-t / 0.2)
+]]}
+unary{"log", real = vml("Ln"), complex = vml("Ln"),
+      doc = [[
+The natural logarithm of every element.
+0 gives `-inf` and a negative element NaN, no error and no complex number;
+for the complex logarithm of a real array convert it first:
+`A:astype("complex128"):log()`. A complex array gives the principal value,
+with an imaginary part from -pi to pi. `log2` and `log10` have the bases 2
+and 10; for another base `b` take `A:log():div(math.log(b))`.
+Also available as method `A:log()`.
+NumPy: `np.log(a)` (a warning for 0 and negative elements) · Fortran:
+`log(A)`
+@function log
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.log(x)`), a storage type and a
+base as second argument
+@usage local A = numlu.array{1, 0, -1}
+print(A:log()[1], A:log()[2])          --> 0.0  -inf
+print(A:log()[3] == A:log()[3])        --> false (NaN)
+]]}
+unary{"log10", real = vml("Log10"), complex = vml("Log10"),
+      doc = [[
+The logarithm to the base 10 of every element.
+Whole powers of 10 give whole numbers: 1000 gives 3. 0 gives `-inf` and a
+negative element NaN, as in `log`. A complex array gives the principal
+value.
+Also available as method `A:log10()`.
+NumPy: `np.log10(a)` (a warning for 0 and negative elements) · Fortran:
+`log10(A)`
+@function log10
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.log(x, 10)`) and a storage type
+@usage local A = numlu.array{1000, 0.5}
+print(A:log10()[1])                    --> 3.0
+local dB = A:log10():mul(20)           -- a ratio of amplitudes in decibels
+]]}
 -- VML has no complex log2; as NumPy: both parts of ln times log2(e)
 unary{"log2", real = vml("Log2"),
-      complex = vml("Ln", {scale = "NL_LOG2E"})}
+      complex = vml("Ln", {scale = "NL_LOG2E"}),
+      doc = [[
+The logarithm to the base 2 of every element.
+Whole powers of 2 give whole numbers: 8 gives 3. 0 gives `-inf` and a
+negative element NaN, as in `log`. A complex array gives the principal
+value.
+Also available as method `A:log2()`.
+NumPy: `np.log2(a)` (a warning for 0 and negative elements) · Fortran: –
+(`log(A) / log(2.0)`; MATLAB `log2(A)`)
+@function log2
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.log(x, 2)`) and a storage type
+@usage local A = numlu.array{8, 0.25}
+print(A:log2()[1], A:log2()[2])        --> 3.0  -2.0
+]]}
 
-unary{"sin", real = vml("Sin"), complex = vml("Sin")}
-unary{"cos", real = vml("Cos"), complex = vml("Cos")}
-unary{"tan", real = vml("Tan"), complex = vml("Tan")}
-unary{"asin", real = vml("Asin"), complex = vml("Asin")}
-unary{"acos", real = vml("Acos"), complex = vml("Acos")}
-unary{"atan", real = vml("Atan"), complex = vml("Atan")}
-unary{"sinh", real = vml("Sinh"), complex = vml("Sinh")}
-unary{"cosh", real = vml("Cosh"), complex = vml("Cosh")}
-unary{"tanh", real = vml("Tanh"), complex = vml("Tanh")}
-unary{"asinh", real = vml("Asinh"), complex = vml("Asinh")}
-unary{"acosh", real = vml("Acosh"), complex = vml("Acosh")}
-unary{"atanh", real = vml("Atanh"), complex = vml("Atanh")}
-unary{"erf", real = vml("Erf")}
-unary{"erfc", real = vml("Erfc")}
+unary{"sin", real = vml("Sin"), complex = vml("Sin"),
+      doc = [[
+The sine of every element, an angle in radians.
+For degrees take `A:mul(math.pi / 180):sin()`. An infinite element gives NaN.
+The result for `math.pi` is `1.2246467991473532e-16`, not 0, as in Lua:
+`math.pi` is not exactly pi.
+A complex array gives the complex sine.
+Also available as method `A:sin()`.
+NumPy: `np.sin(a)` · Fortran: `sin(A)` (degrees: `sind(A)`)
+@function sin
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.sin(x)`) and a storage type
+@usage local t = numlu.linspace(0, 1, 1001)
+local s = t:mul(2 * math.pi * 50):sin()    -- 50 Hz, one second
+print(numlu.array{math.pi / 2}:sin()[1])   --> 1.0
+]]}
+unary{"cos", real = vml("Cos"), complex = vml("Cos"),
+      doc = [[
+The cosine of every element, an angle in radians.
+For degrees take `A:mul(math.pi / 180):cos()`. An infinite element gives NaN.
+A complex array gives the complex cosine.
+Also available as method `A:cos()`.
+NumPy: `np.cos(a)` · Fortran: `cos(A)` (degrees: `cosd(A)`)
+@function cos
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.cos(x)`) and a storage type
+@usage local deg = numlu.array{0, 180}
+local C = deg:mul(math.pi / 180):cos()
+print(C[1], C[2])                      --> 1.0  -1.0
+]]}
+unary{"tan", real = vml("Tan"), complex = vml("Tan"),
+      doc = [[
+The tangent of every element, an angle in radians.
+For degrees take `A:mul(math.pi / 180):tan()`. An infinite element gives NaN.
+A complex array gives the complex tangent.
+Also available as method `A:tan()`.
+NumPy: `np.tan(a)` · Fortran: `tan(A)` (degrees: `tand(A)`)
+@function tan
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.tan(x)`) and a storage type
+@usage local A = numlu.array{0, 0.5}
+print(A:tan()[1])                      --> 0.0
+print(A:tan():atan()[2])               --> 0.5
+]]}
+unary{"asin", real = vml("Asin"), complex = vml("Asin"),
+      doc = [[
+The arcsine of every element: the angle in radians, from -pi/2 to pi/2.
+An element outside of -1 to 1 gives NaN, no error and no complex number.
+Where only rounding errors lead beyond the range, take
+`A:clip(-1, 1):asin()`. A complex array gives the principal value.
+Also available as method `A:asin()`.
+NumPy: `np.arcsin(a)`, `np.asin(a)` (a warning outside of -1 to 1) ·
+Fortran: `asin(A)`
+@function asin
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.asin(x)`) and a storage type
+@usage local A = numlu.array{1, 2}
+print(A:asin()[1] == math.pi / 2)      --> true
+print(A:asin()[2] == A:asin()[2])      --> false (NaN)
+]]}
+unary{"acos", real = vml("Acos"), complex = vml("Acos"),
+      doc = [[
+The arccosine of every element: the angle in radians, from 0 to pi.
+An element outside of -1 to 1 gives NaN, no error and no complex number.
+Where only rounding errors lead beyond the range, as in the angle between
+two unit vectors, take `A:clip(-1, 1):acos()`. A complex array gives the
+principal value.
+Also available as method `A:acos()`.
+NumPy: `np.arccos(a)`, `np.acos(a)` (a warning outside of -1 to 1) ·
+Fortran: `acos(A)`
+@function acos
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.acos(x)`) and a storage type
+@usage local A = numlu.array{-1, 1}
+print(A:acos()[1] == math.pi, A:acos()[2]) --> true  0.0
+]]}
+unary{"atan", real = vml("Atan"), complex = vml("Atan"),
+      doc = [[
+The arctangent of every element: the angle in radians, from -pi/2 to pi/2.
+It takes one array: what Lua writes as `math.atan(y, x)` is
+`numlu.atan2(Y, X)`. A complex array gives the principal value.
+Also available as method `A:atan()`.
+NumPy: `np.arctan(a)`, `np.atan(a)` · Fortran: `atan(A)`
+@function atan
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number (use `math.atan(x)`), a storage type and a
+second array or number
+@usage local A = numlu.array{1, math.huge}
+print(A:atan()[1] == math.pi / 4)      --> true
+print(A:atan()[2] == math.pi / 2)      --> true
+]]}
+unary{"sinh", real = vml("Sinh"), complex = vml("Sinh"),
+      doc = [[
+The hyperbolic sine of every element, `(exp(x) - exp(-x)) / 2`.
+It keeps its digits near 0, where this formula loses them. Beyond about
+710.48 the result is infinite. A complex array gives the complex function.
+Also available as method `A:sinh()`.
+NumPy: `np.sinh(a)` · Fortran: `sinh(A)`
+@function sinh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{0, 1e-9}
+print(A:sinh()[1], A:sinh()[2])        --> 0.0  1e-09
+]]}
+unary{"cosh", real = vml("Cosh"), complex = vml("Cosh"),
+      doc = [[
+The hyperbolic cosine of every element, `(exp(x) + exp(-x)) / 2`.
+Beyond about 710.48 on either side the result is `inf`. A complex array
+gives the complex function.
+Also available as method `A:cosh()`.
+NumPy: `np.cosh(a)` · Fortran: `cosh(A)`
+@function cosh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{0, -1000}
+print(A:cosh()[1], A:cosh()[2])        --> 1.0  inf
+]]}
+unary{"tanh", real = vml("Tanh"), complex = vml("Tanh"),
+      doc = [[
+The hyperbolic tangent of every element, from -1 to 1.
+Beyond about 19 on either side it is -1 or 1 in float64. A complex array
+gives the complex function.
+Also available as method `A:tanh()`.
+NumPy: `np.tanh(a)` · Fortran: `tanh(A)`
+@function tanh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{0, 1000}
+print(A:tanh()[1], A:tanh()[2])        --> 0.0  1.0
+]]}
+unary{"asinh", real = vml("Asinh"), complex = vml("Asinh"),
+      doc = [[
+The inverse hyperbolic sine of every element.
+It is defined for every number. A complex array gives the principal value.
+Also available as method `A:asinh()`.
+NumPy: `np.arcsinh(a)`, `np.asinh(a)` · Fortran: `asinh(A)`
+@function asinh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{0, 1e-9}
+print(A:asinh()[1], A:asinh()[2])      --> 0.0  1e-09
+]]}
+unary{"acosh", real = vml("Acosh"), complex = vml("Acosh"),
+      doc = [[
+The inverse hyperbolic cosine of every element, a number from 0 on.
+An element below 1 gives NaN, no error and no complex number. A complex
+array gives the principal value.
+Also available as method `A:acosh()`.
+NumPy: `np.arccosh(a)`, `np.acosh(a)` (a warning below 1) · Fortran:
+`acosh(A)`
+@function acosh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{1, 0.5}
+print(A:acosh()[1])                    --> 0.0
+print(A:acosh()[2] == A:acosh()[2])    --> false (NaN)
+]]}
+unary{"atanh", real = vml("Atanh"), complex = vml("Atanh"),
+      doc = [[
+The inverse hyperbolic tangent of every element.
+-1 and 1 give `-inf` and `inf`; an element outside gives NaN, no error and
+no complex number. A complex array gives the principal value.
+Also available as method `A:atanh()`.
+NumPy: `np.arctanh(a)`, `np.atanh(a)` (a warning from -1 and 1 on) ·
+Fortran: `atanh(A)`
+@function atanh
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number and a storage type
+@usage local A = numlu.array{0, 1, -1}
+print(A:atanh()[1], A:atanh()[2], A:atanh()[3]) --> 0.0  inf  -inf
+]]}
+unary{"erf", real = vml("Erf"),
+      doc = [[
+The error function of every element, from -1 to 1.
+It is `2 / sqrt(pi)` times the integral of `exp(-t * t)` from 0 to the
+element. A normally distributed value lies within `z` standard deviations
+of its mean with the probability `erf(z / sqrt(2))`. For the small rest
+beside 1 take `erfc`.
+Also available as method `A:erf()`.
+NumPy: – (SciPy: `scipy.special.erf(a)`) · Fortran: `erf(A)`
+@function erf
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number, a storage type and a complex array
+@usage local z = numlu.array{1, 2, 3}
+local p = z:div(math.sqrt(2)):erf()
+print(("%.4f %.4f %.4f"):format(p[1], p[2], p[3])) --> 0.6827 0.9545 0.9973
+]]}
+unary{"erfc", real = vml("Erfc"),
+      doc = [[
+The complementary error function of every element, `1 - erf(x)`.
+For large elements it keeps the digits that the subtraction from 1 loses:
+from about 6 on `erf` is 1 in float64, while `erfc` gives values down to an
+element of about 27.2.
+Also available as method `A:erfc()`.
+NumPy: – (SciPy: `scipy.special.erfc(a)`) · Fortran: `erfc(A)`
+@function erfc
+@param A an array (`numlu.array`)
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for a Lua number, a storage type and a complex array
+@usage local A = numlu.array{0, 10}
+print(A:erfc()[1])                          --> 1.0
+print(("%.4e"):format(A:erfc()[2]))         --> 2.0885e-45
+print(1 - A:erf()[2])                       --> 0.0
+]]}
 
 unary{"floor", int = "x", real = "floor(x)",
       doc = [[
@@ -493,8 +799,48 @@ print(A:pow(2)[3])                       --> 9.0
 print(A:pow(0.5)[2] == math.sqrt(2))     --> true
 print(numlu.pow(2, A)[3])                --> 8.0
 ]]}
-binary{"hypot", real = vml("Hypot")}
-binary{"atan2", real = vml("Atan2")}
+binary{"hypot", real = vml("Hypot"),
+       doc = [[
+The length of the hypotenuse, `sqrt(a * a + b * b)`, element by element.
+The squares cannot overflow or vanish in between: `1e200` and `1e200` give
+a finite result. Where one of the two is infinite, the result is `inf`, also
+beside NaN, as in C.
+Also available as method `A:hypot(B)`.
+NumPy: `np.hypot(a, b)` · Fortran: `hypot(A, B)`
+@function hypot
+@param A an array (`numlu.array`) or a Lua number
+@param B likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type and a
+complex array or value
+@usage local A = numlu.array{3, 5}
+print(A:hypot(numlu.array{4, 12})[2])  --> 13.0
+print(A:hypot(4)[1])                   --> 5.0
+]]}
+binary{"atan2", real = vml("Atan2"),
+       doc = [[
+The angle of the point `(x, y)` in the plane, in radians from -pi to pi.
+`Y` stands first, as in Lua's `math.atan(y, x)`. The signs of both decide on
+the quadrant, also the sign of a zero: `y = 0.0` with a negative `x` gives
+pi, `y = -0.0` gives -pi. Two zeros are no error. The angle of complex
+elements is `angle`.
+Also available as method `Y:atan2(X)`.
+NumPy: `np.arctan2(y, x)`, `np.atan2(y, x)` · Fortran: `atan2(Y, X)`
+@function atan2
+@param Y an array (`numlu.array`) or a Lua number
+@param X likewise; at least one of the two is an array
+@tparam[opt] table opts `out`: an array of the shape of the result that
+takes it and is returned
+@return a new array (`numlu.array`), or that of `out`
+@raise an `error()` for shapes that cannot be broadcast, a storage type and a
+complex array or value
+@usage local Y = numlu.array{1, -1}
+local X = numlu.array{-1, 0}
+local phi = numlu.atan2(Y, X):mul(180 / math.pi)
+print(phi[1], phi[2])                  --> 135.0  -90.0
+]]}
 binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)",
        doc = [[
 The smaller of two elements.

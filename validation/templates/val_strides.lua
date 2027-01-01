@@ -112,7 +112,7 @@ for _, c in ipairs(cases) do
    group("large " .. c)
 end
 
-print("-- the VML I variants alone at their limits, one process per call")
+print("-- VML calls that numlu avoids, one process per call")
 for _, p in ipairs(probes) do
    local name, want = p[1], p[2]
    -- quoted: cmd.exe would take the ^ in the names as its escape

@@ -8,7 +8,7 @@
 /*
 ** test_backend_vml.c - the generated VML block functions of the
 ** elementwise functions (gen-math; design sections 9, 10 and 14, #165,
-** #200, #202, #228, #232, #270)
+** #200, #202, #228, #232, #270, #274)
 **
 ** Together with nlkernel.h the tables answer every pair of dtypes that
 ** section 21 of the API catalog allows, each exactly once: an own kernel
@@ -20,7 +20,8 @@
 ** against values of NumPy 2.5. Through the iterator the results do not
 ** depend on the layout: transposed, reversed, stretched, one element per
 ** call. A Lua scalar as base or exponent gives what a full array gives
-** (be_vmlScalar), a scalar exponent of pow what vmdPowx gives.
+** (be_vmlScalar), a scalar exponent of pow what vmdPowx gives, whose
+** special values are those of vmdPow but for two exponents.
 */
 
 #include "nlport.h"
@@ -486,6 +487,37 @@ static void testScalar(void) {
         }
 }
 
+/* The special values of vmdPowx are those of vmdPow for every exponent but
+   the ones that be_vmlPowxAvoid names, and 0.5, which the caller computes
+   as sqrt (known defect M6); so a new oneMKL that takes a square root for
+   further exponents is noticed */
+static void testPowxSpecial(void) {
+  static const double X[] = {0.0, -0.0, INFINITY, -INFINITY, NAN, 1.0, -1.0,
+                             4.0, -4.0, 5e-324, 1e300, -1e300};
+  enum { NX = sizeof X / sizeof X[0] };
+  double e, r[NX], w[NX], y[NX];
+  int k, d, i;
+  NL_CHECK(be_vmlPowxAvoid(-0.5) && be_vmlPowxAvoid(1.5));
+  NL_CHECK(!be_vmlPowxAvoid(-1.5) && !be_vmlPowxAvoid(3.0)
+           && !be_vmlPowxAvoid(NAN));
+  for (d = 12; d >= 10; d -= 2)
+    for (k = -300; k <= 300; k++) {
+      e = (double)k / d;
+      if (e == 0.5 || be_vmlPowxAvoid(e))
+        continue;
+      for (i = 0; i < NX; i++)
+        y[i] = e;
+      vmdPowx(NX, X, e, r, BE_VML_MODE);
+      vmdPow(NX, X, y, w, BE_VML_MODE);
+      for (i = 0; i < NX; i++)
+        NL_CHECK_MSG(sameElement(F8, CP(&r[i]), CP(&w[i]))
+                     || (isfinite(w[i]) && w[i] != 0
+                         && ulps(r[i], w[i]) <= 2),
+                     "%g ^ %.17g: vmdPowx %g, vmdPow %g", X[i], e, r[i],
+                     w[i]);
+    }
+}
+
 /* ---- Through the iterator -------------------------------------------------
 ** 41 x 61 elements: the result column-major, transposed or reversed, the
 ** inputs as they are, transposed, with gaps, or stretched along an axis */
@@ -592,6 +624,7 @@ int main(void) {
   NL_RUN(testReal);
   NL_RUN(testComplex);
   NL_RUN(testScalar);
+  NL_RUN(testPowxSpecial);
   NL_RUN(testLayouts);
   return nlt_finish();
 }

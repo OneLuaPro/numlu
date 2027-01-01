@@ -1626,10 +1626,34 @@ static const vmlProbe PROBES[] = {
   {NULL, 0, 0, 0, 0, 0}
 };
 
+/* vmdPowx with an exponent for which it takes a square root: (-Inf) ^ e is
+   NaN, vmdPow and the C library give 0 and Inf (design section 15, M6;
+   numlu calls vmdPow for them, #274). Expected to be wrong. */
+typedef struct {
+  const char *name;
+  double e;
+} powxProbe;
+
+static const powxProbe POWX_PROBES[] = {
+  {"vmdPowx-minus-0.5", -0.5},
+  {"vmdPowx-1.5", 1.5},
+  {NULL, 0}
+};
+
 static void groupProbe(const char *name) {
   const vmlProbe *p;
+  const powxProbe *q;
   int w, right = 1;
   MKL_INT i;
+  for (q = POWX_PROBES; q->name; q++)
+    if (strcmp(q->name, name) == 0) {
+      double x = -INFINITY, r, want;
+      vmdPowx(1, &x, q->e, &r, VML_MODE);
+      vmdPow(1, &x, &q->e, &want, VML_MODE);
+      printf("PROBE %s %s\n", name,
+             r == want && want == pow(x, q->e) ? "right" : "wrong");
+      return;
+    }
   for (p = PROBES; p->name && strcmp(p->name, name) != 0; p++)
     ;
   if (p->name == NULL) {
@@ -1710,6 +1734,8 @@ static void groupInfo(void) {
   printf("\nPROBES");
   for (k = 0; PROBES[k].name; k++)
     printf(" %s=%s", PROBES[k].name, PROBES[k].right ? "right" : "wrong");
+  for (k = 0; POWX_PROBES[k].name; k++)
+    printf(" %s=wrong", POWX_PROBES[k].name);
   printf("\n");
 }
 

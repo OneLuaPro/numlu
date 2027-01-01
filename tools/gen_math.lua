@@ -686,7 +686,14 @@ well: `A:add(B)` is `numlu.add(A, B)`. These rules hold for all of them:
   array `C` instead and returns `C`: it has exactly the shape of the
   result, its dtype takes the result without losing the kind (float64 goes
   into complex128, not into int64), and it may be one of the arguments or
-  share memory with them.]]
+  share memory with them.
+- An element outside of the domain of a function is no error and gives no
+  warning: the result is NaN or an infinity, as in Lua's `math`.
+- The exponential, logarithmic, trigonometric, hyperbolic and error
+  functions, `hypot` and `pow` come from oneMKL. A real result is the exact
+  value rounded to float64 or one of its two neighbours, so it can differ in
+  the last digit from Lua's `math` and between processors. It does not
+  depend on the layout: a view gives the same digits as its copy.]]
 
 -- The file ldoc reads: the module numlu named again, the section and one
 -- block per declaration with a field doc, in table order. Without any it
