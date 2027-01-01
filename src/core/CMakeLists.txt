@@ -17,7 +17,8 @@
 # array headers (nlarray.h) are views on the buffers, which the iterator
 # (nliter.h) walks for the elementwise functions, with the kernels that the
 # generator writes into the build directory (numlu_gen_CORE, tables in
-# nlkernel.h). The reductions have a walk of their own (nlreduce.h).
+# nlkernel.h). The reductions and the cumulative functions have a walk of
+# their own (nlreduce.h).
 add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
   nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h nliter.c nliter.h
   nlkernel.c nlkernel.h nlmath.h nlreduce.c nlreduce.h ${numlu_gen_CORE})

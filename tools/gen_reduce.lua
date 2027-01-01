@@ -3,13 +3,15 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- The reductions of the kernel generator (tasks red-sum, red-minmax,
--- red-var and red-loc; design sections 11 and 14, API catalog section 21,
--- #277, #278, #279, #280). A helper module of gen_kernels.lua, which loads
--- it with loadfile, so that it shows up in the depfile. It adds the
--- declaration reduce and the form pairwise to the environment of
--- kernels.lua (described there) and writes
---   nlgen_reduce.c  the kernels and their table nl_kernReduce
+-- The reductions and the cumulative functions of the kernel generator
+-- (tasks red-sum, red-minmax, red-var, red-loc and red-cum; design sections
+-- 11 and 14, API catalog section 21, #277, #278, #279, #280, #281). A helper
+-- module of gen_kernels.lua, which loads it with loadfile, so that it shows
+-- up in the depfile. It adds the declarations reduce and accumulate and the
+-- form pairwise to the environment of kernels.lua (described there) and
+-- writes
+--   nlgen_reduce.c  the kernels and their tables nl_kernReduce and
+--                   nl_kernCum
 --
 -- A kernel reduces up to NL_RED_STRIP sequences in one call. With one
 -- sequence it runs along the elements; with more it goes row by row, one
@@ -47,7 +49,7 @@ local PAIRWISE = {
 -- ------------------------------------------------------------------
 
 function M.declare(env, g)
-   local self = {list = {}, g = g, write = M.write}
+   local self = {list = {}, cum = {}, g = g, write = M.write}
    local seen = {}
    env.pairwise = PAIRWISE
 
@@ -106,6 +108,27 @@ function M.declare(env, g)
                          .. "select)")
       end
       self.list[#self.list + 1] = e
+   end
+
+   function env.accumulate(t)
+      local line = debug.getinfo(2, "l").currentline
+      g.checkKeys(t, line, {[1] = "string", int = "string", real = "string",
+                            complex = "string", row = "string"})
+      local name = t[1]
+      if type(name) ~= "string" or not name:match("^cum%l+$") then
+         g.entryError(line, "name of the function expected, cum and what is "
+                         .. "cumulated")
+      elseif seen[name] then
+         g.entryError(line, "reduction " .. name .. " already declared in "
+                         .. "line " .. seen[name])
+      elseif not (t.int and t.real and t.complex and t.row) then
+         g.entryError(line, name .. " needs the fields int, real, complex "
+                         .. "and row")
+      end
+      seen[name] = line
+      self.cum[#self.cum + 1] = {name = name, line = line, int = t.int,
+                                 real = t.real, complex = t.complex,
+                                 row = t.row}
    end
    return self
 end
@@ -357,6 +380,62 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    add("")
 end
 
+-- One kernel of a cumulative function: e (the declaration), d (the dtype
+-- of the elements), rep (the representation it computes in). There is one
+-- loop on byte offsets: each value needs the one before, so contiguous
+-- elements would gain nothing.
+local function cumKernel(name, e, d, rep, api, out)
+   local T = api.REP_CTYPE[rep]
+   local first = "static void " .. name
+   local function add(s, ...)
+      out[#out + 1] = select("#", ...) > 0 and s:format(...) or s
+   end
+   local function value(ref)
+      ref = "*(const " .. d.ctype .. " *)" .. ref
+      return d.ctype == T and ref or api.valueAs(d, ref, rep)
+   end
+   add("/* kernels.lua:%d: %s %s */", e.line, e.name, d.name)
+   add("%s(int first, int64_t n, void *acc, void *r,", first)
+   add("%sconst char *p, int64_t s) {", (" "):rep(#first + 1))
+   add("  %s *q = (%s *)r;", T, T)
+   add("  %s a = first ? %s : *(%s *)acc;", T, value("p"), T)
+   add("  int64_t i = 0;")
+   add("  if (first)")
+   add("    q[i++] = a;")
+   add("  for (; i < n; i++) {")
+   add("    const %s x = %s;", T, value("(p + i * s)"))
+   add("    a = %s;", e[rep])
+   add("    q[i] = a;")
+   add("  }")
+   add("  *(%s *)acc = a;", T)
+   add("}")
+   add("")
+end
+
+-- The cumulative functions: appends their kernels to out and returns count
+-- plus their number, and the lines of nl_kernCum
+local function writeCum(self, out, count, api)
+   local rows = {}
+   for _, e in ipairs(self.cum) do
+      rows[#rows + 1] = "  [NL_CUM_" .. e.name:sub(4):upper() .. "] = {"
+      for _, d in ipairs(self.g.dtypes) do
+         local row = "{NULL, NL_NOTYPE, 0}"
+         if d.class ~= "storage" then
+            local rep = REPS[math.max(d.rank, 1)]
+            local name = e.name .. d.id
+            cumKernel(name, e, d, rep, api, out)
+            count = count + 1
+            row = ("{%s, NL_%s, NL_BIN_%s}"):format(name,
+                                                    RESULT[rep]:upper(),
+                                                    e.row:upper())
+         end
+         rows[#rows + 1] = "    " .. row .. ", /* " .. d.name .. " */"
+      end
+      rows[#rows + 1] = "  },"
+   end
+   return count, rows
+end
+
 -- Writes nlgen_reduce.c into files; returns count plus its kernels. Two
 -- functions with the same form for a dtype (sum and mean, var and std, min
 -- and minloc) share a kernel.
@@ -389,12 +468,21 @@ function M.write(self, files, count, api)
       end
       rows[#rows + 1] = "  },"
    end
+   local cumRows
+   count, cumRows = writeCum(self, out, count, api)
    out[#out + 1] = "_Static_assert(NL_NREDUCE == " .. #self.list
       .. ", \"kernels.lua: all reductions\");"
    out[#out + 1] = ""
    out[#out + 1] = "const nl_ReduceKern"
    out[#out + 1] = "  nl_kernReduce[NL_NREDUCE][NL_NDTYPES] = {"
    table.move(rows, 1, #rows, #out + 1, out)
+   out[#out + 1] = "};"
+   out[#out + 1] = ""
+   out[#out + 1] = "_Static_assert(NL_NCUM == " .. #self.cum
+      .. ", \"kernels.lua: all cumulative functions\");"
+   out[#out + 1] = ""
+   out[#out + 1] = "const nl_CumKern nl_kernCum[NL_NCUM][NL_NDTYPES] = {"
+   table.move(cumRows, 1, #cumRows, #out + 1, out)
    out[#out + 1] = "};"
    files["nlgen_reduce.c"] = out
    return count

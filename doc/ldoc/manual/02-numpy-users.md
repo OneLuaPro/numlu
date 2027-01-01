@@ -232,6 +232,10 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   `np.sum(a, axis=(0, 1))` is `A:sum(1):sum(1)`, and `{axis = 1}` is an
   unknown option. There is no `dtype`, `initial` or `where`; `{out}` is an error
   where the result is a Lua value.
+- **`cumsum` and `cumprod` never flatten**: an array with two or more axes
+  needs the axis, and `np.cumsum(a)` of a matrix is
+  `A:transpose():ravel():cumsum()` (NumPy goes along the rows). There is no
+  `dtype`; `{out = A}` works in place.
 - **A Lua table is not an array**: where NumPy takes a list, numlu wants
   `numlu.array{...}`. A table of numbers where an array or the options
   table may stand is an error that ends with `use numlu.array{...}`. Lua

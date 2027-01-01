@@ -98,7 +98,8 @@ static void testTables(void) {
   NL_CHECK_I64(ne, ==, 24);
   /* the reductions, which test_core_reduce checks; the mean of float64 and
      complex128 and the count of bool use the kernels of the sum, std those
-     of var, minloc and maxloc those of min and max */
+     of var, minloc and maxloc those of min and max; then the cumulative
+     functions */
   for (f = 0; f < NL_NREDUCE; f++)
     for (a = 0; a < NL_NDTYPES; a++)
       elementwise += nl_kernReduce[f][a].run != NULL
@@ -106,6 +107,9 @@ static void testTables(void) {
                      && f != NL_RED_MAXLOC
                      && (f == NL_RED_SUM || nl_kernReduce[f][a].run
                          != nl_kernReduce[NL_RED_SUM][a].run);
+  for (f = 0; f < NL_NCUM; f++)
+    for (a = 0; a < NL_NDTYPES; a++)
+      elementwise += nl_kernCum[f][a].run != NULL;
   /* the elementwise functions, which test_core_math checks */
   for (a = 0; a < NL_NDTYPES; a++) {
     elementwise += nl_kernZero[a] != NULL;

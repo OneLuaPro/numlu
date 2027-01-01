@@ -91,11 +91,22 @@
 --                         distance between the element and the mean of its
 --                         sequence, which the walk computes first; complex
 --                         elements too, whose distance is real
+--
+-- The cumulative functions, which keep every value on the way, follow in
+-- the same way, in the order of their codes:
+--
+--   accumulate{"name", ...}   nl_kernCum
+--
+-- Their fields int, real and complex are those of reduce, without
+-- pairwise: the sequence of the values fixes the order. Further field:
+--   row = "add"           the elementwise function that is the same
+--                         operation, with which the walk goes from one row
+--                         of an array to the next
 -- The ldoc blocks stand in src/binding/lnlreduce.c.
 
 -- luacheck: read globals convert conj fill equal isclose
 -- luacheck: read globals unary binary clip where zero vml
--- luacheck: read globals reduce pairwise
+-- luacheck: read globals reduce pairwise accumulate
 
 convert{}
 convert{mask = true}
@@ -1273,3 +1284,8 @@ reduce{"var", about = "mean", real = pairwise}
 reduce{"std", about = "mean", real = pairwise}
 reduce{"minloc", select = "<", place = true}
 reduce{"maxloc", select = ">", place = true}
+
+accumulate{"cumsum", row = "add", int = "nl_iadd(a, x)", real = "a + x",
+           complex = "nl_cadd(a, x)"}
+accumulate{"cumprod", row = "mul", int = "nl_imul(a, x)", real = "a * x",
+           complex = "nl_cmul(a, x)"}

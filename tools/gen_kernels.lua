@@ -10,8 +10,9 @@
 -- build directory: the kernels as run functions of nl_iterRuns and the
 -- tables of src/core/nlkernel.h that hold them (this file: the kernels
 -- without computation; gen_math.lua: the elementwise functions;
--- gen_reduce.lua: the reductions), the block functions that call VML with
--- the tables of src/backend/bevml.h, and the ldoc blocks of the table.
+-- gen_reduce.lua: the reductions and the cumulative functions), the block
+-- functions that call VML with the tables of src/backend/bevml.h, and the
+-- ldoc blocks of the table.
 -- Standard Lua 5.5 only, run with
 -- lua -E by the interpreter of LUA_HINTS (LUA_PATH and LUA_INIT of the
 -- environment ignored); helper modules are loaded by path with loadfile.
@@ -207,7 +208,8 @@ local elementwise = mathGen.declare(env, {
    dtypes = dtypes, entryError = entryError, checkKeys = checkKeys,
    addFamily = addFamily, families = families})
 
--- reduce and pairwise: the reductions
+-- reduce, pairwise and accumulate: the reductions and the cumulative
+-- functions
 local reductions = loadTracked(genDir .. "/gen_reduce.lua")().declare(env, {
    dtypes = dtypes, entryError = entryError, checkKeys = checkKeys})
 

@@ -5,9 +5,10 @@
 
 -- reduce_spec.lua - the reductions sum, prod and mean (task red-sum), min,
 -- max, all, any and count (task red-minmax), var and std (task red-var),
--- minloc and maxloc (task red-loc; API catalog sections 7 and 21, design
--- sections 5, 8 and 11, #24, #26, #35, #61, #72, #92, #94, #138, #140,
--- #196, #222, #277, #278, #279, #280) against NumPy's results in
+-- minloc and maxloc (task red-loc), and the cumulative functions cumsum and
+-- cumprod (task red-cum; API catalog sections 7 and 21, design sections 5, 8
+-- and 11, #24, #26, #35, #61, #72, #92, #94, #138, #140, #196, #216, #222,
+-- #277, #278, #279, #280, #281) against NumPy's results in
 -- test/data/reduce and test/data/minmax (gen_reference.py), bit by bit, and
 -- against the rules for axis, {keepdims}, {out}, empty arrays and storage
 -- types. The walk in
@@ -751,6 +752,193 @@ describe("minloc and maxloc", function()
       usage("numlu.minloc: option 'out' is an array of dtype bool, which does "
                .. "not take the int64 result", minloc, A, 1,
             {out = numlu.zeros(3, {dtype = "bool"})})
+   end)
+end)
+
+describe("cumsum and cumprod", function()
+   local cumsum, cumprod = numlu.cumsum, numlu.cumprod
+   local CUM = {cumsum = cumsum, cumprod = cumprod}
+
+   it("are functions and methods", function()
+      for name, f in pairs(CUM) do
+         assert.is_function(rawget(numlu, name))
+         assert.equals(f, rawget(mt, name))
+      end
+   end)
+
+   it("give NumPy's results, bit by bit", function()
+      for _, kind in ipairs{"float", "complex", "int", "bool"} do
+         for name, f in pairs(CUM) do
+            local ref = read(kind .. "_" .. name)
+            local A = readArray(kind)({1, ref.n})
+            local what = name .. " " .. kind
+            assert.equals(RESULT.sum[A.dtype], ref.dtype)
+            is(ref.dtype, {ref.n}, ref, f(A), what)
+            is(ref.dtype, {ref.n}, ref, f(A, 1), what .. ", axis 1")
+            -- backwards in memory
+            is(ref.dtype, {ref.n}, ref,
+               f(A({ref.n, 1, -1}):copy()({ref.n, 1, -1})), what)
+            -- one of few rows and one of many
+            for _, m in ipairs{2, 9} do
+               local R = numlu.zeros(m, ref.n, {dtype = A.dtype})
+               R(2, ":"):assign(A)
+               is(ref.dtype, {ref.n}, ref, f(R, 2)(2, ":"),
+                  what .. ", a row")
+               is(ref.dtype, {ref.n}, ref, f(R:transpose(), 1)(":", 2),
+                  what .. ", a column")
+            end
+         end
+      end
+   end)
+
+   it("go along one axis and keep the shape", function()
+      local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+      is("float64", {2, 3}, {1.0, 5.0, 2.0, 7.0, 3.0, 9.0}, A:cumsum(1))
+      is("float64", {2, 3}, {1.0, 4.0, 3.0, 9.0, 6.0, 15.0}, A:cumsum(2))
+      is("float64", {2, 3}, {1.0, 4.0, 2.0, 10.0, 3.0, 18.0}, A:cumprod(1))
+      is("float64", {2, 3}, {1.0, 4.0, 2.0, 20.0, 6.0, 120.0},
+         A:cumprod(2.0))
+      is("float64", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0},
+         numlu.ones(6):cumsum():reshape(2, 3))
+      local T = numlu.ones(2, 3, 4)
+      for axis = 1, 3 do
+         local S = T:cumsum(axis)
+         assert.same({2, 3, 4}, S.shape)
+         for i = 1, 2 do
+            for j = 1, 3 do
+               for k = 1, 4 do
+                  assert.equals(({i, j, k})[axis], S(i, j, k))
+               end
+            end
+         end
+      end
+      -- for 1-D the axis, nil or nothing
+      local x = numlu.array({1, 2, 3}, I)
+      for _, R in ipairs{x:cumsum(), x:cumsum(1), x:cumsum(nil),
+                         x:cumsum({}), x:cumsum(nil, {}), x:cumsum(1, nil)} do
+         is("int64", {3}, {1, 3, 6}, R)
+      end
+      -- a new array, also for one element
+      local one = numlu.array{5}
+      local R = one:cumsum()
+      R[1] = 7
+      same(5.0, one[1])
+   end)
+
+   it("end with the value of the reduction", function()
+      local A = numlu.array({{3, -1, 4}, {1, 5, -9}, {2, 6, 5}}, I)
+      for axis = 1, 2 do
+         assert.array_equal(A:sum(axis),
+                            A:cumsum(axis):permute(3 - axis, axis)(
+                               ":", 3))
+         assert.array_equal(A:prod(axis),
+                            A:cumprod(axis):permute(3 - axis, axis)(
+                               ":", 3))
+      end
+   end)
+
+   it("count, and wrap around in int64", function()
+      local M = numlu.array{true, false, true, true}
+      is("int64", {4}, {1, 1, 2, 3}, M:cumsum())
+      is("int64", {4}, {1, 0, 0, 0}, M:cumprod())
+      local big = numlu.array({math.maxinteger, 1, 1}, I)
+      is("int64", {3}, {math.maxinteger, math.mininteger,
+                        math.mininteger + 1}, big:cumsum())
+      is("int64", {2}, {math.maxinteger, -2},
+         numlu.array({math.maxinteger, 2}, I):cumprod())
+   end)
+
+   it("follow IEEE for NaN, infinities and -0.0", function()
+      local nan, inf = numlu.nan, math.huge
+      is("float64", {4}, {1.0, nan, nan, nan},
+         numlu.array{1, nan, 2, 3}:cumsum())
+      is("float64", {4}, {1.0, inf, inf, nan},
+         numlu.array{1, inf, 2, -inf}:cumsum())
+      is("float64", {3}, {2.0, 0.0, nan}, numlu.array{2, 0, inf}:cumprod())
+      -- the first value is the first element itself
+      is("float64", {3}, {-0.0, -0.0, 0.0},
+         numlu.array{-0.0, -0.0, 0.0}:cumsum())
+      is("float64", {2, 1}, {-0.0, nan},
+         numlu.array{{-0.0}, {nan}}:cumsum(2))
+   end)
+
+   it("give an empty array for no elements", function()
+      for _, f in pairs(CUM) do
+         for dtype, result in pairs(RESULT.sum) do
+            local D = {dtype = dtype}
+            is(result, {0}, {}, f(numlu.zeros(0, D)))
+            is(result, {3, 0}, {}, f(numlu.zeros(3, 0, D), 1))
+            is(result, {3, 0}, {}, f(numlu.zeros(3, 0, D), 2))
+         end
+      end
+   end)
+
+   it("take {out}, also the array itself", function()
+      local A = numlu.array({{1, 2, 3}, {4, 5, 6}}, I)
+      for _, dtype in ipairs{"int64", "float64", "complex128"} do
+         local B = numlu.zeros(2, 3, {dtype = dtype})
+         assert.is_true(rawequal(B, A:cumsum(2, {out = B})))
+         assert.array_equal(numlu.array({{1, 3, 6}, {4, 9, 15}},
+                                        {dtype = dtype}), B)
+      end
+      local x = numlu.array{1, 2, 3, 4}
+      assert.is_true(rawequal(x, x:cumsum({out = x})))
+      is("float64", {4}, {1.0, 3.0, 6.0, 10.0}, x)
+      -- another part of the same array
+      x:cumsum({out = x({4, 1, -1})})
+      is("float64", {4}, {20.0, 10.0, 4.0, 1.0}, x)
+      x({1, 3}):cumsum({out = x({2, 4})})
+      is("float64", {4}, {20.0, 20.0, 30.0, 34.0}, x)
+      local p = "numlu.cumsum: option 'out' "
+      usage(p .. "has shape 3x2, the result has shape 2x3",
+            cumsum, A, 1, {out = numlu.zeros(3, 2)})
+      usage(p .. "is an array of dtype bool, which does not take the int64 "
+               .. "result", cumsum, A, 1,
+            {out = numlu.zeros(2, 3, {dtype = "bool"})})
+      usage(p .. "is a read-only array; A:copy() gives one that can be "
+               .. "written", cumsum, A, 1, {out = A:readonly()})
+      usage(p .. "must be an array, got number", cumsum, A, 1, {out = 1})
+   end)
+
+   it("need the axis for two or more axes", function()
+      for name, f in pairs(CUM) do
+         local p = "numlu." .. name .. ": "
+         usage(p .. "shape 1x800 needs an axis: A:" .. name .. "(1) runs "
+                  .. "down each column, A:" .. name .. "(2) along each row",
+               f, numlu.ones(1, 800))
+         usage(p .. "shape 2x3x4 needs an axis: A:" .. name .. "(k) runs "
+                  .. "along axis k, k = 1..3", f, numlu.ones(2, 3, 4),
+               {out = numlu.ones(2, 3, 4)})
+         local A = numlu.ones(2, 3)
+         usage(p .. "axis 0: axes are 1..2 (axes count from 1)", f, A, 0)
+         usage(p .. "axis -1: axes are 1..2; the last axis is A.ndim",
+               f, A, -1)
+         usage(p .. "axis 2: the only axis is 1", f, A:ravel(), 2)
+      end
+   end)
+
+   it("refuse other arguments and storage types", function()
+      local A = numlu.ones(2, 3)
+      usage("bad argument #2 to '?' (number has no integer representation)",
+            cumsum, A, 1.5)
+      usage("bad argument #2 to '?' (axis or options table expected, got "
+               .. "string)", cumsum, A, "1")
+      usage("bad argument #3 to '?' (options table expected, got number)",
+            cumsum, A, 1, 2)
+      usage("bad argument #3 to '?' (nothing follows the options table)",
+            cumsum, A:ravel(), {}, 1)
+      usage("bad argument #1 to '?' (numlu.array expected, got number)",
+            cumprod, 5)
+      usage("numlu.cumsum: unknown option 'keepdims' (allowed: out)",
+            cumsum, A, 1, KEEP)
+      for name, f in pairs(CUM) do
+         for _, dtype in ipairs(STORAGE) do
+            usage(("numlu.%s: %s is a storage type and does not compute; "
+                      .. 'convert with A:astype("%s")'):format(
+                      name, dtype, dtype == "complex64" and "complex128"
+                      or "float64"), f, numlu.ones(2, {dtype = dtype}))
+         end
+      end
    end)
 end)
 

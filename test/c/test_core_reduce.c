@@ -8,8 +8,8 @@
 /*
 ** test_core_reduce.c - the reductions: their table, the walk over a whole
 ** array and the walk along one axis (tasks red-sum, red-minmax, red-var
-** and red-loc; design section 11, #26, #61, #92, #94, #140, #196, #277,
-** #278, #279, #280)
+** and red-loc), and the cumulative functions (task red-cum; design section
+** 11, #26, #61, #92, #94, #140, #196, #277, #278, #279, #280, #281)
 **
 ** The result dtypes are checked against a table written out here after
 ** section 21 of the API catalog. Every value is compared bit by bit with a
@@ -946,6 +946,304 @@ static void testDdof(void) {
   nl_arrayRelease(&out.a);
 }
 
+/* ---- Cumulative functions ------------------------------------------------ */
+
+static long long cumCalls;
+
+/* v[i] becomes the value of fn (NL_CUM_*) up to element i: one operation
+   after the other, beginning with the first element */
+static void refCum(int fn, int d, Value *v, int64_t n) {
+  const int whole = kindOf(d) <= NL_KIND_INT;
+  int64_t i;
+  for (i = 1; i < n; i++) {
+    const Value a = v[i - 1], x = v[i];
+    if (whole) {
+      const uint64_t p = (uint64_t)a.iv, q = (uint64_t)x.iv;
+      const uint64_t u = fn == NL_CUM_SUM ? p + q : p * q;
+      memcpy(&v[i].iv, &u, 8);
+    } else if (fn == NL_CUM_SUM) {
+      v[i].re = a.re + x.re;
+      v[i].im = a.im + x.im;
+    } else if (kindOf(d) == NL_KIND_FLOAT) {
+      v[i].re = a.re * x.re;
+    } else {
+      v[i].re = a.re * x.re - a.im * x.im;
+      v[i].im = a.re * x.im + a.im * x.re;
+    }
+  }
+}
+
+/* Writes the reference of every element of a into memory at the places that
+   the elements of out have */
+static void expectCum(const nl_Array *a, const nl_Array *out, int32_t axis,
+                      int fn, char *memory) {
+  const int64_t *shape = nl_arrayShape(a);
+  const int result = nl_kernCum[fn][a->dtype].result;
+  Value *list = (Value *)malloc((size_t)(shape[axis] + 1) * sizeof *list);
+  int64_t idx[NL_MAXDIM] = {0}, i;
+  int32_t k;
+  if (list == NULL)
+    abort();
+  do {
+    lineOf(a, axis, idx, list);
+    refCum(fn, a->dtype, list, shape[axis]);
+    for (i = 0; i < shape[axis]; i++) {
+      idx[axis] = i;
+      putValue(result, list[i], out->dtype,
+               memory + (at(out, idx) - out->buffer->data));
+    }
+    idx[axis] = 0;
+    for (k = 0; k < a->ndim; k++) {
+      if (k == axis)
+        continue;
+      if (++idx[k] < shape[k])
+        break;
+      idx[k] = 0;
+    }
+  } while (k < a->ndim);
+  free(list);
+}
+
+/* nl_cumulate against the reference, into an array of dtype to with a
+   layout of its own, or into a itself (own, if the dtype allows it); the
+   whole memory of the result is compared */
+static void checkCum(const Made *v, int fn, int32_t axis, int to, int plain,
+                     int own) {
+  const nl_Array *a = v->a;
+  Made out = *v;
+  char *before, *memory;
+  if (!own && !make(&out, to, a->ndim, nl_arrayShape(a), plain))
+    abort();
+  memory = out.a->buffer->data;
+  before = (char *)malloc((size_t)out.bytes);
+  if (before == NULL)
+    abort();
+  if (!own)
+    memset(memory, 0x5a, (size_t)out.bytes);
+  memcpy(before, memory, (size_t)out.bytes);
+  if (nl_arrayCount(a) > 0)
+    expectCum(a, out.a, axis, fn, before);
+  nl_testFailAlloc(1);                          /* needs no memory */
+  NL_CHECK_I64(nl_cumulate(out.a, a, axis, fn, NULL), ==, NL_OK);
+  nl_testFailAlloc(0);
+  NL_CHECK_MSG(memcmp(before, memory, (size_t)out.bytes) == 0,
+               "axis %d of %d (length %" PRId64 "): cumulative %d, %s into "
+               "%s%s", (int)axis, (int)a->ndim, nl_arrayShape(a)[axis], fn,
+               nl_dtype(a->dtype)->name, nl_dtype(out.a->dtype)->name,
+               own ? ", in place" : "");
+  free(before);
+  if (!own)
+    drop(&out);
+  cumCalls++;
+}
+
+static void testCumTable(void) {
+  int fn, d;
+  for (fn = 0; fn < NL_NCUM; fn++)
+    for (d = 0; d < NL_NDTYPES; d++) {
+      const nl_CumKern *k = &nl_kernCum[fn][d];
+      const int want = d == NL_BOOL ? NL_INT64
+        : nl_dtype(d)->cls == NL_CLASS_STORAGE ? NL_NOTYPE : d;
+      NL_CHECK_I64(k->result, ==, want);
+      NL_CHECK((k->run != NULL) == (want != NL_NOTYPE));
+      if (k->run == NULL)
+        continue;
+      NL_CHECK_I64(k->row, ==, fn == NL_CUM_SUM ? NL_BIN_ADD : NL_BIN_MUL);
+      NL_CHECK_I64(nl_kernBinaryResult[k->row][want][d], ==, want);
+      NL_CHECK(nl_kernBinary[k->row][want][d] != NULL);
+    }
+}
+
+/* Random shapes and layouts of small arrays, empty ones too, into every
+   dtype that takes the result and in place */
+static void testCumRandom(void) {
+  static const int dtypes[4] = {NL_BOOL, NL_INT64, NL_FLOAT64,
+                                NL_COMPLEX128};
+  static const int64_t most[5] = {0, 1200, 40, 9, 6};
+  int round;
+  for (round = 0; round < 12000; round++) {
+    const int d = dtypes[round % 4], fn = (int)rnd(0, NL_NCUM - 1);
+    const int result = nl_kernCum[fn][d].result;
+    const int32_t ndim = (int32_t)rnd(1, 4);
+    int64_t shape[NL_MAXDIM];
+    Made a;
+    int32_t k, axis;
+    int to = result;
+    for (k = 0; k < ndim; k++)
+      shape[k] = rnd(0, 9) == 0 ? rnd(0, 1) : rnd(1, most[ndim]);
+    if (!make(&a, d, ndim, shape, rnd(0, 3) == 0))
+      abort();
+    fillRandom(a.a, fn == NL_CUM_PROD ? TAME : ORDER);
+    axis = (int32_t)rnd(0, ndim - 1);
+    if (rnd(0, 2) == 0)
+      do {
+        to = (int)rnd(result, NL_NDTYPES - 1);
+      } while (!nl_dtypeSameKind(result, to));
+    checkCum(&a, fn, axis, to, 0, 0);
+    if (d == result)
+      checkCum(&a, fn, axis, d, 0, 1);
+    drop(&a);
+  }
+}
+
+/* The lengths around a piece of 512 elements or sequences and around the
+   limits for rows, along both axes of a matrix, of which one is short */
+static void testCumLengths(void) {
+  static const int64_t lengths[] = {1, 2, 3, 4, 5, 15, 16, 17, 511, 512, 513,
+                                    1023, 1024, 1025, 1537};
+  static const int64_t others[] = {1, 3, 4, 17, 513};
+  static const int dtypes[4] = {NL_BOOL, NL_INT64, NL_FLOAT64,
+                                NL_COMPLEX128};
+  size_t i, j;
+  int t, fn, plain;
+  for (i = 0; i < sizeof lengths / sizeof lengths[0]; i++)
+    for (j = 0; j < sizeof others / sizeof others[0]; j++)
+      for (t = 0; t < 4 && (lengths[i] < 20 || others[j] < 20); t++)
+        for (fn = 0; fn < NL_NCUM; fn++)
+          for (plain = 0; plain < 2; plain++) {
+            const int result = nl_kernCum[fn][dtypes[t]].result;
+            int64_t shape[2];
+            int32_t axis;
+            shape[0] = lengths[i];
+            shape[1] = others[j];
+            for (axis = 0; axis < 2; axis++) {
+              Made a;
+              if (!make(&a, dtypes[t], 2, shape, plain))
+                abort();
+              fillRandom(a.a, fn == NL_CUM_PROD ? TAME : ORDER);
+              checkCum(&a, fn, axis, result, plain, 0);
+              checkCum(&a, fn, axis, NL_COMPLEX128, plain, 0);
+              drop(&a);
+            }
+          }
+}
+
+/* out shares memory with the array but is another view: shifted by one,
+   the other way round and transposed. The values are those of an array of
+   its own; without memory for the temporary array nothing is written. */
+static void testCumOverlap(void) {
+  enum { N = 40 };
+  static const int64_t shape[2] = {N, N};
+  static const int64_t offsets[3] = {8, 8 * (N * N - 1), 0};
+  static const int64_t strides[3][2] = {{8, 8 * (N + 1)}, {-8, -8 * N},
+                                        {8 * N, 8}};
+  static const int64_t normal[2] = {8, 8 * (N + 1)}, tight[2] = {8, 8 * N};
+  const int64_t room = (N + 1) * (N + 1);
+  int kind, fail, back;
+  int32_t axis;
+  for (kind = 0; kind < 3; kind++)
+    for (axis = 0; axis < 2; axis++)
+      for (back = 0; back < 2; back++)          /* a and out exchanged */
+        for (fail = 0; fail < 2; fail++) {
+          nl_ArrayStore whole, x, y;
+          const nl_Array *a = back ? &y.a : &x.a, *out = back ? &x.a : &y.a;
+          char *want = (char *)malloc((size_t)room * 8);
+          nl_MemStats m0, m1;
+          int rc;
+          if (want == NULL
+              || nl_arrayNew(&whole.a, NL_FLOAT64, 1, &room, 0, NULL)
+              != NL_OK)
+            abort();
+          fillRandom(&whole.a, ORDER);
+          if (nl_arrayView(&x.a, whole.a.buffer, 0, NL_FLOAT64, 2, shape,
+                           kind == 0 ? normal : tight, 0) != NL_OK
+              || nl_arrayView(&y.a, whole.a.buffer, offsets[kind],
+                              NL_FLOAT64, 2, shape, strides[kind], 0)
+              != NL_OK)
+            abort();
+          memcpy(want, nl_arrayData(&whole.a), (size_t)room * 8);
+          if (!fail)
+            expectCum(a, out, axis, NL_CUM_SUM, want);
+          nl_memStats(&m0);
+          if (fail)
+            nl_testFailAlloc(1);
+          rc = nl_cumulate(out, a, axis, NL_CUM_SUM, NULL);
+          nl_testFailAlloc(0);
+          nl_memStats(&m1);
+          NL_CHECK_I64(rc, ==, fail ? NL_ENOMEM : NL_OK);
+          NL_CHECK_MSG(memcmp(want, nl_arrayData(&whole.a),
+                              (size_t)room * 8) == 0,
+                       "overlap %d, axis %d, back %d", kind, (int)axis, back);
+          NL_CHECK_I64(m1.liveBytes, ==, m0.liveBytes);
+          NL_CHECK_I64(m1.liveBuffers, ==, m0.liveBuffers);
+          nl_arrayRelease(&y.a);
+          nl_arrayRelease(&x.a);
+          nl_arrayRelease(&whole.a);
+          free(want);
+        }
+}
+
+/* The same view although the strides of an axis of length 1 differ: in
+   place, without memory */
+static void testCumInPlace(void) {
+  static const int64_t shape[2] = {3, 1}, strides[2] = {8, 800};
+  nl_ArrayStore a, v;
+  double *x;
+  if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK
+      || nl_arrayView(&v.a, a.a.buffer, 0, NL_FLOAT64, 2, shape, strides, 0)
+      != NL_OK)
+    abort();
+  x = (double *)(void *)nl_arrayData(&a.a);
+  x[0] = 1.0;
+  x[1] = 2.0;
+  x[2] = 4.0;
+  nl_testFailAlloc(1);
+  NL_CHECK_I64(nl_cumulate(&v.a, &a.a, 0, NL_CUM_SUM, NULL), ==, NL_OK);
+  nl_testFailAlloc(0);
+  NL_CHECK(x[0] == 1.0 && x[1] == 3.0 && x[2] == 7.0);
+  nl_arrayRelease(&v.a);
+  nl_arrayRelease(&a.a);
+}
+
+static void testCumErrors(void) {
+  static const int64_t shape[2] = {3, 4}, turned[2] = {4, 3};
+  static const int64_t more[3] = {3, 4, 1};
+  nl_ArrayStore a, out, other, none;
+  int d;
+  if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK
+      || nl_arrayNew(&out.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK)
+    abort();
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 0, 0, NULL), ==, NL_OK);
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, -1, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 2, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 0, -1, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 0, NL_NCUM, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(NULL, &a.a, 0, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(&out.a, NULL, 0, 0, NULL), ==, NL_EINVAL);
+  if (nl_arrayNew(&other.a, NL_FLOAT64, 2, turned, 1, NULL) != NL_OK)
+    abort();
+  NL_CHECK_I64(nl_cumulate(&other.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
+  nl_arrayRelease(&other.a);
+  if (nl_arrayNew(&other.a, NL_FLOAT64, 1, shape, 1, NULL) != NL_OK)
+    abort();
+  NL_CHECK_I64(nl_cumulate(&other.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
+  nl_arrayRelease(&other.a);
+  if (nl_arrayNew(&other.a, NL_FLOAT64, 3, more, 1, NULL) != NL_OK)
+    abort();
+  NL_CHECK_I64(nl_cumulate(&other.a, &a.a, 0, 0, NULL), ==, NL_ESHAPE);
+  nl_arrayRelease(&other.a);
+  out.a.flags |= NL_ARRAY_READONLY;
+  NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 0, 0, NULL), ==, NL_EINVAL);
+  out.a.flags &= ~(uint32_t)NL_ARRAY_READONLY;
+  nl_arrayClone(&none.a, &a.a);
+  nl_arrayRelease(&none.a);
+  NL_CHECK_I64(nl_cumulate(&out.a, &none.a, 0, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_cumulate(&none.a, &a.a, 0, 0, NULL), ==, NL_EINVAL);
+  nl_arrayRelease(&out.a);
+  for (d = 0; d < NL_NDTYPES; d++) {
+    if (nl_arrayNew(&out.a, d, 2, shape, 1, NULL) != NL_OK)
+      abort();
+    NL_CHECK_I64(nl_cumulate(&out.a, &a.a, 0, 0, NULL), ==,
+                 nl_dtypeSameKind(NL_FLOAT64, d) ? NL_OK : NL_EINVAL);
+    if (nl_dtype(d)->cls == NL_CLASS_STORAGE)
+      NL_CHECK_I64(nl_cumulate(&out.a, &out.a, 0, 0, NULL), ==, NL_EINVAL);
+    nl_arrayRelease(&out.a);
+  }
+  nl_arrayRelease(&a.a);
+}
+
+/* ---- Errors -------------------------------------------------------------- */
+
 static void testErrors(void) {
   static const int64_t shape[2] = {3, 4}, other[3] = {4, 1, 1};
   nl_ArrayStore out, a, small, none;
@@ -1033,7 +1331,13 @@ int main(void) {
   NL_RUN(testNoAllocation);
   NL_RUN(testDdof);
   NL_RUN(testErrors);
-  printf("test_core_reduce: %lld whole arrays, %lld along an axis\n",
-         allCalls, axisCalls);
+  NL_RUN(testCumTable);
+  NL_RUN(testCumRandom);
+  NL_RUN(testCumLengths);
+  NL_RUN(testCumOverlap);
+  NL_RUN(testCumInPlace);
+  NL_RUN(testCumErrors);
+  printf("test_core_reduce: %lld whole arrays, %lld along an axis, %lld "
+         "cumulative\n", allCalls, axisCalls, cumCalls);
   return nlt_finish();
 }

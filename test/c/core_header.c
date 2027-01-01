@@ -38,5 +38,6 @@ int coreHeaderAlone(void) {
          && nl_kernConvert[NL_BOOL][NL_BOOL] != NULL
          && nl_kernUnaryResult[NL_UN_NEG][NL_BOOL] == NL_INT64
          && nl_imod(-7, 2) == 1
-         && nl_reduceAll(NULL, NL_RED_SUM, NULL, &n) == NL_EINVAL;
+         && nl_reduceAll(NULL, NL_RED_SUM, NULL, &n) == NL_EINVAL
+         && nl_cumulate(NULL, NULL, 0, NL_CUM_SUM, NULL) == NL_EINVAL;
 }

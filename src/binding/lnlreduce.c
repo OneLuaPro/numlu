@@ -8,15 +8,18 @@
 /*
 ** lnlreduce.c - the reductions: sum, prod, mean (task red-sum), min, max,
 ** all, any, count (task red-minmax), var, std (task red-var), minloc,
-** maxloc (task red-loc; design sections 8, 11 and 13, #24, #26, #35, #61,
-** #72, #92, #94, #138, #140, #196, #222, #277, #278, #279, #280; G107)
+** maxloc (task red-loc), and the cumulative functions cumsum and cumprod
+** (task red-cum; design sections 8, 11 and 13, #24, #26, #35, #61, #72, #92,
+** #94, #138, #140, #196, #216, #222, #277, #278, #279, #280, #281; G107,
+** G111)
 **
 ** reduce() is one call of a reduction: the axis, which is optional by
 ** position, the options, and the three forms of the result - a Lua value
 ** for the whole array or the only axis, an array with {keepdims = true} or
 ** along one of several axes, the array of {out = A}. minloc and maxloc
-** return one value per axis for the whole array. The walk and the kernels
-** are in the core (nlreduce.h).
+** return one value per axis for the whole array. cumulate() is one call of
+** a cumulative function, whose result has the shape of the array. The walk
+** and the kernels are in the core (nlreduce.h).
 */
 
 /***
@@ -578,10 +581,144 @@ static int l_count(lua_State *L) {
   return reduce(L, "numlu.count", NL_RED_COUNT);
 }
 
+/***
+Cumulative functions.
+Functions that go along one axis and keep every value on the way, methods as
+well: `A:cumsum(1)` is `numlu.cumsum(A, 1)`. The result has the shape of the
+array.
+
+An array with two or more axes needs the axis (from 1): for a matrix,
+`A:cumsum(1)` runs down each column and `A:cumsum(2)` along each row. For a
+1-D array it can be left out.
+
+With `{out = B}` the result goes into `B`, and the function returns `B`.
+`B` has exactly the shape of the array, and its dtype takes the result
+without loss of kind (int64 into float64 or complex128, float64 into
+complex128). It may share memory with the array or be the array itself:
+`A:cumsum(1, {out = A})` needs no further memory.
+@section cumulative
+*/
+
+static const lnl_Option cumOpts[] = {
+  {"out", LNL_OPT_ARRAY, NULL},
+  {NULL, 0, NULL}
+};
+
+/* The function fname(A [, axis] [, {out}]) with the code fn (NL_CUM_*);
+   method: its name with "A:" before and "(" behind, for the error of a
+   missing axis. Pushes the result and returns 1. */
+static int cumulate(lua_State *L, const char *fname, const char *method,
+                    int fn) {
+  lnl_Call call;
+  lnl_OptValue v[1];
+  const nl_Array *a, *out;
+  nl_ArrayStore held1, held2;
+  nl_Array *const ops[2] = {&held1.a, &held2.a};
+  int64_t shape[NL_MAXDIM];
+  int args[2] = {1, 0}, opts = 3, given = 0, axis, result, rc;
+  lua_Integer number = 0;
+  int32_t ndim, k;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  if (lua_type(L, 2) == LUA_TTABLE) {           /* the axis left out */
+    opts = 2;
+    luaL_argcheck(L, lua_isnoneornil(L, 3), 3,
+                  "nothing follows the options table");
+  } else if (lua_type(L, 2) == LUA_TNUMBER) {
+    given = 1;
+    number = lnl_checkInteger(L, 2);
+  } else if (!lua_isnoneornil(L, 2)) {
+    return luaL_typeerror(L, 2, "axis or options table");
+  }
+  ndim = a->ndim;
+  for (k = 0; k < ndim; k++)
+    shape[k] = nl_arrayShape(a)[k];
+  axis = lnl_oneAxis(L, fname, given, number, ndim, shape, method, ")");
+  lnl_checkOptions(L, opts, fname, cumOpts, v);
+  result = nl_kernCum[fn][a->dtype].result;
+  if (result == NL_NOTYPE)
+    return lnl_refuseStorage(L, fname, a->dtype);
+  if (v[0].type != 0) {
+    args[1] = lnl_checkOut(L, fname, opts, result, ndim, shape);
+    lnl_callHold(&call, 2, args, ops);
+    out = ops[1];
+  } else {
+    out = lnl_newArray(&call, result, ndim, shape, 0);
+    lnl_callHold(&call, 1, args, ops);
+  }
+  rc = nl_cumulate(out, ops[0], axis, fn, &call.lowMemory);
+  lnl_callDrop(&call);
+  if (rc != NL_OK)                              /* NL_ENOMEM, as in
+                                                   reduce() */
+    return lnl_error(L, fname, "not enough memory for a temporary array of "
+                     "the size of option 'out', which shares memory with "
+                     "the array");
+  return 1;
+}
+
+/***
+Cumulative sum.
+Value `k` along the axis is the sum of the elements 1 to `k`. The result of
+int64 and bool arrays is int64 (`M:cumsum()` counts the true elements so far)
+and wraps around on overflow, as Lua's integers do.
+
+The elements are added one after the other, as NumPy does, because every
+value on the way is part of the result. So the rounding error grows with the
+number of elements, and the last value can differ from `sum`, which adds
+pairwise, in the last digits. After a NaN all values are NaN.
+Also available as method `A:cumsum(1)`.
+NumPy: `np.cumsum(a, axis=0)` (without an axis it flattens the array) ·
+Fortran: a loop, `S(k) = S(k-1) + A(k)`
+@function cumsum
+@tparam numlu.array A an array; not of a storage type
+@int[opt] axis the axis to go along, `1 … A.ndim`; may be left out only for
+a 1-D array
+@tparam[opt] table opts `out`
+@treturn numlu.array an array of the shape of `A`: int64 for bool and int64,
+otherwise of the dtype of `A`
+@raise an `error()` for a storage type, a missing axis of an array with two
+or more axes, an axis that does not exist and an `out` that does not fit
+@usage local x = numlu.array{1, 2, 3, 4}
+print(x:cumsum()[4])                  --> 10.0
+local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+local S = A:cumsum(1)                 -- down each column
+print(S(2, 1), S(2, 2), S(2, 3))      --> 5.0  7.0  9.0
+print(A:cumsum(2)(1, 3))              --> 6.0
+*/
+static int l_cumsum(lua_State *L) {
+  return cumulate(L, "numlu.cumsum", "A:cumsum(", NL_CUM_SUM);
+}
+
+/***
+Cumulative product.
+Value `k` along the axis is the product of the elements 1 to `k`, multiplied
+one after the other; the last value is that of `prod`. The result of int64
+and bool arrays is int64 and wraps around on overflow, as Lua's integers do.
+Also available as method `A:cumprod(1)`.
+NumPy: `np.cumprod(a, axis=0)` (without an axis it flattens the array) ·
+Fortran: a loop, `P(k) = P(k-1) * A(k)`
+@function cumprod
+@tparam numlu.array A an array; not of a storage type
+@int[opt] axis the axis to go along, `1 … A.ndim`; may be left out only for
+a 1-D array
+@tparam[opt] table opts `out`
+@treturn numlu.array an array of the shape of `A`: int64 for bool and int64,
+otherwise of the dtype of `A`
+@raise an `error()` for a storage type, a missing axis of an array with two
+or more axes, an axis that does not exist and an `out` that does not fit
+@usage local P = numlu.seq(1, 5):cumprod() -- the factorials
+print(P[3], P[5])                     --> 6.0  120.0
+*/
+static int l_cumprod(lua_State *L) {
+  return cumulate(L, "numlu.cumprod", "A:cumprod(", NL_CUM_PROD);
+}
+
 const luaL_Reg lnl_reduceFuncs[] = {
   {"all", l_all},
   {"any", l_any},
   {"count", l_count},
+  {"cumprod", l_cumprod},
+  {"cumsum", l_cumsum},
   {"max", l_max},
   {"maxloc", l_maxloc},
   {"mean", l_mean},

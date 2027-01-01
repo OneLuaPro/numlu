@@ -253,6 +253,15 @@ for _, case in ipairs{
     "pairwise is for the real and the complex form"},
    {'reduce{"new", real = vml("Exp")}',
     "field 'real' must be a C expression or pairwise"},
+   {'accumulate{"cumsum", row = "add", int = "x", real = "x", complex = "x"}',
+    "reduction cumsum already declared in line "},
+   {'accumulate{"new"}',
+    "name of the function expected, cum and what is cumulated"},
+   {'accumulate{"cumnew", int = "x", real = "x", complex = "x"}',
+    "cumnew needs the fields int, real, complex and row"},
+   {'accumulate{"cumnew", row = "add", int = "x", real = pairwise}',
+    "field 'real' must be a string"},
+   {'accumulate{"cumnew", bool = "x"}', "unknown field 'bool'"},
    {'unray{"new"}', "unknown declaration 'unray'"},
    {'unary{"new", real = "x"', "'}' expected near <eof>"}
 } do

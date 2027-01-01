@@ -8,8 +8,9 @@
 /*
 ** nlreduce.h - the walk of the reductions: sum, prod, mean (task red-sum),
 ** min, max, all, any, count (red-minmax), var, std (red-var), minloc,
-** maxloc (red-loc; design section 11, #26, #35, #61, #92, #94, #140, #196,
-** #277, #278, #279, #280)
+** maxloc (red-loc), and of the cumulative functions cumsum and cumprod
+** (red-cum; design section 11, #26, #35, #61, #92, #94, #140, #196, #277,
+** #278, #279, #280, #281)
 **
 ** A reduction makes one value of many elements: over the whole array
 ** (nl_reduceAll) or along one axis, one value per place of the other axes
@@ -49,6 +50,12 @@
 ** NaN, all true and any false; min, max, minloc and maxloc have no value
 ** (nl_reduceNeedsElement). var and std are NaN for n <= ddof elements. A
 ** sum of only -0.0 is 0.0, as in NumPy.
+**
+** cumsum and cumprod (nl_cumulate) keep the shape: value i along the axis is
+** the sum or the product of the elements 1 to i, computed one element after
+** the other, as np.cumsum does. So the last value of cumsum can differ from
+** the pairwise sum in its last digits; that of cumprod is the product. The
+** first value is the first element itself, also -0.0.
 */
 
 #ifndef NLREDUCE_H
@@ -101,5 +108,19 @@ int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
 int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
                   int fn, const nl_ReduceOpts *opts,
                   const nl_LowMemory *lowMemory);
+
+/* Writes the values of the cumulative function fn (NL_CUM_*) of a along axis
+   (from 0) into out, whose shape is that of a and whose dtype takes the
+   dtype nl_kernCum[fn][a->dtype].result by same_kind; the values are
+   computed in that dtype and converted. out may be a itself (the same
+   view), without further memory, or share memory with it in another way: the
+   values then go through a temporary array of the size of out. Returns
+   NL_OK; NL_EINVAL for an unknown function or axis, a dtype that is
+   refused, an array without a buffer and a read-only out; NL_ESHAPE for
+   another shape of out; NL_ENOMEM without memory for the temporary array,
+   and then nothing is written (borrows out, a and lowMemory, which may be
+   NULL). */
+int nl_cumulate(const nl_Array *out, const nl_Array *a, int32_t axis, int fn,
+                const nl_LowMemory *lowMemory);
 
 #endif /* NLREDUCE_H */

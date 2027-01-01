@@ -631,6 +631,41 @@ describe("the memory of a reduction", function()
       assert.equals(base.live_buffers, after.live_buffers)
    end)
 
+   it("missing is an error of a cumulative function", function()
+      local A = numlu.linspace(1, 9, 3000):reshape(30, 100)
+      local C = A:copy()
+      local cumsum = numlu.cumsum
+      collectgarbage()
+      local base = numlu.memstats()
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.cumsum: not enough memory for an array of shape 30x100 "
+               .. "of float64", cumsum, A, 1)
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.cumsum: not enough memory for a temporary array of the "
+               .. "size of option 'out', which shares memory with the array",
+            cumsum, A, 2, {out = A({30, 1, -1}, ":")})
+      failAlloc(0)
+      assert.array_equal(C, A)
+      collectgarbage()
+      assert.equals(base.live_bytes, numlu.memstats().live_bytes)
+      -- in the array itself nothing is allocated
+      failAlloc(1)
+      assert.is_true(rawequal(A, cumsum(A, 1, {out = A})))
+      failAlloc(0)
+      assert.array_equal(cumsum(C, 1), A)
+      -- the emergency collection makes room for the temporary array
+      local V = C:copy()
+      failAlloc(1)
+      cumsum(V, 2, {out = V({30, 1, -1}, ":")})
+      failAlloc(0)
+      assert.array_equal(cumsum(C, 2), V({30, 1, -1}, ":"))
+      assert.equals(1, numlu.__testrefs(A))
+      assert.equals(1, numlu.__testrefs(C))
+      assert.equals(1, numlu.__testrefs(cumsum(C, 2)))
+   end)
+
    it("is not needed for a Lua value and for {out}", function()
       local A, S = numlu.ones(30, 100), numlu.zeros(100)
       failAlloc(1)

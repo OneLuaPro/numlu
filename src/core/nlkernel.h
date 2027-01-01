@@ -312,6 +312,37 @@ typedef struct nl_ReduceKern {
 /* [function][dtype] */
 extern const nl_ReduceKern nl_kernReduce[NL_NREDUCE][NL_NDTYPES];
 
+/* ---- Cumulative functions (red-cum) --------------------------------------
+** The functions that keep every value of a sum or a product on the way
+** (design section 11, #281): value i is value i - 1 and element i, one
+** operation each. Their walk is nl_cumulate of nlreduce.h; no other file
+** calls these kernels. */
+
+#define NL_CUM_SUM  0
+#define NL_CUM_PROD 1
+#define NL_NCUM     2
+
+/* Goes on with one sequence by n >= 1 elements, element i at p + i * s: r[i]
+   gets the value up to element i. The accumulator acc and r have the dtype
+   nl_CumKern.result; r is contiguous and shares no memory with the
+   elements. first: 1, the sequence begins here, its first value is the first
+   element, and acc is only written; 0, acc holds the value before. acc gets
+   the last value. */
+typedef void (*nl_CumFn)(int first, int64_t n, void *acc, void *r,
+                         const char *p, int64_t s);
+
+typedef struct nl_CumKern {
+  nl_CumFn run;                   /* NULL: the catalog refuses the dtype */
+  int result;                     /* the dtype of the values, NL_NOTYPE if
+                                     refused */
+  int row;                        /* NL_BIN_*: the same operation on two
+                                     arrays, nl_kernBinary[row][result]
+                                     [dtype], for many sequences at once */
+} nl_CumKern;
+
+/* [function][dtype] */
+extern const nl_CumKern nl_kernCum[NL_NCUM][NL_NDTYPES];
+
 /* ---- Lua scalars and the count ------------------------------------------ */
 
 /* Lua scalars: the iterator walks arrays only, so a scalar reaches a

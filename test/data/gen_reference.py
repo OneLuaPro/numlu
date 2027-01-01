@@ -508,13 +508,15 @@ def mask_files(out):
 
 
 # ----------------------------------------------------------------------
-# reduce/: sum, prod and mean (task red-sum), var and std (task red-var;
-# reduce_spec.lua)
+# reduce/: sum, prod and mean (task red-sum), var and std (task red-var),
+# cumsum and cumprod (task red-cum; reduce_spec.lua)
 
 # around the blocks and splits of the pairwise sum
 REDUCE_LENGTHS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65, 71,
                   127, 128, 129, 136, 255, 256, 257, 511, 1000, 1001, 2047,
                   3000]
+# more than two pieces of the walk of cumsum
+CUM_LENGTH = 1100
 
 
 def reduce_files(out):
@@ -525,7 +527,8 @@ def reduce_files(out):
     1-D arrays, so every one is pairwise. The mean of complex values is
     np.sum with each part divided by n: np.mean multiplies by 1 / n there,
     which rounds twice; var and std of complex values start from this mean.
-    Both have ddof = 1, var0 has NumPy's default 0."""
+    Both have ddof = 1, var0 has NumPy's default 0. cumsum and cumprod are
+    those of the first 1100 elements."""
     d = os.path.join(out, "reduce")
     rng = np.random.Generator(np.random.PCG64(277))
 
@@ -564,6 +567,9 @@ def reduce_files(out):
                            ("std", lambda x: np.sqrt(var(x)))):
                 save(os.path.join(d, "%s_%s.npy" % (name, op)),
                      np.array([fn(a[:n]) for n in REDUCE_LENGTHS]))
+            for op, fn in (("cumsum", np.cumsum), ("cumprod", np.cumprod)):
+                save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                     fn(a[:CUM_LENGTH]))
 
 
 # ----------------------------------------------------------------------
