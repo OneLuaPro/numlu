@@ -251,10 +251,10 @@ typedef struct nl_ZeroCtx {
    floordiv and mod give 0 for a divisor 0 and never trap. */
 extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
 
-/* ---- Reductions (red-sum, red-minmax, red-var) ---------------------------
+/* ---- Reductions (red-sum, red-minmax, red-var, red-loc) ------------------
 ** The functions that make one value of many elements, along one axis or
-** over a whole array (design section 11, #26, #61, #196, #277, #278, #279).
-** Their walk is nlreduce.h; no other file calls these kernels. */
+** over a whole array (design section 11, #26, #61, #196, #277, #278, #279,
+** #280). Their walk is nlreduce.h; no other file calls these kernels. */
 
 #define NL_RED_SUM  0
 #define NL_RED_PROD 1
@@ -271,18 +271,25 @@ extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
                                      the squared distances from the mean,
                                      float64; the walk does the rest */
 #define NL_RED_STD  9
-#define NL_NREDUCE  10
+#define NL_RED_MINLOC 10          /* the kernels of min and max, whose
+                                     accumulator has the dtype of the
+                                     elements; the value is the place of
+                                     the element, int64, which the walk
+                                     finds */
+#define NL_RED_MAXLOC 11
+#define NL_NREDUCE  12
 
 /* The most sequences of one call */
 #define NL_RED_STRIP 128
 
 /* Reduces m sequences of n elements each (n >= 1, 1 <= m <=
    NL_RED_STRIP): element i of sequence j is at p + i * sn + j * sm, and
-   acc[j], an accumulator of the dtype nl_ReduceKern.result, gets its
-   value. first: 1, acc is only written and begins with the elements i = 0;
-   0, acc goes on from the value it holds (never with leaf != 0). mean[j],
-   read only by var and std, is the value of NL_RED_MEAN for sequence j, in
-   the dtype of the accumulator of that function. The value of a sequence does
+   acc[j], an accumulator of the dtype nl_ReduceKern.result (minloc and
+   maxloc: of the dtype of the elements), gets its value.
+   first: 1, acc is only written and begins with the elements i = 0; 0, acc
+   goes on from the value it holds (never with leaf != 0). mean[j], read
+   only by var and std, is the value of NL_RED_MEAN for sequence j, in the
+   dtype of the accumulator of that function. The value of a sequence does
    not depend on m and the strides. */
 typedef void (*nl_ReduceFn)(int first, int64_t n, int64_t m, void *acc,
                             const char *p, int64_t sn, int64_t sm,
@@ -290,8 +297,9 @@ typedef void (*nl_ReduceFn)(int first, int64_t n, int64_t m, void *acc,
 
 typedef struct nl_ReduceKern {
   nl_ReduceFn run;                /* NULL: the catalog refuses the dtype */
-  int result;                     /* the dtype of the accumulator and of
-                                     the value; NL_NOTYPE if refused */
+  int result;                     /* the dtype of the value and, except
+                                     for minloc and maxloc, of the
+                                     accumulator; NL_NOTYPE if refused */
   int leaf;                       /* 0: the elements are folded in their
                                      order, any n. Otherwise a pairwise
                                      sum: one call takes at most leaf

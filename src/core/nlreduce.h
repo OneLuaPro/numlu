@@ -7,8 +7,9 @@
 
 /*
 ** nlreduce.h - the walk of the reductions: sum, prod, mean (task red-sum),
-** min, max, all, any, count (red-minmax), var, std (red-var; design section
-** 11, #26, #35, #61, #92, #94, #140, #196, #277, #278, #279)
+** min, max, all, any, count (red-minmax), var, std (red-var), minloc,
+** maxloc (red-loc; design section 11, #26, #35, #61, #92, #94, #140, #196,
+** #277, #278, #279, #280)
 **
 ** A reduction makes one value of many elements: over the whole array
 ** (nl_reduceAll) or along one axis, one value per place of the other axes
@@ -38,8 +39,14 @@
 ** smallest or the largest, so -0.0 and 0.0 are equal, or the first NaN.
 ** all and any may stop at the first element that decides.
 **
+** minloc and maxloc give the place of this element, from 1 on: along an axis
+** its index there, over the whole array its index in every axis. Over the
+** whole array the first one is not that of the order above but, as in
+** Fortran, the first in column order (the index of the first axis runs
+** fastest), so the place does not depend on the layout.
+**
 ** Without elements the sum and the count are 0, the product 1, the mean
-** NaN, all true and any false; min and max have no value
+** NaN, all true and any false; min, max, minloc and maxloc have no value
 ** (nl_reduceNeedsElement). var and std are NaN for n <= ddof elements. A
 ** sum of only -0.0 is 0.0, as in NumPy.
 */
@@ -61,15 +68,21 @@ typedef struct nl_ReduceOpts {
                                      do not read it */
 } nl_ReduceOpts;
 
-/* 1 if the function fn has no value without elements (min, max), 0
-   otherwise and for an unknown function */
+/* 1 if the function fn has no value without elements (min, max, minloc,
+   maxloc), 0 otherwise and for an unknown function */
 int nl_reduceNeedsElement(int fn);
+
+/* 1 if the value of the function fn is a place (minloc, maxloc), 0
+   otherwise and for an unknown function */
+int nl_reduceLocates(int fn);
 
 /* Reduces all elements of a with the function fn (NL_RED_*) into *value,
    which has room and alignment for one element of the dtype
-   nl_kernReduce[fn][a->dtype].result. Returns NL_OK, or NL_EINVAL for an
-   unknown function, a dtype it refuses, an array without a buffer, an
-   empty one where the function needs an element, and a negative ddof.
+   nl_kernReduce[fn][a->dtype].result; for minloc and maxloc value points to
+   a->ndim int64 values, the index in every axis. Returns NL_OK, or
+   NL_EINVAL for an unknown function, a dtype it refuses, an array without
+   a buffer, an empty one where the function needs an element, and a
+   negative ddof.
    Allocates nothing (borrows a, which the caller holds, and opts). */
 int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
                  void *value);

@@ -567,7 +567,8 @@ def reduce_files(out):
 
 
 # ----------------------------------------------------------------------
-# minmax/: min, max, all, any and count (task red-minmax, reduce_spec.lua)
+# minmax/: min, max, all, any and count (task red-minmax), minloc and
+# maxloc (task red-loc; reduce_spec.lua)
 
 # around the 64 partial results of min and max of floats
 MINMAX_LENGTHS = [1, 2, 3, 16, 63, 64, 65, 127, 128, 129, 130, 191, 192, 193,
@@ -578,11 +579,12 @@ def minmax_files(out):
     """<dtype>.npy, 1001 elements of each dtype: random values whose range
     grows with the index, so that the extremes change; zeros among them from
     index 300 on, one NaN at index 900 of the floats, and for bool true up
-    to index 299. lengths.npy; <dtype>_count.npy, _min.npy and _max.npy (not
-    for the complex dtypes), and bool_all.npy and bool_any.npy (any of the
-    elements inverted): the values for the first n elements, n from
-    lengths.npy. No zero is negative, because NumPy may give either of two
-    equal elements."""
+    to index 299. lengths.npy; <dtype>_count.npy, _min.npy, _max.npy,
+    _minloc.npy and _maxloc.npy (np.argmin and np.argmax counted from 1; the
+    last four not for the complex dtypes), and bool_all.npy and bool_any.npy
+    (any of the elements inverted): the values for the first n elements, n
+    from lengths.npy. No zero is negative, because NumPy may give either of
+    two equal elements in min and max."""
     d = os.path.join(out, "minmax")
     rng = np.random.Generator(np.random.PCG64(278))
     n = 1001
@@ -592,7 +594,9 @@ def minmax_files(out):
         save(os.path.join(d, name + ".npy"), a)
         ops = [("count", np.count_nonzero)]
         if a.dtype.kind != "c":
-            ops += [("min", np.min), ("max", np.max)]
+            ops += [("min", np.min), ("max", np.max),
+                    ("minloc", lambda x: np.argmin(x) + 1),
+                    ("maxloc", lambda x: np.argmax(x) + 1)]
         if name == "bool":
             ops += [("all", np.all), ("any", lambda x: np.any(~x))]
         for op, fn in ops:

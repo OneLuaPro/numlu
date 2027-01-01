@@ -7,9 +7,9 @@
 
 /*
 ** nlreduce.c - the walk of the reductions over a whole array and along one
-** axis (tasks red-sum, red-minmax and red-var; design section 11, #26, #61,
-** #94, #196, #277, #278, #279). Tested by test_core_reduce.c against
-** references written another way.
+** axis (tasks red-sum, red-minmax, red-var and red-loc; design section 11,
+** #26, #61, #94, #196, #277, #278, #279, #280). Tested by
+** test_core_reduce.c against references written another way.
 **
 ** As in nliter.c a pointer is formed only for an element that exists.
 */
@@ -39,8 +39,15 @@
 /* After so many elements all and any look whether the value is decided */
 #define DECIDE 4096
 
-/* An accumulator of any result dtype; min and max also have those of the
-   storage types, which only the kernels and the copy of the value touch */
+/* After so many elements of one sequence, or rows of several, minloc and
+   maxloc look whether another element was selected; it is then searched
+   among these */
+#define LOCATE 1024
+#define LOCATE_ROWS 32
+
+/* An accumulator of any result dtype; min and max (minloc, maxloc) also
+   have those of the storage types, which only the kernels, the copy of the
+   value and findValue touch */
 typedef union Acc {
   uint8_t b;
   int64_t i;
@@ -159,6 +166,8 @@ typedef struct Stream {
   int32_t ndim;
   int64_t n[NL_MAXDIM], s[NL_MAXDIM], idx[NL_MAXDIM];
   int64_t base;                   /* offset of the run: idx[1 ...] */
+  int32_t nlong;                  /* the axes longer than 1 in this order, */
+  int32_t order[NL_MAXDIM];       /* before they are merged */
   Elem gathered[GATHER];
 } Stream;
 
@@ -177,11 +186,14 @@ static void streamInit(Stream *st, const nl_Array *a) {
          j--) {
       st->n[j] = st->n[j - 1];
       st->s[j] = st->s[j - 1];
+      st->order[j] = st->order[j - 1];
     }
     st->n[j] = shape[k];
     st->s[j] = strides[k];
+    st->order[j] = k;
     st->ndim++;
   }
+  st->nlong = st->ndim;
   if (st->ndim == 0) {                          /* one element */
     st->n[0] = 1;
     st->s[0] = st->size;
@@ -276,14 +288,153 @@ static const nl_ReduceKern *kernelOf(int fn, const nl_Array *a) {
   return k->run != NULL ? k : NULL;
 }
 
+int nl_reduceLocates(int fn) {
+  return fn == NL_RED_MINLOC || fn == NL_RED_MAXLOC;
+}
+
 int nl_reduceNeedsElement(int fn) {
-  return fn == NL_RED_MIN || fn == NL_RED_MAX;
+  return fn == NL_RED_MIN || fn == NL_RED_MAX || nl_reduceLocates(fn);
 }
 
 /* Whether no further element changes the value acc of all or any */
 static int decided(int fn, const Acc *acc) {
   return (fn == NL_RED_ALL && acc->b == 0)
          || (fn == NL_RED_ANY && acc->b != 0);
+}
+
+/* The body of findValue for elements of the C type T: test compares the
+   element x with the value v */
+#define FIND(T, test) \
+  { \
+    T v; \
+    memcpy(&v, value, sizeof v); \
+    for (i = 0; i < n; i++) { \
+      const T x = *(const T *)(const void *)(p + i * s); \
+      if (test) \
+        break; \
+    } \
+    return i; \
+  }
+
+/* The index from 0 of the first of n elements at p that has the value of
+   the accumulator of min and max (-0.0 equals 0.0, NaN every NaN), n if
+   there is none */
+static int64_t findValue(int dtype, const void *value, const char *p,
+                         int64_t n, int64_t s) {
+  int64_t i;
+  switch (dtype) {
+    case NL_BOOL: FIND(uint8_t, (x != 0) == v)  /* every byte but 0 is
+                                                   true */
+    case NL_INT8:
+    case NL_UINT8: FIND(uint8_t, x == v)
+    case NL_INT16:
+    case NL_UINT16: FIND(uint16_t, x == v)
+    case NL_INT32:
+    case NL_UINT32: FIND(uint32_t, x == v)
+    case NL_INT64: FIND(int64_t, x == v)
+    case NL_FLOAT32: FIND(float, x == v || (x != x && v != v))
+    default: FIND(double, x == v || (x != x && v != v))
+  }
+}
+
+#undef FIND
+
+/* The place in column order, from 0 on, of the first element in this order
+   that has the value acc, if that is not the one at place best. The axes
+   are walked in the order of the memory (st->order), each run only as far
+   as its places come before the best one so far. */
+static int64_t findEarlier(const Stream *st, const nl_Array *a,
+                           const Acc *acc, int64_t best) {
+  const int64_t *shape = nl_arrayShape(a), *strides = nl_arrayStrides(a);
+  int64_t n[NL_MAXDIM], s[NL_MAXDIM], step[NL_MAXDIM], idx[NL_MAXDIM] = {0};
+  int64_t from = 0, place = 0;
+  int32_t q, k;
+  for (q = 0; q < st->nlong; q++) {
+    n[q] = shape[st->order[q]];
+    s[q] = strides[st->order[q]];
+    step[q] = 1;                                /* between two places */
+    for (k = 0; k < st->order[q]; k++)
+      step[q] *= shape[k];
+  }
+  for (;;) {
+    if (place < best) {
+      const int64_t before = (best - place - 1) / step[0] + 1;
+      const int64_t m = before < n[0] ? before : n[0];
+      const int64_t i = findValue(a->dtype, acc, st->first + from, m, s[0]);
+      if (i < m)
+        best = place + i * step[0];
+    }
+    for (q = 1; q < st->nlong; q++) {
+      if (++idx[q] < n[q]) {
+        from += s[q];
+        place += step[q];
+        break;
+      }
+      from -= (n[q] - 1) * s[q];
+      place -= (n[q] - 1) * step[q];
+      idx[q] = 0;
+    }
+    if (q >= st->nlong)
+      return best;
+  }
+}
+
+/* The index from 1 on, in every axis, of the element that minloc or maxloc
+   selects with the kernel k among the n >= 1 elements of a. One pass
+   remembers the elements after which the value changed last; they hold the
+   first element with this value in the order of the memory. If that is not
+   column order, a second pass looks for an earlier one. */
+static void locateAll(const nl_ReduceKern *k, const nl_Array *a, int64_t n,
+                      int64_t *index) {
+  const int64_t *shape = nl_arrayShape(a);
+  const size_t size = (size_t)sizeOf(a->dtype);
+  const char *hit = NULL;         /* where to search, NULL: found */
+  int64_t hitLen = 0, hitStride = 0, at = 0, place = 0, step, done, len;
+  Stream st;
+  Acc acc, before;
+  int32_t q, d;
+  int ordered = 1;
+  streamInit(&st, a);
+  for (done = 0; done < n; done += len) {
+    int64_t s;
+    const char *p;
+    len = streamRun(&st);
+    if (len < GATHER)
+      len = n - done < GATHER ? n - done : GATHER;
+    else if (len > LOCATE)
+      len = LOCATE;
+    p = streamTake(&st, len, &s);
+    k->run(done == 0, len, 1, &acc, p, s, 0, NULL);
+    if (done > 0 && memcmp(&acc, &before, size) == 0)
+      continue;
+    memcpy(&before, &acc, size);
+    at = done;
+    hit = p;
+    hitLen = len;
+    hitStride = s;
+    if (p == (const char *)st.gathered) {       /* overwritten by the next
+                                                   ones */
+      at += findValue(a->dtype, &acc, p, len, s);
+      hit = NULL;
+    }
+  }
+  if (hit != NULL)
+    at += findValue(a->dtype, &acc, hit, hitLen, hitStride);
+  for (q = 0; q < st.nlong; q++) {              /* from the order of the
+                                                   memory to column order */
+    for (step = 1, d = 0; d < st.order[q]; d++)
+      step *= shape[d];
+    place += at % shape[st.order[q]] * step;
+    at /= shape[st.order[q]];
+    if (q > 0 && st.order[q] < st.order[q - 1])
+      ordered = 0;
+  }
+  if (!ordered)
+    place = findEarlier(&st, a, &acc, place);
+  for (q = 0; q < a->ndim; q++) {
+    index[q] = place % shape[q] + 1;
+    place /= shape[q];
+  }
 }
 
 int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
@@ -299,6 +450,10 @@ int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
   n = nl_arrayCount(a);
   if (n == 0 && nl_reduceNeedsElement(fn))
     return NL_EINVAL;
+  if (nl_reduceLocates(fn)) {
+    locateAll(k, a, n, (int64_t *)value);
+    return NL_OK;
+  }
   if (isEmpty(fn, n, ddof)) {
     setEmpty(k, fn, 1, &acc);
   } else {
@@ -379,6 +534,32 @@ static void reduceStrips(const nl_ReduceKern *k, int rows, int64_t n,
                 mean != NULL ? (const char *)mean + j * step : NULL);
 }
 
+/* The places at[j] from 1 on of the elements that the kernel k of minloc or
+   maxloc selects in m sequences of elements of the dtype */
+static void locateStrip(const nl_ReduceKern *k, int dtype, int64_t n,
+                        int64_t m, int64_t *at, const char *p, int64_t sn,
+                        int64_t sm) {
+  const int64_t size = sizeOf(dtype);
+  const int64_t most = m == 1 ? LOCATE : LOCATE_ROWS;
+  Acc acc[NL_RED_STRIP], before[NL_RED_STRIP];
+  int64_t i, j, len;
+  for (i = 0; i < n; i += len) {
+    len = n - i < most ? n - i : most;
+    k->run(i == 0, len, m, acc, p + i * sn, sn, sm, NULL);
+    for (j = 0; j < m; j++)
+      if (i == 0 || memcmp((const char *)acc + j * size,
+                           (const char *)before + j * size,
+                           (size_t)size) != 0)
+        at[j] = i;
+    memcpy(before, acc, (size_t)(m * size));
+  }
+  for (j = 0; j < m; j++) {
+    len = n - at[j] < most ? n - at[j] : most;
+    at[j] += findValue(dtype, (const char *)acc + j * size,
+                       p + at[j] * sn + j * sm, len, sn) + 1;
+  }
+}
+
 /* The axes that stay, those longer than 1: the smallest stride of a
    first, merged where both arrays go on evenly */
 typedef struct Kept {
@@ -447,7 +628,14 @@ static void walkAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
       char *p[2];
       int64_t s[2];
       m = g.n[0] - j < NL_RED_STRIP ? g.n[0] - j : NL_RED_STRIP;
-      if (isEmpty(fn, n, ddof)) {
+      if (nl_reduceLocates(fn)) {
+        const char *q = nl_arrayData(a) + from + j * g.sa[0];
+        const int64_t each = rows ? m : 1;
+        int64_t i;
+        for (i = 0; i < m; i += each)
+          locateStrip(k, a->dtype, n, each, (int64_t *)acc + i,
+                      q + i * g.sa[0], sn, g.sa[0]);
+      } else if (isEmpty(fn, n, ddof)) {
         setEmpty(k, fn, m, acc);
       } else {
         const char *q = nl_arrayData(a) + from + j * g.sa[0];

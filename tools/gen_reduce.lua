@@ -3,12 +3,12 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- The reductions of the kernel generator (tasks red-sum, red-minmax and
--- red-var; design sections 11 and 14, API catalog section 21, #277, #278,
--- #279). A helper module of gen_kernels.lua, which loads it with loadfile,
--- so that it shows up in the depfile. It adds the declaration reduce and
--- the form pairwise to the environment of kernels.lua (described there)
--- and writes
+-- The reductions of the kernel generator (tasks red-sum, red-minmax,
+-- red-var and red-loc; design sections 11 and 14, API catalog section 21,
+-- #277, #278, #279, #280). A helper module of gen_kernels.lua, which loads
+-- it with loadfile, so that it shows up in the depfile. It adds the
+-- declaration reduce and the form pairwise to the environment of
+-- kernels.lua (described there) and writes
 --   nlgen_reduce.c  the kernels and their table nl_kernReduce
 --
 -- A kernel reduces up to NL_RED_STRIP sequences in one call. With one
@@ -56,7 +56,7 @@ function M.declare(env, g)
       g.checkKeys(t, line, {[1] = "string", bool = "form", int = "form",
                             real = "form", complex = "form",
                             select = "string", as = "string",
-                            about = "string"})
+                            about = "string", place = "boolean"})
       local name = t[1]
       if type(name) ~= "string" or not name:match("^%l[%w_]*$") then
          g.entryError(line, "name of the function expected")
@@ -67,7 +67,7 @@ function M.declare(env, g)
       end
       seen[name] = line
       local e = {name = name, line = line, select = t.select, as = t.as,
-                 about = t.about}
+                 about = t.about, place = t.place}
       local special = e.select and "select" or e.as and "as"
          or e.about and "about"
       if e.select and not SELECT[e.select] then
@@ -83,6 +83,8 @@ function M.declare(env, g)
       elseif (e.select and 1 or 0) + (e.as and 1 or 0)
          + (e.about and 1 or 0) > 1 then
          g.entryError(line, "only one of 'select', 'as' and 'about'")
+      elseif e.place and not e.select then
+         g.entryError(line, "field 'place' needs 'select'")
       end
       for _, rep in ipairs{"bool", "int", "real", "complex"} do
          local f = t[rep]
@@ -356,8 +358,8 @@ local function reduceKernel(name, e, d, f, rep, api, out)
 end
 
 -- Writes nlgen_reduce.c into files; returns count plus its kernels. Two
--- functions with the same form for a dtype (sum and mean, var and std)
--- share a kernel.
+-- functions with the same form for a dtype (sum and mean, var and std, min
+-- and minloc) share a kernel.
 function M.write(self, files, count, api)
    local out = {api.HEAD, '#include "nlcomplex.h"', '#include "nlkernel.h"',
                 '#include "nlmath.h"', ""}
@@ -379,7 +381,8 @@ function M.write(self, files, count, api)
                count = count + 1
             end
             row = ("{%s, NL_%s, %d}"):format(
-               made[key], (RESULT[rep] or d.name):upper(),
+               made[key],
+               (e.place and "int64" or RESULT[rep] or d.name):upper(),
                f == PAIRWISE and f[rep].leaf or 0)
          end
          rows[#rows + 1] = "    " .. row .. ", /* " .. d.name .. " */"

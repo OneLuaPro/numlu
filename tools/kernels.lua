@@ -82,6 +82,9 @@
 --                         largest), or the first NaN if there is one;
 --                         every dtype but the complex ones, in the dtype
 --                         of the elements
+--   place = true          beside select: the value is the place of this
+--                         element, int64, which the walk finds; the kernel
+--                         is that of select alone
 --   as = "bool"           beside int: every dtype; x is 1 for an element
 --                         that is not 0 (NaN is not), 0 otherwise
 --   about = "mean"        beside real = pairwise: x is the square of the
@@ -1268,3 +1271,5 @@ reduce{"any", bool = "a | x"}
 reduce{"count", as = "bool", int = "nl_iadd(a, x)"}
 reduce{"var", about = "mean", real = pairwise}
 reduce{"std", about = "mean", real = pairwise}
+reduce{"minloc", select = "<", place = true}
+reduce{"maxloc", select = ">", place = true}

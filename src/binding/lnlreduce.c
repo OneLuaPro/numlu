@@ -7,15 +7,16 @@
 
 /*
 ** lnlreduce.c - the reductions: sum, prod, mean (task red-sum), min, max,
-** all, any, count (task red-minmax), var, std (task red-var; design
-** sections 8, 11 and 13, #24, #26, #35, #61, #72, #92, #94, #138, #140,
-** #196, #222, #277, #278, #279; G107)
+** all, any, count (task red-minmax), var, std (task red-var), minloc,
+** maxloc (task red-loc; design sections 8, 11 and 13, #24, #26, #35, #61,
+** #72, #92, #94, #138, #140, #196, #222, #277, #278, #279, #280; G107)
 **
 ** reduce() is one call of a reduction: the axis, which is optional by
 ** position, the options, and the three forms of the result - a Lua value
 ** for the whole array or the only axis, an array with {keepdims = true} or
-** along one of several axes, the array of {out = A}. The walk and the
-** kernels are in the core (nlreduce.h).
+** along one of several axes, the array of {out = A}. minloc and maxloc
+** return one value per axis for the whole array. The walk and the kernels
+** are in the core (nlreduce.h).
 */
 
 /***
@@ -57,9 +58,10 @@ complex128; a storage type only into the same one). It may share memory with
 the array. Where the result is a Lua value, `out` is an error.
 
 The storage types (int8 to uint32, float32, complex64) do not compute;
-convert with `A:astype("float64")`. `min`, `max` and `count` only look at
-the elements and take them as they are. A NaN among the elements makes the
-result of `sum`, `prod`, `mean`, `var`, `std`, `min` and `max` NaN.
+convert with `A:astype("float64")`. `min`, `max`, `minloc`, `maxloc` and
+`count` only look at the elements and take them as they are. A NaN among
+the elements makes the result of `sum`, `prod`, `mean`, `var`, `std`, `min`
+and `max` NaN, and `minloc` and `maxloc` give the place of the first one.
 @section reductions
 */
 
@@ -105,6 +107,37 @@ static int reduceAll(lnl_Call *call, const nl_Array *a, int fn,
   return 1;
 }
 
+/* The place of the element that minloc or maxloc selects among all: one
+   Lua integer for each axis of a, or as many arrays with all axes of
+   length 1. Returns their number. */
+static int locateAll(lnl_Call *call, const nl_Array *a, int fn, int keep) {
+  static const int args[1] = {1};
+  lua_State *L = call->L;
+  nl_ArrayStore held;
+  nl_Array *const ops[1] = {&held.a};
+  nl_Array *r[NL_MAXDIM];
+  int64_t index[NL_MAXDIM];
+  const int32_t ndim = a->ndim;
+  int32_t k;
+  luaL_checkstack(L, NL_MAXDIM + LUA_MINSTACK, NULL);
+  if (keep) {
+    int64_t ones[NL_MAXDIM];
+    for (k = 0; k < ndim; k++)
+      ones[k] = 1;
+    for (k = 0; k < ndim; k++)
+      r[k] = lnl_newArray(call, NL_INT64, ndim, ones, 0);
+  }
+  lnl_callHold(call, 1, args, ops);
+  nl_reduceAll(ops[0], fn, NULL, index);
+  lnl_callDrop(call);
+  for (k = 0; k < ndim; k++)
+    if (keep)
+      *(int64_t *)(void *)nl_arrayData(r[k]) = index[k];
+    else
+      lua_pushinteger(L, (lua_Integer)index[k]);
+  return (int)ndim;
+}
+
 /* Raises the error for an array a whose dtype the function fn does not
    take (API catalog section 21, read from the table of the kernels) */
 static int refuse(lua_State *L, const char *fname, const nl_Array *a,
@@ -120,9 +153,9 @@ static int refuse(lua_State *L, const char *fname, const nl_Array *a,
   return lnl_refuseStorage(L, fname, a->dtype);
 }
 
-/* Raises the error for min and max of no elements: over the whole array
-   (axis < 0) or along an axis of length 0. An array that is empty because
-   of another axis gives an empty result (#196). */
+/* Raises the error for min, max, minloc and maxloc of no elements: over the
+   whole array (axis < 0) or along an axis of length 0. An array that is
+   empty because of another axis gives an empty result (#196). */
 static void checkElements(lua_State *L, const char *fname,
                           const nl_Array *a, int fn, int axis) {
   const int64_t n = axis < 0 ? nl_arrayCount(a) : nl_arrayShape(a)[axis];
@@ -138,7 +171,8 @@ static void checkElements(lua_State *L, const char *fname,
 }
 
 /* The function fname(A [, axis] [, {keepdims, out}]) with the code fn, for
-   var and std also {ddof}: pushes the result. Returns 1. */
+   var and std also {ddof}: pushes the result. Returns the number of
+   values, 1 but for the place among all elements. */
 static int reduce(lua_State *L, const char *fname, int fn) {
   const int spread = fn == NL_RED_VAR || fn == NL_RED_STD;
   nl_ReduceOpts how = {1};                      /* ddof */
@@ -180,6 +214,8 @@ static int reduce(lua_State *L, const char *fname, int fn) {
                      "result is a Lua value; {keepdims = true} makes it an "
                      "array of length 1");
   checkElements(L, fname, a, fn, axis);
+  if (axis < 0 && nl_reduceLocates(fn))
+    return locateAll(&call, a, fn, v[0].b);
   if (axis < 0 || (a->ndim == 1 && !v[0].b))
     return reduceAll(&call, a, fn, &how, result, v[0].b);
   for (k = 0; k < a->ndim; k++)
@@ -360,7 +396,8 @@ No elements have no smallest one: an empty array is an error, and with an
 axis, this axis of length 0 is one. An array that is empty only along
 another axis gives an empty array.
 
-The smaller element of each pair of two arrays is `minimum`.
+The place of the smallest element is `minloc`; the smaller element of each
+pair of two arrays is `minimum`.
 Also available as method `A:min(1)`.
 NumPy: `np.min(a, axis=0)` · Fortran: `minval(A, dim=1)`
 @function min
@@ -386,7 +423,8 @@ NaN if an element is NaN, the first of equal elements, and an error where
 there are no elements. So clipped raw data show without a conversion:
 `raw:max() == 32767` for an int16 array.
 
-The larger element of each pair of two arrays is `maximum`.
+The place of the largest element is `maxloc`; the larger element of each
+pair of two arrays is `maximum`.
 Also available as method `A:max(1)`.
 NumPy: `np.max(a, axis=0)` · Fortran: `maxval(A, dim=1)`
 @function max
@@ -404,6 +442,73 @@ print(N(1, 1), N(2, 1))               --> 1.0  0.5
 */
 static int l_max(lua_State *L) {
   return reduce(L, "numlu.max", NL_RED_MAX);
+}
+
+/***
+The place of the smallest element.
+All indices count from 1. Without an axis the function returns one index
+for each axis of the array: one for a 1-D array, `i, j` for a matrix, so
+that `A(A:minloc())` is the smallest element. With an axis it returns an
+int64 array with the index along this axis, for a matrix and axis 1 the row
+of the smallest element of each column.
+
+Of equal elements the first one counts, and `-0.0` and `0.0` are equal; if
+an element is NaN, the place is that of the first NaN. First means: with
+the smallest index along the axis, or, without an axis, the first one in
+column order (the index of the first axis runs fastest), however the array
+lies in memory.
+
+Storage types are taken as they are. No elements are an error, as for
+`min`. Without an axis, `{keepdims = true}` returns one array for each axis
+of the array, each with all axes of length 1.
+Also available as method `A:minloc(1)`.
+NumPy: `np.argmin(a, axis=0) + 1`, without an axis
+`np.unravel_index(np.argmin(a), a.shape)` (from 0, and the first one in row
+order) · Fortran: `minloc(A)`, `minloc(A, dim=1)`
+@function minloc
+@tparam numlu.array A an array; not complex
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Lua integer for each axis of `A`; with an axis an int64 array
+(`numlu.array`), for a 1-D array a Lua integer
+@raise an `error()` for a complex array, no elements, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+print(A:minloc())                     --> 1  2
+local R = A:minloc(1)                 -- the row in each column
+print(R[1], R[2], R[3])               --> 2  1  1
+*/
+static int l_minloc(lua_State *L) {
+  return reduce(L, "numlu.minloc", NL_RED_MINLOC);
+}
+
+/***
+The place of the largest element.
+The rules are those of `minloc`: indices from 1 on, one for each axis
+without an axis, the first of equal elements in column order, and the first
+NaN if there is one. `A:abs():maxloc()` is the place of the largest
+deviation from 0.
+Also available as method `A:maxloc(1)`.
+NumPy: `np.argmax(a, axis=0) + 1`, without an axis
+`np.unravel_index(np.argmax(a), a.shape)` (from 0, and the first one in row
+order) · Fortran: `maxloc(A)`, `maxloc(A, dim=1)`
+@function maxloc
+@tparam numlu.array A an array; not complex
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Lua integer for each axis of `A`; with an axis an int64 array
+(`numlu.array`), for a 1-D array a Lua integer
+@raise an `error()` for a complex array, no elements, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+local i, j = A:maxloc()
+print(i, j, A(i, j))                  --> 2  3  6.0
+local t = numlu.linspace(0, 1, 5)     -- when is the signal largest?
+local x = numlu.array{0, 2, 7, 3, 1}
+print(t[x:maxloc()])                  --> 0.5
+*/
+static int l_maxloc(lua_State *L) {
+  return reduce(L, "numlu.maxloc", NL_RED_MAXLOC);
 }
 
 /***
@@ -478,8 +583,10 @@ const luaL_Reg lnl_reduceFuncs[] = {
   {"any", l_any},
   {"count", l_count},
   {"max", l_max},
+  {"maxloc", l_maxloc},
   {"mean", l_mean},
   {"min", l_min},
+  {"minloc", l_minloc},
   {"prod", l_prod},
   {"std", l_std},
   {"sum", l_sum},

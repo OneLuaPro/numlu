@@ -617,6 +617,11 @@ describe("the memory of a reduction", function()
       usage("numlu.sum: not enough memory for a temporary array of the size "
                .. "of option 'out', which shares memory with the array",
             sum, A, 2, {out = A(":", 7)})
+      -- the second of the two arrays
+      garbage(function() failAlloc(1) end)
+      failAlloc(2)
+      usage("numlu.minloc: not enough memory for an array of shape 1x1 of "
+               .. "int64", numlu.minloc, A, {keepdims = true})
       failAlloc(0)
       assert.array_equal(C, A)
       assert.equals(1, numlu.__testrefs(C))
@@ -630,6 +635,7 @@ describe("the memory of a reduction", function()
       local A, S = numlu.ones(30, 100), numlu.zeros(100)
       failAlloc(1)
       assert.equals(3000.0, sum(A))
+      assert.equals(1, numlu.minloc(A))
       assert.is_true(rawequal(S, sum(A, 1, {out = S})))
       failAlloc(0)
       assert.array_equal(numlu.full(100, 30), S)

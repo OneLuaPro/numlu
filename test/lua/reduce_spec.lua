@@ -4,11 +4,13 @@
 -- See LICENSE for the full text.
 
 -- reduce_spec.lua - the reductions sum, prod and mean (task red-sum), min,
--- max, all, any and count (task red-minmax), var and std (task red-var; API
--- catalog sections 7 and 21, design sections 5, 8 and 11, #24, #26, #35,
--- #61, #72, #92, #94, #138, #140, #196, #222, #277, #278, #279) against NumPy's results in test/data/reduce and
--- test/data/minmax (gen_reference.py), bit by bit, and against the rules
--- for axis, {keepdims}, {out}, empty arrays and storage types. The walk in
+-- max, all, any and count (task red-minmax), var and std (task red-var),
+-- minloc and maxloc (task red-loc; API catalog sections 7 and 21, design
+-- sections 5, 8 and 11, #24, #26, #35, #61, #72, #92, #94, #138, #140,
+-- #196, #222, #277, #278, #279, #280) against NumPy's results in
+-- test/data/reduce and test/data/minmax (gen_reference.py), bit by bit, and
+-- against the rules for axis, {keepdims}, {out}, empty arrays and storage
+-- types. The walk in
 -- every layout is checked in test/c/test_core_reduce.c, memory errors and
 -- references in process/elem_spec.lua.
 
@@ -28,10 +30,11 @@ local var, std = numlu.var, numlu.std
 -- those that compute, so not for storage types
 local COMPUTE = {sum = sum, prod = prod, mean = mean, var = var, std = std}
 local min, max, count = numlu.min, numlu.max, numlu.count
+local minloc, maxloc = numlu.minloc, numlu.maxloc
 -- every reduction
 local EVERY = {sum = sum, prod = prod, mean = mean, min = min, max = max,
                all = numlu.all, any = numlu.any, count = count,
-               var = var, std = std}
+               var = var, std = std, minloc = minloc, maxloc = maxloc}
 local I = {dtype = "int64"}
 local Z = {dtype = "complex128"}
 local KEEP = {keepdims = true}
@@ -408,6 +411,8 @@ describe("min, max, all, any and count", function()
             local text = what .. " of " .. m
             same(ref[k], f(A({1, m})), text)
             same(ref[k], f(V(2, {1, m})), text .. ", a row")
+            same(ref[k], (select(-1, f(V({2, 2}, {1, m})))),
+                 text .. ", 1 x n")
             same(ref[k], f(V(":", {1, m}), 2)[2], text .. ", axis 2")
             same(ref[k], f(V({2, 2}, {1, m}):transpose(), 1,
                            {keepdims = true})[1], text .. ", axis 1")
@@ -421,6 +426,8 @@ describe("min, max, all, any and count", function()
          if dtype:sub(1, 7) ~= "complex" then
             compare(min, A, dtype .. "_min")
             compare(max, A, dtype .. "_max")
+            compare(minloc, A, dtype .. "_minloc")
+            compare(maxloc, A, dtype .. "_maxloc")
          end
       end
       local M = readArray "minmax/bool"
@@ -505,7 +512,8 @@ describe("min, max, all, any and count", function()
          is(result, {0}, {}, f(numlu.zeros(3, 0, D), 1))
       end
       local E = numlu.zeros(3, 0)
-      for name, f in pairs{min = min, max = max} do
+      for name, f in pairs{min = min, max = max, minloc = minloc,
+                           maxloc = maxloc} do
          local p = "numlu." .. name .. ": "
          usage(p .. "an array of shape 3x0 has no elements, so there is no "
                   .. "value", f, E)
@@ -520,8 +528,9 @@ describe("min, max, all, any and count", function()
          usage(p .. "axis 2 of an array of shape 3x0 has length 0, so there "
                   .. "is no value", f, E, 2, {out = numlu.zeros(3)})
          -- empty only along the other axis
-         is("float64", {0}, {}, f(E, 1))
-         is("float64", {1, 0}, {}, f(E, 1, KEEP))
+         local result = name:find("loc") and "int64" or "float64"
+         is(result, {0}, {}, f(E, 1))
+         is(result, {1, 0}, {}, f(E, 1, KEEP))
       end
    end)
 
@@ -600,6 +609,148 @@ describe("min, max, all, any and count", function()
       usage("numlu.count: option 'out' is an array of dtype bool, which does "
                .. "not take the int64 result", count, M, 1,
             {out = numlu.zeros(2, {dtype = "bool"})})
+   end)
+end)
+
+describe("minloc and maxloc", function()
+   -- f(...) returns exactly these Lua integers
+   local function places(want, ...)
+      local got = table.pack(...)
+      assert.equals(#want, got.n)
+      for k = 1, #want do
+         same(want[k], got[k])
+      end
+   end
+
+   it("return one index for each axis", function()
+      local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+      places({1, 2}, A:minloc())
+      places({2, 3}, A:maxloc())
+      places({2, 3}, maxloc(A, nil, {}))
+      places({3, 2}, A:transpose():maxloc())
+      same(6.0, A(A:maxloc()))
+      local x = numlu.array({3, 0, 5, 0, 5}, I)
+      places({2}, x:minloc())
+      places({3}, x:maxloc())
+      places({3}, x:maxloc(1))
+      same(5, x[x:maxloc()])
+      -- an index counts in the view, not in the array behind it
+      places({3}, x({5, 1, -1}):maxloc({}) + 2)
+      places({1, 1, 1, 1}, numlu.zeros(1, 1, 1, 1):maxloc())
+      local T = numlu.zeros(2, 3, 4)
+      T:set(2, 1, 3, -1)
+      places({2, 1, 3}, T:minloc())
+      places({3, 1, 2}, T:permute(3, 2, 1):minloc())
+      places({1, 3, 2}, T:permute(2, 3, 1):minloc())
+      places({1, 1, 1}, T:permute(2, 3, 1):maxloc())
+      -- as many as an array can have axes
+      local shape, want = {}, {}
+      for k = 1, 32 do
+         shape[k] = k % 8 == 0 and 2 or 1
+         want[k] = shape[k]
+      end
+      local W = numlu.seq(1, 16):reshape(table.unpack(shape))
+      places(want, W:maxloc())
+   end)
+
+   it("return an int64 array along an axis", function()
+      local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+      is("int64", {3}, {2, 1, 1}, A:minloc(1))
+      is("int64", {2}, {2, 1}, A:minloc(2))
+      is("int64", {3}, {1, 2, 2}, A:maxloc(1))
+      is("int64", {2}, {1, 3}, A:maxloc(2))
+      is("int64", {1, 3}, {1, 2, 2}, A:maxloc(1, KEEP))
+      is("int64", {2, 1}, {1, 3}, A:maxloc(2, KEEP))
+      for _, dtype in ipairs(REAL) do
+         local B = numlu.ones(2, 3, {dtype = dtype})
+         if dtype == "bool" then
+            B:set(1, 2, false)
+         else
+            B:set(1, 2, 0)
+         end
+         is("int64", {3}, {1, 1, 1}, B:minloc(1))
+         is("int64", {3}, {1, 2, 1}, B:maxloc(1))
+         places({1, 2}, B:minloc())
+         places({1, 1}, B:maxloc())
+      end
+   end)
+
+   it("keep the axes with {keepdims = true}", function()
+      local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+      local R = table.pack(A:maxloc(KEEP))      -- one array for each axis
+      assert.equals(2, R.n)
+      is("int64", {1, 1}, {2}, R[1])
+      is("int64", {1, 1}, {3}, R[2])
+      R = table.pack(A:ravel():maxloc(KEEP))
+      assert.equals(1, R.n)
+      is("int64", {1}, {6}, R[1])
+      is("int64", {1}, {6}, A:ravel():maxloc(1, KEEP))
+   end)
+
+   it("give the first of equal elements in column order", function()
+      local A = numlu.array{{2, 1, 7}, {1, 7, 1}}
+      -- NumPy, in row order: (1, 2) and (1, 3)
+      places({2, 1}, A:minloc())
+      places({2, 2}, A:maxloc())
+      -- whatever the layout is
+      local C = A:copy({order = "C"})
+      assert.is_false(C:isfortran())
+      places({2, 1}, C:minloc())
+      places({2, 2}, C:maxloc())
+      places({2, 1}, A:transpose():copy():transpose():minloc())
+      places({2, 1}, A({2, 1, -1}, ":"):copy()({2, 1, -1}, ":"):minloc())
+      -- the transposed array has another column order
+      places({2, 1}, A:transpose():minloc())
+      places({3, 1}, A:transpose():maxloc())
+      is("int64", {3}, {2, 1, 2}, C:minloc(1))
+      is("int64", {2}, {2, 1}, C:minloc(2))
+      -- signed zeros are equal
+      places({1}, numlu.array{0.0, -0.0}:minloc())
+      places({1}, numlu.array{-0.0, 0.0}:maxloc())
+   end)
+
+   it("give the place of the first NaN", function()
+      local nan, inf = numlu.nan, math.huge
+      for _, f in ipairs{minloc, maxloc} do
+         for _, dtype in ipairs{"float64", "float32"} do
+            local A = numlu.array({{1, -inf, nan}, {nan, inf, 0}},
+                                  {dtype = dtype})
+            places({2, 1}, f(A))
+            places({2, 1}, f(A:copy({order = "C"})))
+            places({3, 1}, f(A:transpose()))
+            is("int64", {2}, {3, 1}, f(A, 2))
+            same(2, f(A, 1)[1])
+            same(1, f(A, 1)[3])
+         end
+      end
+   end)
+
+   it("give the place of min and max", function()
+      local A = numlu.seq(1, 24):mul(7):mod(13):reshape(4, 6)
+      for _, B in ipairs{A, A:transpose(), A({4, 1, -2}, {2, 6, 2})} do
+         same(B:min(), B(B:minloc()))
+         same(B:max(), B(B:maxloc()))
+         local m, at = B:max(1), B:maxloc(1)
+         for j = 1, #m do
+            same(m[j], B(at[j], j))
+         end
+      end
+   end)
+
+   it("take {out} by the rules of an int64 result", function()
+      local A = numlu.array({{4, 1, 3}, {2, 5, 6}}, I)
+      local B = numlu.zeros(3)
+      assert.is_true(rawequal(B, A:maxloc(1, {out = B})))
+      is("float64", {3}, {1.0, 2.0, 2.0}, B)
+      B = numlu.zeros(1, I)
+      assert.is_true(rawequal(B, A(1, ":"):maxloc(
+                                 1, {out = B, keepdims = true})))
+      is("int64", {1}, {1}, B)
+      A:maxloc(2, {out = A(":", 1)})    -- in the array itself
+      is("int64", {6}, {1, 3, 1, 5, 3, 6}, A:ravel())
+      usage("numlu.minloc: option 'out' is an array of dtype bool, which does "
+               .. "not take the int64 result", minloc, A, 1,
+            {out = numlu.zeros(3, {dtype = "bool"})})
    end)
 end)
 
@@ -718,7 +869,7 @@ describe("a reduction refuses", function()
    end)
 
    it("complex values where it compares", function()
-      for _, name in ipairs{"min", "max"} do
+      for _, name in ipairs{"min", "max", "minloc", "maxloc"} do
          for _, dtype in ipairs{"complex64", "complex128"} do
             usage("numlu." .. name .. ": is not defined for complex values; "
                      .. "A:real() and A:abs() give real ones", EVERY[name],

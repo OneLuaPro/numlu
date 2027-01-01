@@ -7,8 +7,9 @@
 
 /*
 ** test_core_reduce.c - the reductions: their table, the walk over a whole
-** array and the walk along one axis (tasks red-sum, red-minmax and red-var;
-** design section 11, #26, #61, #92, #94, #140, #196, #277, #278, #279)
+** array and the walk along one axis (tasks red-sum, red-minmax, red-var
+** and red-loc; design section 11, #26, #61, #92, #94, #140, #196, #277,
+** #278, #279, #280)
 **
 ** The result dtypes are checked against a table written out here after
 ** section 21 of the API catalog. Every value is compared bit by bit with a
@@ -271,29 +272,31 @@ static double refVar(double *x, int64_t n, int complexOne) {
   return refSum(x, n, 8, 128) / (double)(n - ddof);
 }
 
-/* min (sign 1) and max (sign -1) of the n >= 1 elements in v: the first
-   NaN, otherwise the first element that no other one is beyond */
-static Value refPick(int d, const Value *v, int64_t n, int sign) {
+/* The index of min (sign 1) and max (sign -1) of the n >= 1 elements in v:
+   the first NaN, otherwise the first element that no other one is beyond */
+static int64_t refPick(int d, const Value *v, int64_t n, int sign) {
   const int real = kindOf(d) == NL_KIND_FLOAT;
   int64_t i, best = 0;
   for (i = 0; i < n && real; i++)
     if (isnan(v[i].re))
-      return v[i];
+      return i;
   for (i = 1; i < n; i++)
     if (real ? sign * v[i].re < sign * v[best].re
         : sign > 0 ? v[i].iv < v[best].iv : v[i].iv > v[best].iv)
       best = i;
-  return v[best];
+  return best;
 }
 
-/* The value of fn over the n elements of dtype d in v (min and max: n >=
-   1) */
+/* The value of fn over the n elements of dtype d in v (n >= 1 where the
+   function needs an element) */
 static Value refValue(int fn, int d, const Value *v, int64_t n) {
   const int result = nl_kernReduce[fn][d].result;
   Value r = {0, 0.0, 0.0};
   int64_t i;
   if (fn == NL_RED_MIN || fn == NL_RED_MAX) {
-    r = refPick(d, v, n, fn == NL_RED_MIN ? 1 : -1);
+    r = v[refPick(d, v, n, fn == NL_RED_MIN ? 1 : -1)];
+  } else if (nl_reduceLocates(fn)) {
+    r.iv = refPick(d, v, n, fn == NL_RED_MINLOC ? 1 : -1) + 1;
   } else if (fn == NL_RED_ALL || fn == NL_RED_ANY || fn == NL_RED_COUNT) {
     for (i = 0; i < n; i++)
       r.iv += kindOf(d) <= NL_KIND_INT ? v[i].iv != 0
@@ -374,6 +377,40 @@ static void lineOf(const nl_Array *a, int32_t axis, int64_t *idx, Value *v) {
 
 static long long allCalls, axisCalls;
 
+/* nl_reduceAll with minloc and maxloc: the index in every axis of the first
+   element in column order, whatever the layout */
+static void checkPlace(const nl_Array *a, int fn) {
+  const int64_t n = nl_arrayCount(a);
+  Value *list = (Value *)malloc((size_t)(n + 1) * sizeof *list);
+  int64_t idx[NL_MAXDIM] = {0}, got[NL_MAXDIM], i, place;
+  int32_t k;
+  int wrong = 0;
+  if (list == NULL)
+    abort();
+  for (k = 0; k < NL_MAXDIM; k++)
+    got[k] = -7;
+  for (i = 0; i < n; i++) {
+    list[i] = readValue(a->dtype, at(a, idx));
+    for (k = 0; k < a->ndim; k++) {
+      if (++idx[k] < nl_arrayShape(a)[k])
+        break;
+      idx[k] = 0;
+    }
+  }
+  NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==,
+               n == 0 ? NL_EINVAL : NL_OK);
+  place = n == 0 ? 0 : refValue(fn, a->dtype, list, n).iv - 1;
+  for (k = 0; k < NL_MAXDIM; k++) {
+    const int64_t m = k < a->ndim ? nl_arrayShape(a)[k] : 0;
+    wrong += got[k] != (n == 0 || k >= a->ndim ? -7 : place % m + 1);
+    place = m > 0 ? place / m : place;
+  }
+  NL_CHECK_MSG(wrong == 0, "place: fn %d, %s, %d axes, %" PRId64
+               " elements", fn, nl_dtype(a->dtype)->name, (int)a->ndim, n);
+  free(list);
+  allCalls++;
+}
+
 /* nl_reduceAll against the reference */
 static void checkAll(const Made *v, int fn) {
   const nl_Array *a = v->a;
@@ -383,6 +420,11 @@ static void checkAll(const Made *v, int fn) {
   int64_t idx[NL_MAXDIM] = {0}, i;
   nl_Complex got[2], want[2];
   int32_t k;
+  if (nl_reduceLocates(fn)) {
+    free(list);
+    checkPlace(a, fn);
+    return;
+  }
   if (list == NULL)
     abort();
   for (i = 0; i < n; i++) {
@@ -494,7 +536,9 @@ static const int RESULTS[NL_NREDUCE][6] = {
   [NL_RED_ANY]   = {B, _, _, _, _, _},
   [NL_RED_COUNT] = {I, I, I, I, I, I},
   [NL_RED_VAR]   = {F, F, F, F, _, _},
-  [NL_RED_STD]   = {F, F, F, F, _, _}
+  [NL_RED_STD]   = {F, F, F, F, _, _},
+  [NL_RED_MINLOC] = {I, I, I, _, I, _},
+  [NL_RED_MAXLOC] = {I, I, I, _, I, _}
 };
 
 static void testTable(void) {
@@ -636,6 +680,60 @@ static void testDecided(void) {
   nl_arrayRelease(&s.a);
 }
 
+/* The place of one element that is beyond all others, wherever it stands,
+   alone, with a second one behind it, and with one before it that is no
+   longer the extreme: the walk looks at the value after every 1024
+   elements or 32 rows and searches only there */
+static void testPlaces(void) {
+  static const int64_t places[] = {0, 1, 31, 32, 33, 63, 64, 1023, 1024,
+                                   1025, 2047, 2048, 3071, 3072, 4998, 4999};
+  static const int64_t shape[2] = {5000, 3};
+  const double nan = positiveNan();
+  nl_ArrayStore s, t, r;
+  double *x;
+  size_t i;
+  int fn, kind;
+  if (nl_arrayNew(&s.a, NL_FLOAT64, 2, shape, 0, NULL) != NL_OK)
+    abort();
+  x = (double *)(void *)nl_arrayData(&s.a);
+  {                                             /* the transposed array */
+    const int64_t back[2] = {3, 5000}, strides[2] = {5000 * 8, 8};
+    if (nl_arrayView(&t.a, s.a.buffer, 0, NL_FLOAT64, 2, back, strides, 0)
+        != NL_OK || nl_arrayNew(&r.a, NL_INT64, 1, &shape[1], 0, NULL)
+        != NL_OK)
+      abort();
+  }
+  for (fn = NL_RED_MINLOC; fn <= NL_RED_MAXLOC; fn++)
+    for (kind = 0; kind < 2; kind++)            /* a number, NaN */
+      for (i = 0; i < sizeof places / sizeof places[0]; i++) {
+        const double sign = fn == NL_RED_MINLOC ? -1.0 : 1.0;
+        const double most = kind == 1 ? nan : 3.0 * sign;
+        const int64_t p = places[i], *at = NULL;
+        int64_t got[2] = {0, 0}, j;
+        for (j = 0; j < 15000; j++)
+          x[j] = 0.0;
+        for (j = 0; j < p; j++)                 /* many changes before */
+          x[5000 + j] = sign * (double)j / 5000.0;
+        x[5000 + p] = most;
+        if (p < 4998)
+          x[5000 + p + 1] = x[9999] = most;
+        NL_CHECK_I64(nl_reduceAll(&s.a, fn, NULL, got), ==, NL_OK);
+        NL_CHECK(got[0] == p + 1 && got[1] == 2);
+        NL_CHECK_I64(nl_reduceAll(&t.a, fn, NULL, got), ==, NL_OK);
+        NL_CHECK(got[0] == 2 && got[1] == p + 1);
+        NL_CHECK_I64(nl_reduceAxis(&r.a, &s.a, 0, fn, NULL, NULL), ==,
+                     NL_OK);
+        at = (const int64_t *)(const void *)nl_arrayData(&r.a);
+        NL_CHECK(at[0] == 1 && at[1] == p + 1 && at[2] == 1);
+        NL_CHECK_I64(nl_reduceAxis(&r.a, &t.a, 1, fn, NULL, NULL), ==,
+                     NL_OK);
+        NL_CHECK(at[0] == 1 && at[1] == p + 1 && at[2] == 1);
+      }
+  nl_arrayRelease(&r.a);
+  nl_arrayRelease(&t.a);
+  nl_arrayRelease(&s.a);
+}
+
 /* One value of fn over n numbers of dtype float64 or complex128 */
 static Value valueOf(int fn, int dtype, int64_t n, const double *x) {
   nl_ArrayStore s;
@@ -732,6 +830,11 @@ static void testStrideZero(void) {
                NL_OK);
   for (i = 0; i < 3; i++)
     NL_CHECK_F64(((double *)nl_arrayData(&out.a))[i], ==, 200.0 * (i + 1));
+  {                               /* the last of 3 rows, its first column */
+    int64_t place[2] = {0, 0};
+    NL_CHECK_I64(nl_reduceAll(&v.a, NL_RED_MAXLOC, NULL, place), ==, NL_OK);
+    NL_CHECK(place[0] == 3 && place[1] == 1);
+  }
   nl_arrayRelease(&out.a);
   nl_arrayRelease(&v.a);
   nl_arrayRelease(&s.a);
@@ -786,6 +889,7 @@ static void testOverlap(void) {
 static void testNoAllocation(void) {
   static const int64_t shape[2] = {300, 200};
   nl_ArrayStore out;
+  int64_t place[2];
   double sum;
   Made a;
   if (!make(&a, NL_FLOAT64, 2, shape, 0)
@@ -799,6 +903,9 @@ static void testNoAllocation(void) {
   NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_STD, NULL, NULL), ==,
                NL_OK);
   NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_STD, NULL, &sum), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_MINLOC, NULL, NULL), ==,
+               NL_OK);
+  NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_MINLOC, NULL, place), ==, NL_OK);
   nl_testFailAlloc(0);
   nl_arrayRelease(&out.a);
   drop(&a);
@@ -861,9 +968,12 @@ static void testErrors(void) {
   NL_CHECK_I64(nl_reduceAll(NULL, 0, NULL, &value), ==, NL_EINVAL);
   NL_CHECK_I64(nl_reduceAll(&a.a, 0, NULL, NULL), ==, NL_EINVAL);
   NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_ALL, NULL, &value), ==, NL_EINVAL);
-  for (d = -1; d <= NL_NREDUCE; d++)
+  for (d = -1; d <= NL_NREDUCE; d++) {
+    const int locates = d == NL_RED_MINLOC || d == NL_RED_MAXLOC;
+    NL_CHECK_I64(nl_reduceLocates(d), ==, locates);
     NL_CHECK_I64(nl_reduceNeedsElement(d), ==,
-                 d == NL_RED_MIN || d == NL_RED_MAX);
+                 d == NL_RED_MIN || d == NL_RED_MAX || locates);
+  }
   /* three axes, and two of another length */
   if (nl_arrayNew(&small.a, NL_FLOAT64, 3, other, 1, NULL) != NL_OK)
     abort();
@@ -916,6 +1026,7 @@ int main(void) {
   NL_RUN(testLengths);
   NL_RUN(testLong);
   NL_RUN(testDecided);
+  NL_RUN(testPlaces);
   NL_RUN(testSpecial);
   NL_RUN(testStrideZero);
   NL_RUN(testOverlap);

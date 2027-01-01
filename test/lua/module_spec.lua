@@ -103,13 +103,13 @@ describe("require 'numlu'", function()
                        .. "iscontiguous isfinite isfortran isinf isnan "
                        .. "lapack le linalg linspace log log10 log2 "
                        .. "logical_and logical_not logical_or logical_xor "
-                       .. "lt max maximum mean memstats min minimum mod "
-                       .. "mul nan ne neg ones permute pow printoptions "
-                       .. "prod random ravel readonly real reshape rint "
-                       .. "round seq sign signal sin sinh split sqrt "
-                       .. "squeeze stack stats std sub sum tan tanh "
-                       .. "totable transpose tril triu trunc var where "
-                       .. "zeros",
+                       .. "lt max maximum maxloc mean memstats min "
+                       .. "minimum minloc mod mul nan ne neg ones permute "
+                       .. "pow printoptions prod random ravel readonly "
+                       .. "real reshape rint round seq sign signal sin "
+                       .. "sinh split sqrt squeeze stack stats std sub sum "
+                       .. "tan tanh totable transpose tril triu trunc var "
+                       .. "where zeros",
                     table.concat(fields, " "))
    end)
 end)
