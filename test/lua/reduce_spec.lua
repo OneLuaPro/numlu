@@ -3,10 +3,11 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- reduce_spec.lua - the reductions sum, prod and mean (task red-sum; API
--- catalog sections 7 and 21, design sections 5, 8 and 11, #24, #26, #61,
--- #72, #92, #94, #138, #196, #222, #277) against NumPy's results in
--- test/data/reduce (gen_reference.py), bit by bit, and against the rules
+-- reduce_spec.lua - the reductions sum, prod and mean (task red-sum), min,
+-- max, all, any and count (task red-minmax; API catalog sections 7 and 21,
+-- design sections 5, 8 and 11, #24, #26, #61, #72, #92, #94, #138, #140,
+-- #196, #222, #277, #278) against NumPy's results in test/data/reduce and
+-- test/data/minmax (gen_reference.py), bit by bit, and against the rules
 -- for axis, {keepdims}, {out}, empty arrays and storage types. The walk in
 -- every layout is checked in test/c/test_core_reduce.c, memory errors and
 -- references in process/elem_spec.lua.
@@ -18,11 +19,15 @@ require "numlu.testing"
 
 local mt = rawget(numlu, "__array_mt")
 local dataDir = debug.getinfo(1, "S").source:sub(2)
-   :gsub("[^/\\]*$", "") .. "../data/reduce/"
+   :gsub("[^/\\]*$", "") .. "../data/"
 local cmplx = numlu.complex.cmplx
 local cmt = numlu.complex
 local sum, prod, mean = numlu.sum, numlu.prod, numlu.mean
 local FUNCS = {sum = sum, prod = prod, mean = mean}
+local min, max, count = numlu.min, numlu.max, numlu.count
+-- every reduction
+local EVERY = {sum = sum, prod = prod, mean = mean, min = min, max = max,
+               all = numlu.all, any = numlu.any, count = count}
 local I = {dtype = "int64"}
 local Z = {dtype = "complex128"}
 local KEEP = {keepdims = true}
@@ -43,6 +48,7 @@ local EMPTY = {
 }
 local STORAGE = {"int8", "uint8", "int16", "uint16", "int32", "uint32",
                  "float32", "complex64"}
+local REAL = {"bool", "int64", "float64", table.unpack(STORAGE, 1, 7)}
 
 -- f(...) must raise an error with the position of this file and exactly
 -- this text; the name in Lua's own "bad argument #1 to '...'" is that of
@@ -87,6 +93,9 @@ local function is(dtype, shape, elements, R, what)
 end
 
 local function read(name)
+   if not name:find("/", 1, true) then
+      name = "reduce/" .. name
+   end
    local t, err = npy.read(dataDir .. name .. ".npy")
    assert.is_table(t, err)
    return t
@@ -97,9 +106,18 @@ local function readArray(name)
    return numlu.array(table.move(t, 1, t.n, 1, {}), {dtype = t.dtype})
 end
 
+-- an array of ones that the reduction takes: bool for all and any
+local function onesFor(name, ...)
+   local A = numlu.ones(...)
+   if name == "all" or name == "any" then
+      return A:ne(0)
+   end
+   return A
+end
+
 describe("sum, prod and mean", function()
-   it("are functions and methods", function()
-      for name, f in pairs(FUNCS) do
+   it("are functions and methods, as every reduction", function()
+      for name, f in pairs(EVERY) do
          assert.is_function(rawget(numlu, name))
          assert.equals(f, rawget(mt, name))
       end
@@ -263,6 +281,216 @@ describe("sum, prod and mean", function()
    end)
 end)
 
+describe("min, max, all, any and count", function()
+   it("give NumPy's results, bit by bit", function()
+      local lengths = read "minmax/lengths"
+      -- f over the first elements of A and of a row of a matrix, against
+      -- the file ref
+      local function compare(f, A, ref)
+         local n, what = #A, ref
+         ref = read("minmax/" .. ref)
+         local V = numlu.zeros(3, n, {dtype = A.dtype})
+         V(2, ":"):assign(A)
+         for k = 1, lengths.n do
+            local m = lengths[k]
+            local text = what .. " of " .. m
+            same(ref[k], f(A({1, m})), text)
+            same(ref[k], f(V(2, {1, m})), text .. ", a row")
+            same(ref[k], f(V(":", {1, m}), 2)[2], text .. ", axis 2")
+            same(ref[k], f(V({2, 2}, {1, m}):transpose(), 1,
+                           {keepdims = true})[1], text .. ", axis 1")
+         end
+      end
+      for _, dtype in ipairs{"complex64", "complex128",
+                             table.unpack(REAL)} do
+         local A = readArray("minmax/" .. dtype)
+         assert.equals(dtype, A.dtype)
+         compare(count, A, dtype .. "_count")
+         if dtype:sub(1, 7) ~= "complex" then
+            compare(min, A, dtype .. "_min")
+            compare(max, A, dtype .. "_max")
+         end
+      end
+      local M = readArray "minmax/bool"
+      compare(numlu.all, M, "bool_all")
+      compare(numlu.any, M:logical_not(), "bool_any")
+   end)
+
+   it("go along one axis or over all elements", function()
+      local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+      same(1.0, A:min())
+      same(6.0, A:max())
+      is("float64", {3}, {2.0, 1.0, 3.0}, A:min(1))
+      is("float64", {2}, {1.0, 2.0}, A:min(2))
+      is("float64", {3}, {4.0, 5.0, 6.0}, A:max(1))
+      is("float64", {2}, {4.0, 6.0}, A:max(2))
+      is("float64", {2, 1}, {4.0, 6.0}, A:max(2, KEEP))
+      is("float64", {1, 1}, {6.0}, A:max(KEEP))
+      local M = A:gt(2)                 -- {{true, false, true},
+      same(false, M:all())              --  {false, true, true}}
+      same(true, M:any())
+      same(4, M:count())
+      is("bool", {3}, {false, false, true}, M:all(1))
+      is("bool", {2}, {false, false}, M:all(2))
+      is("bool", {3}, {true, true, true}, M:any(1))
+      is("bool", {1, 3}, {false, false, true}, M:all(1, KEEP))
+      is("int64", {3}, {1, 1, 2}, M:count(1))
+      is("int64", {2}, {2, 2}, M:count(2))
+      is("int64", {1, 1}, {4}, M:count(KEEP))
+      -- along the only axis a Lua value
+      local x = numlu.array({3, 0, 5}, I)
+      same(0, x:min(1))
+      same(5, x:max(1))
+      same(2, x:count(1))
+      same(true, x:ge(0):all(1))
+      is("int64", {1}, {5}, x:max(1, KEEP))
+   end)
+
+   it("have the result dtypes of the catalog", function()
+      for _, dtype in ipairs(REAL) do
+         local A = numlu.zeros(2, 3, {dtype = dtype})
+         for _, f in ipairs{min, max} do
+            assert.equals(dtype, f(A, 1).dtype)
+            assert.equals(dtype, f(A, KEEP).dtype)
+            same(A[1], f(A))
+         end
+      end
+      for _, dtype in ipairs{"complex64", "complex128",
+                             table.unpack(REAL)} do
+         local A = numlu.zeros(2, 3, {dtype = dtype})
+         assert.equals("int64", A:count(1).dtype)
+         same(0, A:count())
+      end
+      -- unlike minimum, which computes bool as int64 (#93)
+      local M = numlu.array{true, false}
+      same(false, M:min())
+      same(true, M:max())
+      same(0, M:minimum(M)[2])
+   end)
+
+   it("keep every digit and the limits of the dtype", function()
+      local A = numlu.array({math.maxinteger, math.maxinteger - 1,
+                             math.mininteger, math.mininteger + 1}, I)
+      same(math.maxinteger, A:max())
+      same(math.mininteger, A:min())
+      local U = numlu.array({0, 4294967295, 2147483648}, {dtype = "uint32"})
+      same(4294967295, U:max())
+      same(0, U:min())
+      local F = numlu.array({0.1, -0.1}, {dtype = "float32"})
+      same(F[1], F:max())
+      same(F[2], F:min())
+   end)
+
+   it("have a value for no elements, but not min and max", function()
+      local D = {dtype = "bool"}
+      for name, e in pairs{all = true, any = false, count = 0} do
+         local f = EVERY[name]
+         local result = name == "count" and "int64" or "bool"
+         same(e, f(numlu.zeros(0, D)))
+         same(e, f(numlu.zeros(0, D), 1))
+         is(result, {3}, {e, e, e}, f(numlu.zeros(3, 0, D), 2))
+         is(result, {1, 1}, {e}, f(numlu.zeros(3, 0, D), KEEP))
+         is(result, {0}, {}, f(numlu.zeros(3, 0, D), 1))
+      end
+      local E = numlu.zeros(3, 0)
+      for name, f in pairs{min = min, max = max} do
+         local p = "numlu." .. name .. ": "
+         usage(p .. "an array of shape 3x0 has no elements, so there is no "
+                  .. "value", f, E)
+         usage(p .. "an array of shape 3x0 has no elements, so there is no "
+                  .. "value", f, E, KEEP)
+         usage(p .. "axis 2 of an array of shape 3x0 has length 0, so there "
+                  .. "is no value", f, E, 2)
+         usage(p .. "axis 1 of an array of shape 0x0 has length 0, so there "
+                  .. "is no value", f, numlu.zeros(0, 0), 1)
+         usage(p .. "axis 1 of an array of shape 0 has length 0, so there is "
+                  .. "no value", f, numlu.zeros(0), 1)
+         usage(p .. "axis 2 of an array of shape 3x0 has length 0, so there "
+                  .. "is no value", f, E, 2, {out = numlu.zeros(3)})
+         -- empty only along the other axis
+         is("float64", {0}, {}, f(E, 1))
+         is("float64", {1, 0}, {}, f(E, 1, KEEP))
+      end
+   end)
+
+   it("treat NaN and -0.0 by one rule", function()
+      local nan, inf = numlu.nan, math.huge
+      for _, dtype in ipairs{"float64", "float32"} do
+         local D = {dtype = dtype}
+         for at = 1, 200 do             -- at every place, also alone
+            local A = numlu.ones(200, D)
+            A[at] = nan
+            same(nan, A:min())
+            same(nan, A:max())
+            same(200, A:count())
+            same(nan, A({at, at}):min())
+            same(nan, A({1, at}):max())
+         end
+         is(dtype, {2}, {nan, 1.0}, min(numlu.array({{nan, 1}, {2, 3}}, D),
+                                        1))
+         same(-inf, min(numlu.array({1, -inf, inf}, D)))
+         same(inf, max(numlu.array({1, -inf, inf}, D)))
+         -- equal: the first one counts, in short and in long arrays
+         for _, n in ipairs{2, 300} do
+            for at = 2, n, 7 do
+               for _, z in ipairs{0.0, -0.0} do
+                  local A = numlu.full(n, z, D)
+                  A[at] = -z
+                  same(z, A:min())
+                  same(z, A:max())
+                  A[1] = 1              -- the smallest is now A[2]
+                  same(A[2], A:min())
+                  A[1] = -1
+                  same(A[2], A:max())
+               end
+            end
+         end
+      end
+      same(1, numlu.array{0.0, -0.0, nan}:count())
+      same(2, count(numlu.array({cmplx(0, 0), cmplx(0, 1), cmplx(nan, 0),
+                                 cmplx(-0.0, -0.0)}, Z)))
+   end)
+
+   it("agree with the other functions", function()
+      local A = numlu.seq(1, 24):reshape(4, 6)
+      local B = A:add(1e-9)
+      same(numlu.allclose(A, B), numlu.isclose(A, B):all())
+      B:set(3, 4, 0)
+      same(numlu.allclose(A, B), numlu.isclose(A, B):all())
+      same(A:equal(A), A:eq(A):all())
+      same(1, B:sub(A):abs():gt(1):count())
+      local M = A:mod(5):lt(2)
+      same(M:sum(), M:count())
+      same(M:logical_not():any(), not M:all())
+      same(24 - A:mod(5):eq(0):count(), A:mod(5):count())
+   end)
+
+   it("take {out} by the rules of the result dtype", function()
+      local M = numlu.array{{true, false}, {true, true}}
+      local B = numlu.zeros(2, {dtype = "bool"})
+      assert.is_true(rawequal(B, M:all(1, {out = B})))
+      is("bool", {2}, {true, false}, B)
+      B = numlu.zeros(2, I)
+      M:any(1, {out = B})
+      is("int64", {2}, {1, 1}, B)
+      B = numlu.zeros(2)
+      M:count(1, {out = B})
+      is("float64", {2}, {2.0, 1.0}, B)
+      local S = numlu.array({{5, -3}, {7, 2}}, {dtype = "int16"})
+      B = numlu.zeros(2, {dtype = "int16"})
+      S:min(1, {out = B})
+      is("int16", {2}, {5, -3}, B)
+      S:max(2, {out = S(":", 2)})       -- in the array itself
+      is("int16", {4}, {5, 7, 5, 7}, S:ravel())
+      usage("numlu.max: option 'out' is an array of dtype float64, which "
+               .. "does not take the int16 result",
+            max, S, 1, {out = numlu.zeros(2)})
+      usage("numlu.count: option 'out' is an array of dtype bool, which does "
+               .. "not take the int64 result", count, M, 1,
+            {out = numlu.zeros(2, {dtype = "bool"})})
+   end)
+end)
+
 describe("{out = B} of a reduction", function()
    it("takes the result and is returned", function()
       local A = numlu.array({{1, 2, 3}, {4, 5, 6}}, I)
@@ -288,8 +516,9 @@ describe("{out = B} of a reduction", function()
    end)
 
    it("needs a result that is an array", function()
-      local A, B = numlu.ones(2, 3), numlu.zeros(1)
-      for name, f in pairs(FUNCS) do
+      local B = numlu.zeros(1)
+      for name, f in pairs(EVERY) do
+         local A = onesFor(name, 2, 3)
          local none = "numlu." .. name .. ": option 'out' needs an axis; the "
             .. "result over all elements is a Lua value"
          usage(none, f, A, {out = B})
@@ -327,12 +556,13 @@ describe("a reduction refuses", function()
    local A = numlu.ones(2, 3)
 
    it("an axis that does not exist", function()
-      for name, f in pairs(FUNCS) do
+      for name, f in pairs(EVERY) do
          local p = "numlu." .. name .. ": axis "
-         usage(p .. "0: axes are 1..2 (axes count from 1)", f, A, 0)
-         usage(p .. "-1: axes are 1..2; the last axis is A.ndim", f, A, -1)
-         usage(p .. "3: axes are 1..2", f, A, 3, KEEP)
-         usage(p .. "2: the only axis is 1", f, A:ravel(), 2)
+         local B = onesFor(name, 2, 3)
+         usage(p .. "0: axes are 1..2 (axes count from 1)", f, B, 0)
+         usage(p .. "-1: axes are 1..2; the last axis is A.ndim", f, B, -1)
+         usage(p .. "3: axes are 1..2", f, B, 3, KEEP)
+         usage(p .. "2: the only axis is 1", f, B:ravel(), 2)
       end
    end)
 
@@ -364,7 +594,28 @@ describe("a reduction refuses", function()
             sum, A, 1, {out = 1})
    end)
 
-   it("storage types", function()
+   it("numbers where it needs truth values", function()
+      for _, name in ipairs{"all", "any"} do
+         for _, dtype in ipairs{"int64", "float64", "complex128",
+                                table.unpack(STORAGE)} do
+            usage(("numlu.%s: needs a bool array, got %s; A:ne(0) gives "
+                      .. "one"):format(name, dtype), EVERY[name],
+                  numlu.ones(2, 2, {dtype = dtype}))
+         end
+      end
+   end)
+
+   it("complex values where it compares", function()
+      for _, name in ipairs{"min", "max"} do
+         for _, dtype in ipairs{"complex64", "complex128"} do
+            usage("numlu." .. name .. ": is not defined for complex values; "
+                     .. "A:real() and A:abs() give real ones", EVERY[name],
+                  numlu.ones(2, {dtype = dtype}), 1)
+         end
+      end
+   end)
+
+   it("storage types in sum, prod and mean", function()
       for name, f in pairs(FUNCS) do
          for _, dtype in ipairs(STORAGE) do
             local S = numlu.ones(2, 2, {dtype = dtype})

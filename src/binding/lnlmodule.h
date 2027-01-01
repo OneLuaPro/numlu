@@ -53,8 +53,8 @@
    #264), lnl_joinFuncs in lnljoin.c (concat, stack, no methods: they take
    a list; #264), lnl_elemFuncs in lnlelem.c (the elementwise functions,
    methods too; declared in lnlelem.h, #272), lnl_selectFuncs there (where,
-   no method; #276), lnl_reduceFuncs in lnlreduce.c (mean, prod, sum, methods
-   too; #277), lnl_printFuncs in lnlprint.c (printoptions; #265), then
+   no method; #276), lnl_reduceFuncs in lnlreduce.c (the reductions, methods
+   too; #277, #278), lnl_printFuncs in lnlprint.c (printoptions; #265), then
    lnl_callFuncs in lnlcall.c (gcoptions, memstats; declared in lnlcall.h,
    #253) */
 extern const luaL_Reg lnl_createFuncs[];

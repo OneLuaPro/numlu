@@ -6,9 +6,9 @@
 */
 
 /*
-** lnlreduce.c - the reductions: sum, prod, mean (task red-sum; design
-** sections 8, 11 and 13, #24, #26, #35, #61, #72, #92, #94, #138, #196,
-** #222, #277; G107)
+** lnlreduce.c - the reductions: sum, prod, mean (task red-sum), min, max,
+** all, any, count (task red-minmax; design sections 8, 11 and 13, #24, #26,
+** #35, #61, #72, #92, #94, #138, #140, #196, #222, #277, #278; G107)
 **
 ** reduce() is one call of a reduction: the axis, which is optional by
 ** position, the options, and the three forms of the result - a Lua value
@@ -52,12 +52,13 @@ result have length 1.
 With `{out = B}` the result goes into `B`, and the function returns `B`.
 `B` has exactly the shape of the result, and its dtype takes the result
 without loss of kind (int64 into float64 or complex128, float64 into
-complex128). It may share memory with the array. Where the result is a Lua
-value, `out` is an error.
+complex128; a storage type only into the same one). It may share memory with
+the array. Where the result is a Lua value, `out` is an error.
 
 The storage types (int8 to uint32, float32, complex64) do not compute;
-convert with `A:astype("float64")`. A NaN among the elements makes the
-result NaN.
+convert with `A:astype("float64")`. `min`, `max` and `count` only look at
+the elements and take them as they are. A NaN among the elements makes the
+result of `sum`, `prod`, `mean`, `min` and `max` NaN.
 @section reductions
 */
 
@@ -94,6 +95,38 @@ static int reduceAll(lnl_Call *call, const nl_Array *a, int fn, int result,
   return 1;
 }
 
+/* Raises the error for an array a whose dtype the function fn does not
+   take (API catalog section 21, read from the table of the kernels) */
+static int refuse(lua_State *L, const char *fname, const nl_Array *a,
+                  int fn) {
+  const nl_ReduceKern *row = nl_kernReduce[fn];
+  if (row[NL_FLOAT64].result == NL_NOTYPE)      /* only bool */
+    return lnl_error(L, fname, "needs a bool array, got %s; A:ne(0) gives "
+                     "one", nl_dtype(a->dtype)->name);
+  if (row[NL_COMPLEX128].result == NL_NOTYPE
+      && nl_dtype(a->dtype)->kind == NL_KIND_COMPLEX)
+    return lnl_error(L, fname, "is not defined for complex values; "
+                     "A:real() and A:abs() give real ones");
+  return lnl_refuseStorage(L, fname, a->dtype);
+}
+
+/* Raises the error for min and max of no elements: over the whole array
+   (axis < 0) or along an axis of length 0. An array that is empty because
+   of another axis gives an empty result (#196). */
+static void checkElements(lua_State *L, const char *fname,
+                          const nl_Array *a, int fn, int axis) {
+  const int64_t n = axis < 0 ? nl_arrayCount(a) : nl_arrayShape(a)[axis];
+  if (n > 0 || !nl_reduceNeedsElement(fn))
+    return;
+  lnl_pushShape(L, a->ndim, nl_arrayShape(a));
+  if (axis < 0)
+    lnl_error(L, fname, "an array of shape %s has no elements, so there is "
+              "no value", lua_tostring(L, -1));
+  else
+    lnl_error(L, fname, "axis %d of an array of shape %s has length 0, so "
+              "there is no value", axis + 1, lua_tostring(L, -1));
+}
+
 /* The function fname(A [, axis] [, {keepdims, out}]) with the code fn:
    pushes the result. Returns 1. */
 static int reduce(lua_State *L, const char *fname, int fn) {
@@ -120,7 +153,7 @@ static int reduce(lua_State *L, const char *fname, int fn) {
   lnl_checkOptions(L, opts, fname, reduceOpts, v);
   result = nl_kernReduce[fn][a->dtype].result;
   if (result == NL_NOTYPE)
-    return lnl_refuseStorage(L, fname, a->dtype);
+    return refuse(L, fname, a, fn);
   if (v[1].type != 0 && axis < 0)
     return lnl_error(L, fname, "option 'out' needs an axis; the result over "
                      "all elements is a Lua value");
@@ -128,6 +161,7 @@ static int reduce(lua_State *L, const char *fname, int fn) {
     return lnl_error(L, fname, "option 'out': along the only axis the "
                      "result is a Lua value; {keepdims = true} makes it an "
                      "array of length 1");
+  checkElements(L, fname, a, fn, axis);
   if (axis < 0 || (a->ndim == 1 && !v[0].b))
     return reduceAll(&call, a, fn, result, v[0].b);
   for (k = 0; k < a->ndim; k++)
@@ -234,8 +268,137 @@ static int l_mean(lua_State *L) {
   return reduce(L, "numlu.mean", NL_RED_MEAN);
 }
 
+/***
+The smallest element.
+The result has the dtype of the array, also a storage type: without an axis
+it is a Lua integer for an integer array and a Boolean for a bool array,
+where false is smaller than true. If an element is NaN, the result is NaN.
+`-0.0` and `0.0` are equal; of equal elements the first one is the result.
+
+No elements have no smallest one: an empty array is an error, and with an
+axis, this axis of length 0 is one. An array that is empty only along
+another axis gives an empty array.
+
+The smaller element of each pair of two arrays is `minimum`.
+Also available as method `A:min(1)`.
+NumPy: `np.min(a, axis=0)` · Fortran: `minval(A, dim=1)`
+@function min
+@tparam numlu.array A an array; not complex
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Lua value, or an array (`numlu.array`) of the dtype of `A`
+@raise an `error()` for a complex array, no elements, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+print(A:min())                        --> 1.0
+local S = A:min(1)                    -- of each column
+print(S[1], S[2], S[3])               --> 2.0  1.0  3.0
+*/
+static int l_min(lua_State *L) {
+  return reduce(L, "numlu.min", NL_RED_MIN);
+}
+
+/***
+The largest element.
+The rules are those of `min`: the dtype of the array, also a storage type,
+NaN if an element is NaN, the first of equal elements, and an error where
+there are no elements. So clipped raw data show without a conversion:
+`raw:max() == 32767` for an int16 array.
+
+The larger element of each pair of two arrays is `maximum`.
+Also available as method `A:max(1)`.
+NumPy: `np.max(a, axis=0)` · Fortran: `maxval(A, dim=1)`
+@function max
+@tparam numlu.array A an array; not complex
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Lua value, or an array (`numlu.array`) of the dtype of `A`
+@raise an `error()` for a complex array, no elements, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{{4, 1, 3}, {2, 5, 6}}
+print(A:max())                        --> 6.0
+print(A:max(2)[1])                    --> 4.0
+local N = A:div(A:max(1, {keepdims = true})) -- the largest of a column is 1
+print(N(1, 1), N(2, 1))               --> 1.0  0.5
+*/
+static int l_max(lua_State *L) {
+  return reduce(L, "numlu.max", NL_RED_MAX);
+}
+
+/***
+Whether all elements are true.
+Only for bool arrays, as the comparisons give them; numbers are an error,
+because `if A:all() then` on numbers is nearly always a forgotten
+comparison: `A:ne(0):all()` tests for elements that are not 0. Without an
+axis the result is a Boolean. For no elements it is true.
+Also available as method `M:all(1)`.
+NumPy: `np.all(m, axis=0)` (numbers too) · Fortran: `all(M, dim=1)`
+@function all
+@tparam numlu.array M an array; of dtype bool
+@int[opt] axis the axis to go along, `1 … M.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Boolean, or a bool array (`numlu.array`)
+@raise an `error()` for an array that is not bool, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{{1, 2}, {-3, 4}}
+if A:gt(-5):all() then print("all above -5") end --> all above -5
+local S = A:gt(0):all(1)              -- of each column
+print(S[1], S[2])                     --> false  true
+*/
+static int l_all(lua_State *L) {
+  return reduce(L, "numlu.all", NL_RED_ALL);
+}
+
+/***
+Whether at least one element is true.
+Only for bool arrays, as `all`. Without an axis the result is a Boolean.
+For no elements it is false.
+Also available as method `M:any(1)`.
+NumPy: `np.any(m, axis=0)` (numbers too) · Fortran: `any(M, dim=1)`
+@function any
+@tparam numlu.array M an array; of dtype bool
+@int[opt] axis the axis to go along, `1 … M.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Boolean, or a bool array (`numlu.array`)
+@raise an `error()` for an array that is not bool, an axis that does not
+exist and an `out` that does not fit
+@usage local A = numlu.array{1, 0/0, 3}
+print(A:isnan():any())                --> true
+*/
+static int l_any(lua_State *L) {
+  return reduce(L, "numlu.any", NL_RED_ANY);
+}
+
+/***
+Number of elements that are true or not 0.
+For a bool array it counts the true elements, for numbers of every dtype,
+storage types and complex ones too, those that are not 0. NaN is not 0 and
+counts; `-0.0` is 0. The count of no elements is 0.
+Also available as method `A:count(1)`.
+NumPy: `np.count_nonzero(a, axis=0)` · Fortran: `count(M, dim=1)`
+@function count
+@tparam numlu.array A an array; of any dtype
+@int[opt] axis the axis to go along, `1 … A.ndim`; without it all elements
+@tparam[opt] table opts `keepdims` (default `false`), `out`
+@return a Lua integer, or an int64 array (`numlu.array`)
+@raise an `error()` for an axis that does not exist and an `out` that does
+not fit
+@usage local A = numlu.array{{1, 0, 3}, {0, 0, 6}}
+print(A:count())                      --> 3
+print(A:gt(2):count())                --> 2
+print(A:count(1)[2])                  --> 0
+*/
+static int l_count(lua_State *L) {
+  return reduce(L, "numlu.count", NL_RED_COUNT);
+}
+
 const luaL_Reg lnl_reduceFuncs[] = {
+  {"all", l_all},
+  {"any", l_any},
+  {"count", l_count},
+  {"max", l_max},
   {"mean", l_mean},
+  {"min", l_min},
   {"prod", l_prod},
   {"sum", l_sum},
   {NULL, NULL}

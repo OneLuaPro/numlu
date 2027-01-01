@@ -555,8 +555,60 @@ def reduce_files(out):
                      np.array([fn(a[:n]) for n in REDUCE_LENGTHS]))
 
 
+# ----------------------------------------------------------------------
+# minmax/: min, max, all, any and count (task red-minmax, reduce_spec.lua)
+
+# around the 64 partial results of min and max of floats
+MINMAX_LENGTHS = [1, 2, 3, 16, 63, 64, 65, 127, 128, 129, 130, 191, 192, 193,
+                  194, 299, 301, 400, 900, 901, 1001]
+
+
+def minmax_files(out):
+    """<dtype>.npy, 1001 elements of each dtype: random values whose range
+    grows with the index, so that the extremes change; zeros among them from
+    index 300 on, one NaN at index 900 of the floats, and for bool true up
+    to index 299. lengths.npy; <dtype>_count.npy, _min.npy and _max.npy (not
+    for the complex dtypes), and bool_all.npy and bool_any.npy (any of the
+    elements inverted): the values for the first n elements, n from
+    lengths.npy. No zero is negative, because NumPy may give either of two
+    equal elements."""
+    d = os.path.join(out, "minmax")
+    rng = np.random.Generator(np.random.PCG64(278))
+    n = 1001
+    grow = np.arange(1, n + 1) / n
+
+    def write(name, a):
+        save(os.path.join(d, name + ".npy"), a)
+        ops = [("count", np.count_nonzero)]
+        if a.dtype.kind != "c":
+            ops += [("min", np.min), ("max", np.max)]
+        if name == "bool":
+            ops += [("all", np.all), ("any", lambda x: np.any(~x))]
+        for op, fn in ops:
+            save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                 np.array([fn(a[:k]) for k in MINMAX_LENGTHS]))
+
+    save(os.path.join(d, "lengths.npy"), np.array(MINMAX_LENGTHS))
+    zeros = (np.arange(n) >= 300) & (rng.random(n) < 0.2)
+    write("bool", (np.arange(n) < 300) | (rng.random(n) < 0.5))
+    for name in ("int8", "uint8", "int16", "uint16", "int32", "uint32",
+                 "int64"):
+        info = np.iinfo(name)
+        x = rng.uniform(0.01 if info.min == 0 else -1, 1, n) * grow
+        a = np.array([int(v * info.max) for v in x], dtype=name)
+        a[zeros] = 0
+        write(name, a)
+    for name in ("float32", "float64", "complex64", "complex128"):
+        x = rng.uniform(-1, 1, n) * grow * 1e6
+        x[zeros] = 0.0
+        x[900] = np.nan
+        if name.startswith("complex"):
+            x = x + 1j * np.where(rng.random(n) < 0.5, 0.0, x)
+        write(name, x.astype(name))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
-          vml_files, vmlz_files, mask_files, reduce_files]
+          vml_files, vmlz_files, mask_files, reduce_files, minmax_files]
 
 
 # ----------------------------------------------------------------------

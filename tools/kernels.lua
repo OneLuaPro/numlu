@@ -71,13 +71,20 @@
 --
 --   reduce{"name", ...}   nl_kernReduce
 --
--- Their fields int, real and complex hold a C expression in a, the value
--- of the elements so far, and x, the next element, which is computed for
--- one element after the other and begins with the first one itself; or
--- pairwise, the sum of NumPy. The value has the dtype int64, float64 or
--- complex128 of the field. bool counts as int64, both without int as
--- float64; storage types are refused. The ldoc blocks stand in
--- src/binding/lnlreduce.c.
+-- Their fields bool, int, real and complex hold a C expression in a, the
+-- value of the elements so far, and x, the next element, which is computed
+-- for one element after the other and begins with the first one itself; or
+-- pairwise, the sum of NumPy. The value has the dtype bool, int64, float64
+-- or complex128 of the field. bool without a field of its own counts as
+-- int64, both without int as float64; storage types are refused. In place
+-- of the fields:
+--   select = "<"          the first of the smallest elements (">": of the
+--                         largest), or the first NaN if there is one;
+--                         every dtype but the complex ones, in the dtype
+--                         of the elements
+--   as = "bool"           beside int: every dtype; x is 1 for an element
+--                         that is not 0 (NaN is not), 0 otherwise
+-- The ldoc blocks stand in src/binding/lnlreduce.c.
 
 -- luacheck: read globals convert conj fill equal isclose
 -- luacheck: read globals unary binary clip where zero vml
@@ -948,7 +955,7 @@ binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)",
        doc = [[
 The smaller of two elements.
 NaN wins: where one of the two is NaN, the result is NaN. Two int64 or bool
-arrays give int64. The smallest element of one array is another function.
+arrays give int64. The smallest element of one array is `min`.
 Also available as method `A:minimum(B)`; `A:minimum(5)` cuts off at 5.
 NumPy: `np.minimum(a, b)` (bool stays bool) · Fortran: `min(A, B)`
 @function minimum
@@ -969,7 +976,7 @@ binary{"maximum", int = "nl_imax(x, y)", real = "nl_ffmax(x, y)",
        doc = [[
 The larger of two elements.
 NaN wins: where one of the two is NaN, the result is NaN. Two int64 or bool
-arrays give int64. The largest element of one array is another function.
+arrays give int64. The largest element of one array is `max`.
 Also available as method `A:maximum(B)`; `A:maximum(0)` replaces negative
 elements by 0.
 NumPy: `np.maximum(a, b)` (bool stays bool) · Fortran: `max(A, B)`
@@ -1250,3 +1257,8 @@ reduce{"sum", int = "nl_iadd(a, x)", real = pairwise, complex = pairwise}
 reduce{"prod", int = "nl_imul(a, x)", real = "a * x",
        complex = "nl_cmul(a, x)"}
 reduce{"mean", real = pairwise, complex = pairwise}
+reduce{"min", select = "<"}
+reduce{"max", select = ">"}
+reduce{"all", bool = "a & x"}
+reduce{"any", bool = "a | x"}
+reduce{"count", as = "bool", int = "nl_iadd(a, x)"}

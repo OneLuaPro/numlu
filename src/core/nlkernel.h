@@ -251,16 +251,23 @@ typedef struct nl_ZeroCtx {
    floordiv and mod give 0 for a divisor 0 and never trap. */
 extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
 
-/* ---- Reductions (red-sum) ------------------------------------------------
+/* ---- Reductions (red-sum, red-minmax) ------------------------------------
 ** The functions that make one value of many elements, along one axis or
-** over a whole array (design section 11, #26, #61, #196, #277). Their walk
-** is nlreduce.h; no other file calls these kernels. */
+** over a whole array (design section 11, #26, #61, #196, #277, #278). Their
+** walk is nlreduce.h; no other file calls these kernels. */
 
 #define NL_RED_SUM  0
 #define NL_RED_PROD 1
 #define NL_RED_MEAN 2             /* the kernels of a sum in float64 or
                                      complex128; the walk divides */
-#define NL_NREDUCE  3
+#define NL_RED_MIN  3             /* min and max keep the dtype of the
+                                     elements; the first of equal elements
+                                     and the first NaN count */
+#define NL_RED_MAX  4
+#define NL_RED_ALL  5             /* only bool */
+#define NL_RED_ANY  6
+#define NL_RED_COUNT 7            /* the elements that are not 0 */
+#define NL_NREDUCE  8
 
 /* The most sequences of one call */
 #define NL_RED_STRIP 128

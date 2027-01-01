@@ -7,8 +7,9 @@
 
 /*
 ** nlreduce.c - the walk of the reductions over a whole array and along one
-** axis (task red-sum; design section 11, #26, #61, #196, #277). Tested by
-** test_core_reduce.c against references written another way.
+** axis (tasks red-sum and red-minmax; design section 11, #26, #61, #196,
+** #277, #278). Tested by test_core_reduce.c against references written
+** another way.
 **
 ** As in nliter.c a pointer is formed only for an element that exists.
 */
@@ -16,6 +17,7 @@
 #include "nlport.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "nlreduce.h"
 
@@ -33,8 +35,13 @@
    would cost more than its few elements */
 #define SHORT_AXIS 16
 
-/* An accumulator of any result dtype: int64, float64 or complex128 */
+/* After so many elements all and any look whether the value is decided */
+#define DECIDE 4096
+
+/* An accumulator of any result dtype; min and max also have those of the
+   storage types, which only the kernels and the copy of the value touch */
 typedef union Acc {
+  uint8_t b;
   int64_t i;
   double d;
   nl_Complex z;
@@ -101,7 +108,10 @@ static void setEmpty(const nl_ReduceKern *k, int fn, int64_t m, void *acc) {
   const double d = fn == NL_RED_MEAN ? (double)NAN
     : fn == NL_RED_PROD ? 1.0 : 0.0;
   int64_t j;
-  if (k->result == NL_INT64)
+  if (k->result == NL_BOOL)
+    for (j = 0; j < m; j++)
+      ((uint8_t *)acc)[j] = fn == NL_RED_ALL;
+  else if (k->result == NL_INT64)
     for (j = 0; j < m; j++)
       ((int64_t *)acc)[j] = (int64_t)d;         /* no mean */
   else if (k->result == NL_FLOAT64)
@@ -241,7 +251,18 @@ static const nl_ReduceKern *kernelOf(int fn, const nl_Array *a) {
   return k->run != NULL ? k : NULL;
 }
 
+int nl_reduceNeedsElement(int fn) {
+  return fn == NL_RED_MIN || fn == NL_RED_MAX;
+}
+
+/* Whether no further element changes the value acc of all or any */
+static int decided(int fn, const Acc *acc) {
+  return (fn == NL_RED_ALL && acc->b == 0)
+         || (fn == NL_RED_ANY && acc->b != 0);
+}
+
 int nl_reduceAll(const nl_Array *a, int fn, void *value) {
+  const int stops = fn == NL_RED_ALL || fn == NL_RED_ANY;
   const nl_ReduceKern *k = kernelOf(fn, a);
   Stream st;
   Acc acc;
@@ -249,6 +270,8 @@ int nl_reduceAll(const nl_Array *a, int fn, void *value) {
   if (k == NULL || value == NULL)
     return NL_EINVAL;
   n = nl_arrayCount(a);
+  if (n == 0 && nl_reduceNeedsElement(fn))
+    return NL_EINVAL;
   if (n == 0) {
     setEmpty(k, fn, 1, &acc);
   } else {
@@ -263,18 +286,17 @@ int nl_reduceAll(const nl_Array *a, int fn, void *value) {
         len = streamRun(&st);
         if (len < GATHER)
           len = left < GATHER ? left : GATHER;
+        else if (stops && len > DECIDE)
+          len = DECIDE;
         p = streamTake(&st, len, &s);
         k->run(left == n, len, 1, &acc, p, s, 0);
+        if (stops && decided(fn, &acc))
+          break;
       }
     }
     finish(k, fn, n, 1, &acc);
   }
-  if (k->result == NL_INT64)
-    *(int64_t *)value = acc.i;
-  else if (k->result == NL_FLOAT64)
-    *(double *)value = acc.d;
-  else
-    *(nl_Complex *)value = acc.z;
+  memcpy(value, &acc, (size_t)sizeOf(k->result));
   return NL_OK;
 }
 
@@ -439,6 +461,8 @@ int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
     return NL_EINVAL;
   if (!fits(out, a, axis))
     return NL_ESHAPE;
+  if (nl_arrayShape(a)[axis] == 0 && nl_reduceNeedsElement(fn))
+    return NL_EINVAL;
   if (nl_arrayCount(out) == 0)
     return NL_OK;
   if (nl_iterOverlap(out, a) == NL_OVERLAP_NO) {

@@ -1,18 +1,26 @@
 # Introduction
 
-numlu is a package of N-D arrays for Lua 5.5, part of the
-[OneLuaPro](https://github.com/OneLuaPro) distribution. It is familiar to
-NumPy users, but it counts like Fortran and MATLAB: indices and axes start
-at 1, and arrays are stored in column order. Linear algebra, FFT, random
-numbers and the elementwise functions run on Intel oneMKL, which is linked
-into the module. numlu is developed at
+numlu is a package of N-D arrays for Lua 5.5 on Windows and Linux. It is
+familiar to NumPy users, but it counts like Fortran and MATLAB: indices and
+axes start at 1, and arrays are stored in column order. Linear algebra, FFT,
+random numbers and the elementwise functions run on Intel oneMKL, which is
+linked into the module. numlu is developed at
 [github.com/OneLuaPro/numlu](https://github.com/OneLuaPro/numlu) and
-released under the MIT license.
+released under the MIT license; the `README.md` there shows how to build it
+with the standard Lua 5.5.
 
-**Status:** numlu is under development and not usable yet. The manual
-describes numlu as it is designed; the functions arrive one by one, and the
-reference (the modules in the index) lists only what exists today. The
-file `PLAN.md` in the repository shows the state task by task.
+**Status:** numlu is under development; version 0.1 is not released yet, and
+names may still change. Working today: creating, indexing, writing, joining
+and printing arrays, views and slices, the elementwise functions,
+comparisons and `where`, the reductions `sum`, `prod`, `mean`, `min`,
+`max`, `all`, `any` and `count`, arrays shared between lanes, and the C API.
+Still to come: the other reductions such as `std`, sorting, the operators
+`+ - * /` on arrays, linear algebra, random numbers, statistics, file
+formats and FFT. The manual describes numlu as it is designed, so some
+examples use functions that do not exist yet; the reference (the modules in
+the index) lists only what exists today. The file
+[PLAN.md](https://github.com/OneLuaPro/numlu/blob/main/PLAN.md) shows the
+state task by task.
 
 ## Loading
 
@@ -71,6 +79,26 @@ numlu.arange(1, 5)
 
 ```lua
 local numlu = require "numlu"
+
+-- Three channels (rows) with four samples each; -1 marks a failed reading
+local U = numlu.array{{1.0, 1.2,  -1, 1.1},
+                      {2.0, 2.1, 2.3, 2.2},
+                      {0.5,  -1, 0.4, 0.6}}
+local valid = U:ge(0)                 -- elementwise, a bool array
+print(valid:count(2))                 -- the valid samples of each channel
+-- numlu.array<int64>(3)
+--   3  4  3
+print(U:max(), valid:all())           -- 2.3  false
+local second = U(2, ":")              -- a view of row 2, no copy
+second:fill(0)                        -- so this writes into U
+print(U:max(2))                       -- the largest sample of each channel
+-- numlu.array<float64>(3)
+--   1.2  0.0  0.6
+```
+
+With the operators and `numlu.linalg`, which are still to come:
+
+```lua
 local linalg = numlu.linalg
 
 local A = numlu.array{{4, 1}, {2, 3}} -- the inner tables are rows: 2 x 2

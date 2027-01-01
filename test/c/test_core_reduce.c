@@ -7,8 +7,8 @@
 
 /*
 ** test_core_reduce.c - the reductions: their table, the walk over a whole
-** array and the walk along one axis (task red-sum; design section 11, #26,
-** #61, #196, #277)
+** array and the walk along one axis (tasks red-sum and red-minmax; design
+** section 11, #26, #61, #92, #140, #196, #277, #278)
 **
 ** The result dtypes are checked against a table written out here after
 ** section 21 of the API catalog. Every value is compared bit by bit with a
@@ -53,23 +53,70 @@ static double rndReal(int tame) {
   return ldexp(u - 0.5, (int)rnd(-10, 10));
 }
 
+/* What the elements are for: ORDER, sums that depend on the order; TAME,
+   products that stay finite; PICK, min, max and count: many zeros of both
+   signs and equal values, infinities, in some arrays NaNs that differ in
+   their bits */
+#define ORDER 0
+#define TAME  1
+#define PICK  2
+
+/* The character of one array, drawn by fillRandom */
+static int truth;                 /* of 64 bools so many are true */
+static int signs;                 /* PICK: 0 both signs, 1 none below 0, -1
+                                     none above 0 */
+static int nans;                  /* PICK: whether there are NaNs */
+
+static double rndPick(void) {
+  static const double some[6] = {0.0, -0.0, 0.0, -0.0, 1.0,
+                                 (double)INFINITY};
+  double x;
+  if (nans && rnd(0, 40) == 0)
+    return bitsDouble((next64() & 1 ? UINT64_C(0x7ff8000000000000)
+                       : UINT64_C(0xfff8000000000000))
+                      | (uint64_t)rnd(0, 3) << 40);   /* fits float32 */
+  if (rnd(0, 1))
+    x = some[rnd(0, 5)];
+  else
+    x = (double)(float)rndReal(0);
+  if (x == 0 || (signs == 0 && rnd(0, 1)))
+    return x;
+  return signs < 0 ? -fabs(x) : fabs(x);
+}
+
 /* Writes a random element of dtype d */
-static void putRandom(int d, char *p, int tame) {
+static void putRandom(int d, char *p, int what) {
   if (d == NL_BOOL) {
-    static const unsigned char bytes[4] = {0, 1, 1, 0x80};
-    *p = (char)bytes[rnd(0, 3)];                /* every byte but 0 is
-                                                   true */
-  } else if (d == NL_INT64) {
-    putInt(d, p, tame ? rnd(-9, 9) | 1 : (int64_t)next64());
-  } else if (d == NL_FLOAT64) {
-    double x = rndReal(tame);
-    memcpy(p, &x, 8);
+    static const unsigned char bytes[3] = {1, 1, 0x80};
+    *p = rnd(0, 63) < truth ? (char)bytes[rnd(0, 2)] : 0; /* every byte but
+                                                             0 is true */
+  } else if (kindOf(d) == NL_KIND_INT) {
+    int64_t lo, hi, v;
+    intRange(d, &lo, &hi);
+    if (what != ORDER && rnd(0, 1)) {
+      v = rnd(lo < 0 ? -9 : 0, 9);
+      putInt(d, p, what == TAME ? v | 1 : v);
+    } else if (d == NL_INT64) {
+      putInt(d, p, (int64_t)next64());
+    } else {
+      putInt(d, p, rnd(lo, hi));
+    }
   } else {
-    putComplex(d, p, rndReal(tame), rndReal(tame));
+    const double re = what == PICK ? rndPick() : rndReal(what);
+    const double im = what == PICK ? rndPick() : rndReal(what);
+    if (d == NL_FLOAT64)
+      memcpy(p, &re, 8);
+    else if (d == NL_FLOAT32)
+      putFloat(p, re);
+    else
+      putComplex(d, p, re, im);
   }
 }
 
-static const int DTYPES[4] = {NL_BOOL, NL_INT64, NL_FLOAT64, NL_COMPLEX128};
+/* The elements that test the function fn */
+static int whatFor(int fn) {
+  return fn == NL_RED_PROD ? TAME : fn <= NL_RED_MEAN ? ORDER : PICK;
+}
 
 /* An array of random layout: order[0] is the axis with the smallest
    stride */
@@ -139,13 +186,17 @@ static char *at(const nl_Array *a, const int64_t *idx) {
   return p;
 }
 
-static void fillRandom(const nl_Array *a, int tame) {
+static void fillRandom(const nl_Array *a, int what) {
+  static const int odds[5] = {0, 1, 32, 63, 64};
   int64_t idx[NL_MAXDIM] = {0};
   int32_t k;
+  truth = odds[rnd(0, 4)];
+  signs = (int)rnd(-1, 1);
+  nans = rnd(0, 3) == 0;
   if (nl_arrayCount(a) == 0)
     return;
   do {
-    putRandom(a->dtype, at(a, idx), tame);
+    putRandom(a->dtype, at(a, idx), what);
     for (k = 0; k < a->ndim; k++) {
       if (++idx[k] < nl_arrayShape(a)[k])
         break;
@@ -189,12 +240,36 @@ static double refSum(const double *x, int64_t n, int lanes, int64_t leaf) {
   return sum;
 }
 
-/* The value of fn over the n elements of dtype d in v */
+/* min (sign 1) and max (sign -1) of the n >= 1 elements in v: the first
+   NaN, otherwise the first element that no other one is beyond */
+static Value refPick(int d, const Value *v, int64_t n, int sign) {
+  const int real = kindOf(d) == NL_KIND_FLOAT;
+  int64_t i, best = 0;
+  for (i = 0; i < n && real; i++)
+    if (isnan(v[i].re))
+      return v[i];
+  for (i = 1; i < n; i++)
+    if (real ? sign * v[i].re < sign * v[best].re
+        : sign > 0 ? v[i].iv < v[best].iv : v[i].iv > v[best].iv)
+      best = i;
+  return v[best];
+}
+
+/* The value of fn over the n elements of dtype d in v (min and max: n >=
+   1) */
 static Value refValue(int fn, int d, const Value *v, int64_t n) {
   const int result = nl_kernReduce[fn][d].result;
   Value r = {0, 0.0, 0.0};
   int64_t i;
-  if (n == 0) {
+  if (fn == NL_RED_MIN || fn == NL_RED_MAX) {
+    r = refPick(d, v, n, fn == NL_RED_MIN ? 1 : -1);
+  } else if (fn == NL_RED_ALL || fn == NL_RED_ANY || fn == NL_RED_COUNT) {
+    for (i = 0; i < n; i++)
+      r.iv += kindOf(d) <= NL_KIND_INT ? v[i].iv != 0
+        : !(v[i].re == 0 && v[i].im == 0);
+    if (fn != NL_RED_COUNT)
+      r.iv = fn == NL_RED_ALL ? r.iv == n : r.iv > 0;
+  } else if (n == 0) {
     r.iv = fn == NL_RED_PROD;
     r.re = fn == NL_RED_PROD ? 1.0 : fn == NL_RED_SUM ? 0.0 : (double)NAN;
     r.im = fn == NL_RED_MEAN ? (double)NAN : 0.0;
@@ -238,11 +313,13 @@ static Value refValue(int fn, int d, const Value *v, int64_t n) {
 
 /* Writes the value r, which has the dtype from, as an element of dtype to */
 static void putValue(int from, Value r, int to, char *p) {
-  double re = from == NL_INT64 ? (double)r.iv : r.re;
-  if (to == NL_INT64)
+  double re = realOf(from, r);
+  if (kindOf(to) <= NL_KIND_INT)
     putInt(to, p, r.iv);
   else if (to == NL_FLOAT64)
     memcpy(p, &re, 8);
+  else if (to == NL_FLOAT32)
+    putFloat(p, re);
   else
     putComplex(to, p, re, from == NL_COMPLEX128 ? r.im : 0.0);
 }
@@ -283,6 +360,13 @@ static void checkAll(const Made *v, int fn) {
   }
   memset(got, 0x5a, sizeof got);
   memset(want, 0x5a, sizeof want);
+  if (n == 0 && nl_reduceNeedsElement(fn)) {    /* no value: nothing is
+                                                   written */
+    NL_CHECK_I64(nl_reduceAll(a, fn, got), ==, NL_EINVAL);
+    NL_CHECK(memcmp(got, want, sizeof got) == 0);
+    free(list);
+    return;
+  }
   putValue(result, refValue(fn, a->dtype, list, n), result, (char *)want);
   NL_CHECK_I64(nl_reduceAll(a, fn, got), ==, NL_OK);
   NL_CHECK_MSG(memcmp(got, want, sizeof got) == 0,
@@ -300,6 +384,7 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
   const nl_Array *a = v->a;
   const int64_t *shape = nl_arrayShape(a);
   const int result = nl_kernReduce[fn][a->dtype].result;
+  const int none = shape[axis] == 0 && nl_reduceNeedsElement(fn);
   Value *list = (Value *)malloc((size_t)(shape[axis] + 1) * sizeof *list);
   int64_t small[NL_MAXDIM], idx[NL_MAXDIM] = {0}, bytes;
   char *before, *memory;
@@ -321,7 +406,7 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
     abort();
   memset(memory, 0x5a, (size_t)bytes);
   memset(before, 0x5a, (size_t)bytes);
-  if (nl_arrayCount(out.a) > 0)
+  if (nl_arrayCount(out.a) > 0 && !none)
     for (;;) {
       int64_t place[NL_MAXDIM];
       for (k = m = 0; k < a->ndim; k++)
@@ -340,7 +425,8 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
       if (k == a->ndim)
         break;
     }
-  NL_CHECK_I64(nl_reduceAxis(out.a, a, axis, fn, NULL), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(out.a, a, axis, fn, NULL), ==,
+               none ? NL_EINVAL : NL_OK);
   NL_CHECK_MSG(memcmp(before, memory, (size_t)bytes) == 0,
                "axis %d of %d (length %" PRId64 "): fn %d, %s into %s",
                (int)axis, (int)a->ndim, shape[axis], fn,
@@ -358,27 +444,35 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
 #define F NL_FLOAT64
 #define Z NL_COMPLEX128
 #define _ NL_NOTYPE
+#define S (-2)                    /* the dtype of the elements */
 
-/* API catalog, section 21: rows sum, prod, mean; the columns are the
-   dtypes of nldtype.h */
-static const int RESULTS[NL_NREDUCE][4] = {
-  [NL_RED_SUM]  = {I, I, F, Z},
-  [NL_RED_PROD] = {I, I, F, Z},
-  [NL_RED_MEAN] = {F, F, F, Z}
+/* API catalog, section 21; the columns are bool, int64, float64,
+   complex128, the real and the complex storage types */
+static const int RESULTS[NL_NREDUCE][6] = {
+  [NL_RED_SUM]   = {I, I, F, Z, _, _},
+  [NL_RED_PROD]  = {I, I, F, Z, _, _},
+  [NL_RED_MEAN]  = {F, F, F, Z, _, _},
+  [NL_RED_MIN]   = {S, S, S, _, S, _},
+  [NL_RED_MAX]   = {S, S, S, _, S, _},
+  [NL_RED_ALL]   = {B, _, _, _, _, _},
+  [NL_RED_ANY]   = {B, _, _, _, _, _},
+  [NL_RED_COUNT] = {I, I, I, I, I, I}
 };
 
 static void testTable(void) {
-  int fn, d, k;
+  int fn, d;
   for (fn = 0; fn < NL_NREDUCE; fn++)
     for (d = 0; d < NL_NDTYPES; d++) {
       const nl_ReduceKern *kern = &nl_kernReduce[fn][d];
-      int want = _, pairwise;
-      for (k = 0; k < 4; k++)
-        if (DTYPES[k] == d)
-          want = RESULTS[fn][k];
+      const int column = d == B ? 0 : d == I ? 1 : d == F ? 2 : d == Z ? 3
+        : kindOf(d) == NL_KIND_COMPLEX ? 5 : 4;
+      int want = RESULTS[fn][column], pairwise;
+      if (want == S)
+        want = d;
       NL_CHECK_I64(kern->result, ==, want);
       NL_CHECK((kern->run != NULL) == (want != _));
-      pairwise = fn != NL_RED_PROD && (want == F || want == Z);
+      pairwise = (fn == NL_RED_SUM || fn == NL_RED_MEAN)
+                 && (want == F || want == Z);
       NL_CHECK_I64(kern->leaf, ==, !pairwise ? 0 : want == F ? 128 : 64);
     }
 }
@@ -388,12 +482,13 @@ static void testTable(void) {
 #undef F
 #undef Z
 #undef _
+#undef S
 
 /* Random shapes and layouts of small arrays, empty ones too */
 static void testRandom(void) {
   int round;
-  for (round = 0; round < 6000; round++) {
-    const int d = DTYPES[round % 4], fn = (int)rnd(0, NL_NREDUCE - 1);
+  for (round = 0; round < 20000; round++) {
+    const int d = round % NL_NDTYPES, fn = (int)rnd(0, NL_NREDUCE - 1);
     const int result = nl_kernReduce[fn][d].result;
     const int32_t ndim = (int32_t)rnd(1, 4);
     static const int64_t most[5] = {0, 300, 30, 9, 6};
@@ -401,14 +496,19 @@ static void testRandom(void) {
     Made a;
     int32_t k;
     int to = result;
+    if (result == NL_NOTYPE)
+      continue;
     for (k = 0; k < ndim; k++)
       shape[k] = rnd(0, 9) == 0 ? rnd(0, 1) : rnd(1, most[ndim]);
     if (!make(&a, d, ndim, shape, rnd(0, 3) == 0))
       abort();
-    fillRandom(a.a, fn == NL_RED_PROD && d != NL_INT64);
+    fillRandom(a.a, whatFor(fn));
     checkAll(&a, fn);
-    if (result != NL_COMPLEX128 && rnd(0, 3) == 0)
-      to = result == NL_INT64 && rnd(0, 1) ? NL_FLOAT64 : NL_COMPLEX128;
+    if (nl_dtype(result)->cls != NL_CLASS_STORAGE && rnd(0, 3) == 0)
+      do {                                      /* not complex128 itself:
+                                                   it is the last one */
+        to = (int)rnd(result, NL_NDTYPES - 1);
+      } while (!nl_dtypeSameKind(result, to));
     checkAxis(&a, fn, (int32_t)rnd(0, ndim - 1), to, (int)rnd(0, 1), 0);
     drop(&a);
   }
@@ -425,24 +525,26 @@ static void testLengths(void) {
   size_t i;
   int t, fn, plain;
   for (i = 0; i < sizeof lengths / sizeof lengths[0]; i++)
-    for (t = 0; t < 4; t++)
+    for (t = 0; t < NL_NDTYPES; t++)
       for (fn = 0; fn < NL_NREDUCE; fn++)
         for (plain = 0; plain < 2; plain++) {
-          const int tame = fn == NL_RED_PROD && DTYPES[t] != NL_INT64;
-          const int result = nl_kernReduce[fn][DTYPES[t]].result;
+          const int what = whatFor(fn);
+          const int result = nl_kernReduce[fn][t].result;
           int64_t shape[2];
           Made a;
+          if (result == NL_NOTYPE)
+            continue;
           shape[0] = lengths[i];
           shape[1] = lengths[i] < 40 ? 259 : 3;
-          if (!make(&a, DTYPES[t], 1, shape, plain))
+          if (!make(&a, t, 1, shape, plain))
             abort();
-          fillRandom(a.a, tame);
+          fillRandom(a.a, what);
           checkAll(&a, fn);
           checkAxis(&a, fn, 0, result, 1, 1);
           drop(&a);
-          if (!make(&a, DTYPES[t], 2, shape, plain))
+          if (!make(&a, t, 2, shape, plain))
             abort();
-          fillRandom(a.a, tame);
+          fillRandom(a.a, what);
           checkAll(&a, fn);
           checkAxis(&a, fn, 0, result, 0, plain);
           checkAxis(&a, fn, 1, result, 0, plain);
@@ -454,18 +556,43 @@ static void testLong(void) {
   static const int64_t shapes[2][2] = {{100003, 1}, {20011, 2}};
   int t, k, fn;
   for (k = 0; k < 2; k++)
-    for (t = 0; t < 4; t++) {
+    for (t = 0; t < NL_NDTYPES; t++) {
       Made a;
-      if (!make(&a, DTYPES[t], 2, shapes[k], k == 0))
+      if (!make(&a, t, 2, shapes[k], k == 0))
         abort();
-      fillRandom(a.a, 0);
       for (fn = 0; fn < NL_NREDUCE; fn++)
-        if (fn != NL_RED_PROD || DTYPES[t] <= NL_INT64) {
+        if (nl_kernReduce[fn][t].run != NULL
+            && (fn != NL_RED_PROD || t <= NL_INT64)) {
+          fillRandom(a.a, whatFor(fn));
           checkAll(&a, fn);
-          checkAxis(&a, fn, 0, nl_kernReduce[fn][DTYPES[t]].result, 0, 1);
+          checkAxis(&a, fn, 0, nl_kernReduce[fn][t].result, 0, 1);
         }
       drop(&a);
     }
+}
+
+/* One element decides all and any, wherever it stands: the walk looks at
+   the value after every 4096 elements and may stop there */
+static void testDecided(void) {
+  static const int64_t places[] = {0, 1, 4094, 4095, 4096, 4097, 8191, 8192,
+                                   12344, -1};
+  const int64_t n = 12345;
+  nl_ArrayStore s;
+  size_t i;
+  int fn;
+  if (nl_arrayNew(&s.a, NL_BOOL, 1, &n, 0, NULL) != NL_OK)
+    abort();
+  for (fn = NL_RED_ALL; fn <= NL_RED_ANY; fn++)
+    for (i = 0; i < sizeof places / sizeof places[0]; i++) {
+      const int usual = fn == NL_RED_ALL;
+      uint8_t value = 7;
+      memset(nl_arrayData(&s.a), usual, (size_t)n);
+      if (places[i] >= 0)
+        nl_arrayData(&s.a)[places[i]] = (char)!usual;
+      NL_CHECK_I64(nl_reduceAll(&s.a, fn, &value), ==, NL_OK);
+      NL_CHECK_I64(value, ==, places[i] >= 0 ? !usual : usual);
+    }
+  nl_arrayRelease(&s.a);
 }
 
 /* One value of fn over n numbers of dtype float64 or complex128 */
@@ -502,7 +629,15 @@ static void testSpecial(void) {
   NL_CHECK_F64(v.re, ==, inf);
   v = valueOf(NL_RED_SUM, NL_FLOAT64, 4, mixed);
   NL_CHECK(isnan(v.re));
-  for (fn = 0; fn < NL_NREDUCE; fn++) {
+  v = valueOf(NL_RED_MIN, NL_FLOAT64, 4, mixed);
+  NL_CHECK_F64(v.re, ==, -inf);
+  v = valueOf(NL_RED_MAX, NL_FLOAT64, 4, mixed);
+  NL_CHECK_F64(v.re, ==, inf);
+  v = valueOf(NL_RED_MIN, NL_FLOAT64, 4, bad);
+  NL_CHECK(isnan(v.re));
+  v = valueOf(NL_RED_MAX, NL_FLOAT64, 4, bad);
+  NL_CHECK(isnan(v.re));
+  for (fn = 0; fn <= NL_RED_MEAN; fn++) {
     v = valueOf(fn, NL_FLOAT64, 4, bad);
     NL_CHECK(isnan(v.re));
     v = valueOf(fn, NL_COMPLEX128, 1, one);     /* each part alone */
@@ -623,6 +758,10 @@ static void testErrors(void) {
   NL_CHECK_I64(nl_reduceAll(&a.a, -1, &value), ==, NL_EINVAL);
   NL_CHECK_I64(nl_reduceAll(NULL, 0, &value), ==, NL_EINVAL);
   NL_CHECK_I64(nl_reduceAll(&a.a, 0, NULL), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAll(&a.a, NL_RED_ALL, &value), ==, NL_EINVAL);
+  for (d = -1; d <= NL_NREDUCE; d++)
+    NL_CHECK_I64(nl_reduceNeedsElement(d), ==,
+                 d == NL_RED_MIN || d == NL_RED_MAX);
   /* three axes, and two of another length */
   if (nl_arrayNew(&small.a, NL_FLOAT64, 3, other, 1, NULL) != NL_OK)
     abort();
@@ -673,6 +812,7 @@ int main(void) {
   NL_RUN(testRandom);
   NL_RUN(testLengths);
   NL_RUN(testLong);
+  NL_RUN(testDecided);
   NL_RUN(testSpecial);
   NL_RUN(testStrideZero);
   NL_RUN(testOverlap);

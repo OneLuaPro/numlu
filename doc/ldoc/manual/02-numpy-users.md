@@ -95,6 +95,9 @@ carried-over code against this list.
   not contiguous NumPy adds one element after the other, and the mean of a
   long int64 array or of a complex array is rounded in other places: there
   the last digits can differ. Compare with `allclose`.
+- **`min` and `max` give the first of equal elements**: `-0.0` and `0.0` are
+  equal, and the one with the smaller index is the result. NumPy may give
+  either.
 - **`var` and `std` divide by N − 1** (`{ddof = 1}`); NumPy divides by N.
 - **`cov` and `corrcoef` expect the variables in columns**, as MATLAB does:
   100 measurements of 3 channels are a 100 × 3 array and give a 3 × 3
@@ -314,13 +317,17 @@ once: numlu has no aliases.
   comparisons.
 - **The storage types do not compute**: int8, uint8, int16, uint16, int32,
   uint32, float32 and complex64 store, copy, slice, read and compare, and an
-  arithmetic function on them is an error with a hint to `astype`. A
+  arithmetic function on them is an error with a hint to `astype`. `min`,
+  `max` and `count` take them as they are. A
   comparison (`eq`, `ne`, `equal`, `allclose`, `isclose`) of two arrays needs
   the same dtype if one of them is a storage type, and so does `where`; `lt`,
   `le`, `gt` and `ge` compare a storage type only with a number. There is no
   uint64.
-- **`lt`, `le`, `gt` and `ge` do not order complex values**, where NumPy
-  compares the real parts first and then the imaginary parts.
+- **`lt`, `le`, `gt`, `ge`, `min` and `max` do not order complex values**,
+  where NumPy compares the real parts first and then the imaginary parts.
+- **`all` and `any` take only bool**, where NumPy counts every number but 0
+  as true: `np.any(a)` is `A:ne(0):any()`. `np.count_nonzero(a)` is
+  `A:count()`, for every dtype.
 - **`logical_and`, `logical_or`, `logical_xor`, `logical_not` and the mask of
   `where` take only bool**, where NumPy counts every number but 0 as true;
   `A:ne(0)` makes the bool array. `where` with the mask alone is an error.

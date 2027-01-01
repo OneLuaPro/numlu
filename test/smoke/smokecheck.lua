@@ -115,14 +115,18 @@ local function checkSubnormal(numlu)
    end
 end
 
--- isnan finds a NaN made at run time: no compiler flag has optimized the
--- test away (#26, #83)
+-- isnan and min find a NaN made at run time: no compiler flag has
+-- optimized the test away (#26, #83, #278)
 local function checkNan(numlu)
    local zero = #"" + 0.0
    local M = numlu.array{1.5, zero / zero, math.huge}:isnan()
    if M.dtype ~= "bool" or M[1] or not M[2] or M[3]
       or not numlu.isnan(zero / zero) or numlu.isnan(1.5) then
       fail("numlu.isnan does not find the NaN in {1.5, 0/0, inf}")
+   end
+   local least = numlu.array{1.5, zero / zero, 0.5}:min()
+   if least == least then
+      fail("the smallest of {1.5, 0/0, 0.5} is %s, expected nan", least)
    end
 end
 

@@ -3,8 +3,9 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- The reductions of the kernel generator (task red-sum; design sections 11
--- and 14, API catalog section 21, #277). A helper module of
+-- The reductions of the kernel generator (tasks red-sum and red-minmax;
+-- design sections 11 and 14, API catalog section 21, #277, #278). A helper
+-- module of
 -- gen_kernels.lua, which loads it with loadfile, so that it shows up in
 -- the depfile. It adds the declaration reduce and the form pairwise to the
 -- environment of kernels.lua (described there) and writes
@@ -15,12 +16,21 @@
 -- element of every sequence after the other, which reads an array in the
 -- order of its memory where the sequences lie across it. Both ways
 -- compute the same operations in the same order, so they give the same
--- bits.
+-- bits. (One sequence of a select{} of floating-point values is taken in
+-- another order, but gives the same element: see selectLanes.)
 
 local M = {}
 
 local REPS = {[0] = "bool", "int", "real", "complex"}
-local RESULT = {int = "int64", real = "float64", complex = "complex128"}
+local RESULT = {bool = "bool", int = "int64", real = "float64",
+                complex = "complex128"}
+-- the comparison of select{} and the one that is false where it holds or
+-- a value is NaN
+local SELECT = {["<"] = ">=", [">"] = "<="}
+-- the partial results that take turns in one sequence of select{}: so
+-- many that no compiler unrolls their loop instead of using vectors (icx
+-- does with 16 and 32, and is then twice as slow)
+local SELECT_LANES = 64
 
 -- The pairwise sum of NumPy: up to 128 numbers go into 8 sums that take
 -- turns (a complex value counts as two numbers, so 64 and 4), which are
@@ -43,8 +53,9 @@ function M.declare(env, g)
 
    function env.reduce(t)
       local line = debug.getinfo(2, "l").currentline
-      g.checkKeys(t, line, {[1] = "string", int = "form", real = "form",
-                            complex = "form"})
+      g.checkKeys(t, line, {[1] = "string", bool = "form", int = "form",
+                            real = "form", complex = "form",
+                            select = "string", as = "string"})
       local name = t[1]
       if type(name) ~= "string" or not name:match("^%l[%w_]*$") then
          g.entryError(line, "name of the function expected")
@@ -54,10 +65,20 @@ function M.declare(env, g)
                          .. "line " .. seen[name])
       end
       seen[name] = line
-      local e = {name = name, line = line}
-      for _, rep in ipairs{"int", "real", "complex"} do
+      local e = {name = name, line = line, select = t.select, as = t.as}
+      if e.select and not SELECT[e.select] then
+         g.entryError(line, "field 'select' must be '<' or '>'")
+      elseif e.as and e.as ~= "bool" then
+         g.entryError(line, "field 'as' must be 'bool'")
+      elseif e.as and not t.int then
+         g.entryError(line, "as = 'bool' needs the int form")
+      end
+      for _, rep in ipairs{"bool", "int", "real", "complex"} do
          local f = t[rep]
-         if f == PAIRWISE and rep == "int" then
+         if f and (e.select or e.as and rep ~= "int") then
+            g.entryError(line, "field '" .. rep .. "' does not go with '"
+                            .. (e.select and "select" or "as") .. "'")
+         elseif f == PAIRWISE and (rep == "bool" or rep == "int") then
             g.entryError(line, "pairwise is for the real and the complex "
                             .. "form")
          elseif f ~= nil and f ~= PAIRWISE and type(f) ~= "string" then
@@ -66,8 +87,9 @@ function M.declare(env, g)
          end
          e[rep] = f
       end
-      if not (e.int or e.real or e.complex) then
-         g.entryError(line, name .. " has no form (int, real, complex)")
+      if not (e.select or e.bool or e.int or e.real or e.complex) then
+         g.entryError(line, name .. " has no form (bool, int, real, complex, "
+                         .. "select)")
       end
       self.list[#self.list + 1] = e
    end
@@ -78,10 +100,28 @@ end
 -- C text
 -- ------------------------------------------------------------------
 
--- The form of declaration e for values of kind rank and its
--- representation: bool counts as int, both without an int form as real
-local function formOf(e, rank)
-   if rank == 3 then
+-- The form of declaration e for elements of dtype d and its
+-- representation: bool without a bool form counts as int, both without an
+-- int form as real. select{} has one form for each dtype but the complex
+-- ones and computes in the dtype itself ("same").
+local function formOf(e, d)
+   local rank = d.rank
+   if e.select then
+      if rank == 3 then
+         return nil
+      elseif d.kind == "float" then
+         -- the first of the smallest elements, or the first NaN
+         return ("(!(x %s a) & (a == a)) ? x : a"):format(SELECT[e.select]),
+            "same"
+      end
+      return ("x %s a ? x : a"):format(e.select), "same"
+   elseif e.as then
+      return e.int, "int"
+   elseif d.class == "storage" then
+      return nil
+   elseif rank == 0 and e.bool then
+      return e.bool, "bool"
+   elseif rank == 3 then
       return e.complex, "complex"
    end
    for r = math.max(rank, 1), 2 do
@@ -92,21 +132,63 @@ local function formOf(e, rank)
    return nil
 end
 
+-- One sequence of a select{} of floating-point values: SELECT_LANES partial
+-- results take turns, so that the compiler can use vectors. They say which
+-- value is selected, but not which of the elements that are equal: 0.0 and
+-- -0.0, and the NaNs, which differ in their bits. Where such a value
+-- replaces the one of the elements before, the first one is searched, so
+-- the result is that of one element after the other.
+local function selectLanes(name, e, d, op, load, src, add)
+   local L = SELECT_LANES
+   add("    i = first;")
+   add("    if (n - i >= %d) {", 2 * L)
+   add("      const int64_t whole = n - (n - i) %% %d;", L)
+   add("      %s b[%d], c;", d.ctype, L)
+   add("      int64_t k = i;")
+   add("      %sSet(b, %d, p + i * sn, sn);", name, L)
+   add("      for (i += %d; i < whole; i += %d)", L, L)
+   add("        %sAdd(b, %d, p + i * sn, sn);", name, L)
+   add("      c = b[0];")
+   add("      for (i = 1; i < %d; i++) {", L)
+   add("        const %s x = b[i];", d.ctype)
+   add("        c = %s;", (op:gsub("%f[%w]a%f[%W]", "c")))
+   add("      }")
+   add("      if (!(c %s a) & (a == a)) {", SELECT[e.select])
+   add("        for (a = c; c != c || c == 0; k++) {")
+   load("          ", "*(" .. src .. ")(p + k * sn)")
+   add("          if (x == c || ((x != x) & (c != c))) {")
+   add("            a = x;")
+   add("            break;")
+   add("          }")
+   add("        }")
+   add("      }")
+   add("      i = whole;")
+   add("    }")
+end
+
 -- One kernel: name, e (the declaration), d (the dtype of the elements), f
 -- (its form) and rep (the representation it computes in)
 local function reduceKernel(name, e, d, f, rep, api, out)
-   local T = api.REP_CTYPE[rep]
+   local T = rep == "same" and d.ctype or rep == "bool" and "uint8_t"
+      or api.REP_CTYPE[rep]
    local src = "const " .. d.ctype .. " *"
    local pw = f == PAIRWISE and f[rep] or nil
    local op = pw and pw.add or f
    local function add(s, ...)
       out[#out + 1] = select("#", ...) > 0 and s:format(...) or s
    end
-   -- x from the element at ref
+   -- x from the element at ref; every byte of a bool but 0 is true
    local function load(ind, ref)
-      local value = api.valueAs(d, ref, rep)
-      if d.ctype == T then
+      local value
+      if e.as == "bool" and d.kind == "complex" then
+         add("%sconst %s z = %s;", ind, d.ctype, ref)
+         value = "(z.re != 0) | (z.im != 0)"
+      elseif e.as == "bool" or d.kind == "bool" and T == d.ctype then
+         value = api.valueAs(d, ref, "bool")
+      elseif d.ctype == T then
          value = ref
+      else
+         value = api.valueAs(d, ref, rep)
       end
       add("%sconst %s x = %s;", ind, T, value)
    end
@@ -157,12 +239,17 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    add("%sconst char *p, int64_t sn, int64_t sm) {", (" "):rep(#first + 1))
    add("  %s *r = (%s *)acc;", T, T)
    if not pw then
+      local lanes = e.select and d.kind == "float"
       add("  int64_t i;")
       add("  if (first)")
       add("    %sSet(r, m, p, sm);", name)
       add("  if (m == 1) {")
       add("    %s a = r[0];", T)
-      loop("    ", "sn", "p", "i", "i = first; i < n; i++", function(ind)
+      if lanes then
+         selectLanes(name, e, d, op, load, src, add)
+      end
+      local head = lanes and "; i < n; i++" or "i = first; i < n; i++"
+      loop("    ", "sn", "p", "i", head, function(ind)
          add("%sa = %s;", ind, op)
       end)
       add("    r[0] = a;")
@@ -234,20 +321,18 @@ function M.write(self, files, count, api)
       rows[#rows + 1] = "  [NL_RED_" .. e.name:upper() .. "] = {"
       for _, d in ipairs(self.g.dtypes) do
          local f, rep
-         if d.class ~= "storage" then
-            f, rep = formOf(e, d.rank)
-         end
+         f, rep = formOf(e, d)
          local row = "{NULL, NL_NOTYPE, 0}"
          if f then
             local key = tostring(f == PAIRWISE or f) .. " " .. rep .. " "
-               .. d.name
+               .. d.name .. (d.kind ~= "bool" and e.as or "")
             if not made[key] then
                made[key] = e.name:gsub("_(%l)", string.upper) .. d.id
                reduceKernel(made[key], e, d, f, rep, api, out)
                count = count + 1
             end
             row = ("{%s, NL_%s, %d}"):format(
-               made[key], RESULT[rep]:upper(),
+               made[key], (RESULT[rep] or d.name):upper(),
                f == PAIRWISE and f[rep].leaf or 0)
          end
          rows[#rows + 1] = "    " .. row .. ", /* " .. d.name .. " */"
