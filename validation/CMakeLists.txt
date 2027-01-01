@@ -372,3 +372,21 @@ add_custom_target(val-lapack-nan
   USES_TERMINAL
   VERBATIM
   COMMENT "val-lapack-nan: LAPACK drivers with NaN and Inf")
+
+# bench_memory: what fresh memory costs, and blocks that are kept for the
+# next array (PLAN.md mem-reuse; design section 6, #287); a plain program on
+# the portability layer that prints times, no check of a tool
+add_executable(bench_memory bench/memory.c)
+target_include_directories(bench_memory PRIVATE
+  "${PROJECT_SOURCE_DIR}/test/c")
+target_link_libraries(bench_memory PRIVATE
+  numlu::layer_port numlu::port Threads::Threads)
+set_target_properties(bench_memory PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}$<0:>")
+
+# bench-memory: run it; about half a minute, 300 MB of memory
+add_custom_target(bench-memory
+  COMMAND bench_memory
+  USES_TERMINAL
+  VERBATIM
+  COMMENT "bench-memory: the cost of fresh memory")
