@@ -228,6 +228,41 @@ numlu/
 
 **No `CHANGELOG.md`** for now. Instead an implementation plan to tick off: `PLAN.md` in the repository, English (G1), structured by the phases of the design. One task = one patch: every task has a checkbox and a short ID that is also the patch name (`core-iter-v1.patch`, `<n>` = revision number, starting at 1). A task is ticked in the patch that completes it; so the plan always shows the real state and replaces the changelog. Every task refers to the design decisions (`#n`). Tasks of the maintainer outside the repository (tags, fork, lcomplex) are in the same plan with a marker.
 
+## 9. Building and testing
+
+`README.md` is written for users and shows only the short way to an installed numlu; everything else about the build is here. The options and their defaults are in the design, section 14.
+
+**What the build finds where:**
+- Lua 5.5 from OneLuaPro/lua through `find_package(liblua CONFIG)` in `-DLUA_HINTS=<prefix>` (default `c:/Apps` on Windows, none on Linux); its interpreter runs the kernel generator.
+- oneMKL through the oneAPI environment (`setvars`) or `-DMKL_DIR=<prefix>/lib/cmake/mkl`.
+- ldoc, busted, luacheck and the interpreter of the Lua-side tests and validation programs (next to lcomplex and lanes) only in `<CMAKE_INSTALL_PREFIX>/bin` and only when an option needs them, never in `PATH`. Without `-DCMAKE_INSTALL_PREFIX` numlu installs into the Lua prefix.
+
+**What the build produces:** the module `numlu.dll` (`numlu.so` on Linux) in `src/binding/` of the build directory. `cmake --install <build>` installs it into `lib/lua/5.5`, `numlu/testing.lua` into `share/lua/5.5`, `numlu.h` into `include` and, with `NUMLU_BUILD_DOC`, the documentation into `share/doc/numlu`.
+
+**Options for development:**
+
+| Option | Effect | Run with |
+|---|---|---|
+| `-DNUMLU_BUILD_TESTS=ON` | C tests (`test/c/`), Lua-side tests (`test/lua/`: busted specs, luacheck, the check of the reference data in `test/data/`, the check of the installation `test_install`) and validation tests (`validation/`, label `validation`) | `ctest --test-dir <build> --output-on-failure` |
+| `-DNUMLU_SMOKE_TEST=ON` | smoke tests (`test/smoke/`, label `smoke`) of the installed module with the interpreter, busted, lcomplex and lanes of the install prefix | after `cmake --install <build>`: `ctest --test-dir <build> -L smoke --output-on-failure` |
+| `-DNUMLU_BUILD_DOC=ON` | documentation in `doc/` of the build directory, start page `index.html` | part of the build |
+| `-DNUMLU_BUILD_VALIDATION=ON` | programs in `validation/templates/` that test the tools numlu relies on, run by hand, for example after an update of oneMKL or the compiler | `cmake --build <build> --target <target>`, see below |
+
+`NUMLU_VAL_FULL=1` in the environment adds the long measurements to the validation tests. `test/data/gen_reference.py` writes the NumPy reference data on the Linux test stand.
+
+| Validation target | Tests |
+|---|---|
+| `val-mkl-link` | static MKL in a module |
+| `val-strides` | BLAS and VML with negative and large increments |
+| `val-gen` | the kernel generator and its build chain |
+| `val-mkl-threads` | MKL in many lanes started one after another |
+| `val-nan` | the floating-point model: NaN, contraction to FMA, subnormal numbers |
+| `val-vml-mode` | VML's modes per thread and per call |
+| `val-lapack-nan` | the LAPACK drivers with NaN and Inf |
+| `val-lcomplex` | lcomplex with numlu's complex formulas |
+
+**Linux test stand:** `sh tools/linux-deps.sh <root>` sets it up: Lua 5.5, lcomplex, lanes, busted, luacheck and ldoc from the OneLuaPro forks, and oneMKL, CMake, NumPy and SciPy from pip, all in fixed versions. Then `. <root>/env.sh` and `cmake -C <root>/numlu-linux.cmake -S . -B <build>` configure numlu against it, and `sh tools/linux-test.sh <root> <work>` runs all tests in the six builds of section 7.
+
 ## Annex: decision log
 
 | No. | Date | Topic | Decision |
