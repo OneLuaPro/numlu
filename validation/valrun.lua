@@ -108,7 +108,7 @@ function val.message(err)
 end
 
 -- ------------------------------------------------------------------
--- Arrays
+-- Arrays and elements
 -- ------------------------------------------------------------------
 
 function val.collect()
@@ -125,6 +125,71 @@ function val.sum(A)
       s = s + A[k]
    end
    return s
+end
+
+-- The parts of a Lua number or an lcomplex value
+function val.parts(v)
+   if math.type(v) then
+      return v + 0.0, 0.0
+   end
+   return v:real(), v:imag()
+end
+
+-- Two floats: 0 the same bits, 1 both NaN with other bits (IEEE leaves the
+-- sign and the payload of a NaN open), 2 different
+function val.compare(x, y)
+   if x == y then
+      return (x ~= 0 or 1 / x == 1 / y) and 0 or 2
+   end
+   if x ~= x and y ~= y then
+      return string.pack("<d", x) == string.pack("<d", y) and 0 or 1
+   end
+   return 2
+end
+
+local specialValues = {
+   0.0, -0.0, 1.0, -1.0, math.huge, -math.huge, 0.0 / 0.0,
+   0x1.fffffffffffffp+1023, -0x1.fffffffffffffp+1023,
+   0x1p-1022, 0x1p-1074, -0x0.fffffffffffffp-1022, 1e308, 0.5, 2.0, 0.1,
+}
+
+-- A complex128 array of n elements whose parts are random, the same for a
+-- seed on every system (splitmix64). kind: "unit" uniform in [-1, 1),
+-- "wide" normal numbers of any exponent, "special" one half special values
+-- and the other of very different size, "bits" any bit pattern
+function val.random(n, seed, kind)
+   local function bits()
+      seed = seed + 0x9e3779b97f4a7c15
+      local z = (seed ~ (seed >> 30)) * 0xbf58476d1ce4e5b9
+      z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+      return z ~ (z >> 31)
+   end
+   local function double(u)
+      return (string.unpack("<d", string.pack("<i8", u)))
+   end
+   local function part()
+      local u = bits()
+      if kind == "bits" then
+         return double(u)
+      elseif kind == "wide" then
+         local e = 1 + (bits() >> 1) % 2046   -- the exponent field
+         return double((u & 0x800fffffffffffff) | (e << 52))
+      end
+      local unit = (u >> 11) * 0x1p-52 - 1.0
+      if kind == "unit" then
+         return unit
+      elseif u & 1 == 1 then
+         return specialValues[(u >> 1) % #specialValues + 1]
+      end
+      return unit * 2.0^((bits() >> 1) % 81 - 40)
+   end
+   local Z = require("numlu").zeros({n}, {dtype = "complex128"})
+   local re, im = Z:real(), Z:imag()
+   for k = 1, n do
+      re[k] = part()
+      im[k] = part()
+   end
+   return Z
 end
 
 -- ------------------------------------------------------------------

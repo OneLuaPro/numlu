@@ -12,7 +12,7 @@ local U = numlu.array{{1.0, 1.2,  -1, 1.1},
 local gain = numlu.array{{10}, {20}, {100}}  -- one factor per channel
 
 local valid = U:ge(0)                        -- elementwise, a bool array
-local y = numlu.where(valid, U:mul(gain), 0/0)
+local y = numlu.where(valid, U * gain, 0/0)
 print(y)
 --> numlu.array<float64>(3, 4)
 -->   10.0  12.0   nan  11.0
@@ -28,7 +28,7 @@ print(y(":", {1, 4, 2}))                     -- every second column
 -->   50.0  40.0
 ```
 
-> **Status:** under development, version 0.1 is not released yet, and names may still change. Working today: creating, indexing, writing, joining and printing arrays, views and slices, the elementwise functions (arithmetic, rounding, `exp`, `log`, trigonometric and more, real and complex), comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`, `std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`, which can leave out NaN or masked elements, the cumulative functions `cumsum` and `cumprod`, sorting and searching (`sort`, `argsort`, `unique`, `searchsorted`), `diff`, selecting by indices and masks (`take`, `put`, `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared between lanes, and the C API. Still to come: the operators `+ - * /` on arrays, linear algebra, random numbers, statistics, file formats and FFT. [PLAN.md](PLAN.md) shows the state task by task.
+> **Status:** under development, version 0.1 is not released yet, and names may still change. Working today: creating, indexing, writing, joining and printing arrays, views and slices, the operators `+ - * / ^ % //` and `& | ~` on arrays, the elementwise functions (arithmetic, rounding, `exp`, `log`, trigonometric and more, real and complex), comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`, `std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`, which can leave out NaN or masked elements, the cumulative functions `cumsum` and `cumprod`, sorting and searching (`sort`, `argsort`, `unique`, `searchsorted`), `diff`, selecting by indices and masks (`take`, `put`, `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared between lanes, and the C API. Still to come: linear algebra, random numbers, statistics, file formats and FFT. [PLAN.md](PLAN.md) shows the state task by task.
 
 ## Goals
 
@@ -114,7 +114,7 @@ With an installed oneAPI, run `. /opt/intel/oneapi/setvars.sh` instead and leave
 
 ```
 > numlu = require "numlu"
-> print(numlu.linspace(0, 1, 5):mul(2))
+> print(numlu.linspace(0, 1, 5) * 2)
 numlu.array<float64>(5)
   0.0  0.5  1.0  1.5  2.0
 ```

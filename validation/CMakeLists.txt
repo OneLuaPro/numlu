@@ -14,13 +14,11 @@
 #   They take short loops; with NUMLU_VAL_FULL=1 in the environment they
 #   run the long measurements of phase 0 (a few minutes):
 #     NUMLU_VAL_FULL=1 ctest --test-dir <build> -L validation -V
-# - Tests of a tool (MKL, the compiler, CMake) and what still waits for a
-#   later task (NUMLU_BUILD_VALIDATION): the files in templates/, run
-#   targets that print their results to the console, to repeat after an
-#   update of the tool:
-#     cmake --build <build> --target val-mkl-link   (val-lcomplex,
-#     val-strides, val-gen, val-mkl-threads, val-nan, val-vml-mode,
-#     val-lapack-nan)
+# - Tests of a tool (MKL, the compiler, CMake; NUMLU_BUILD_VALIDATION): the
+#   files in templates/, run targets that print their results to the
+#   console, to repeat after an update of the tool:
+#     cmake --build <build> --target val-mkl-link   (val-strides, val-gen,
+#     val-mkl-threads, val-nan, val-vml-mode, val-lapack-nan)
 # Both use the Lua interpreter of the install prefix, where lanes and
 # lcomplex are installed (LUA_INSTALLED_EXECUTABLE, top-level
 # CMakeLists.txt).
@@ -114,8 +112,9 @@ if(NUMLU_BUILD_TESTS)
     # val_gc: the threshold GC in the main state and in lanes (section 6)
     # val_submodule: numlu and its submodules from one module file, also in
     # lanes, and files that hide them (section 4)
-    # val_lcomplex: lcomplex with numlu: loading, elements, lanes (sections
-    # 2, 4 and 6); the arithmetic follows with ops-map (below)
+    # val_lcomplex: lcomplex with numlu: loading, elements, operators,
+    # random products and quotients bit for bit, lanes (sections 2, 4, 6
+    # and 9)
     # val_foreign: memory of a foreign module, also after the module's last
     # state has closed (sections 4 and 6)
     # val_require: simultaneous require of numlu in lanes, threads and
@@ -128,7 +127,7 @@ if(NUMLU_BUILD_TESTS)
 endif()
 
 # ------------------------------------------------------------------------------
-# Tests of tools and open prototypes (NUMLU_BUILD_VALIDATION)
+# Tests of tools (NUMLU_BUILD_VALIDATION)
 # ------------------------------------------------------------------------------
 if(NOT NUMLU_BUILD_VALIDATION)
   return()
@@ -174,25 +173,6 @@ add_custom_target(val-mkl-link
   USES_TERMINAL
   VERBATIM
   COMMENT "val-mkl-link: static MKL in a module")
-
-# cval: the val-lcomplex prototype, a complex128 array with numlu's struct
-# formulas (plain multiplication, Smith division, abs through hypot),
-# built like numlu, so that its kernels get numlu's floating-point
-# switches; it stands in for numlu's operators until ops-map
-numlu_val_module(cval templates/cval.c)
-
-# val-lcomplex: the arithmetic of lcomplex with numlu: delegation, special
-# values, 10^6 random products, quotients and absolute values bit for bit
-# (PLAN.md val-lcomplex; design sections 2 and 9, #47, #177, #184); about
-# 30 s
-add_custom_target(val-lcomplex
-  COMMAND "${CMAKE_COMMAND}" -E env "LUA_CPATH_5_5=${NUMLU_VAL_CPATH}"
-    "${LUA_INSTALLED_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/templates/val_lcomplex_ops.lua"
-  DEPENDS cval
-  USES_TERMINAL
-  VERBATIM
-  COMMENT "val-lcomplex: lcomplex with numlu's formulas")
 
 # strides: the val-strides program, MKL with negative and large
 # increments through the prototype of the backend's helper for 1-D views;

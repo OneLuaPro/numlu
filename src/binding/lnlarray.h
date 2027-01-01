@@ -9,10 +9,10 @@
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, the checks of two operands, and Lua values as elements
 ** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear,
-** api-compare, api-write, api-join and api-print; design sections 5 to 9,
-** #17, #64, #92, #98, #164, #192, #196, #200, #202, #205, #217, #222, #252,
-** #253, #254, #258, #259, #260, #261, #264, #265; G82, G83, G84, G88, G89,
-** G90, G91, G94, G95)
+** api-compare, api-write, api-join, api-print and ops-map; design sections
+** 5 to 9, #17, #64, #92, #98, #164, #192, #196, #200, #202, #205, #217,
+** #222, #252, #253, #254, #258, #259, #260, #261, #264, #265, #285; G82,
+** G83, G84, G88, G89, G90, G91, G94, G95, G115)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -32,13 +32,13 @@
 ** nonzero (lnlselect.c), from later tasks the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
 ** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone,
-** __len (#A, the number of elements) and __tostring (print(A),
-** lnlprint.c). Element access, size and fields take
-** no reference to the buffer and allocate nothing while they hold the data
-** pointer: they read the element or the shape into C variables first, and
-** A[k] = v converts the value without a call that could run a finalizer
-** (design section 6); on a received array they first charge it and run the
-** threshold test once (lnl_exemptArray).
+** __len (#A, the number of elements), __tostring (print(A), lnlprint.c)
+** and the operators (lnl_operators, lnlops.c). Element access, size and
+** fields take no reference to the buffer and allocate nothing while they
+** hold the data pointer: they read the element or the shape into C
+** variables first, and A[k] = v converts the value without a call that
+** could run a finalizer (design section 6); on a received array they first
+** charge it and run the threshold test once (lnl_exemptArray).
 **
 ** A Lua value becomes an element of a dtype only through lnl_toElement
 ** (the writing rule of design section 7) and an element becomes a Lua
@@ -242,6 +242,10 @@ int lnl_optionMask(lua_State *L, const char *fname, int opts,
    is given (G89). Every function that writes into an array of the script
    calls it before the first write. */
 void lnl_checkWritable(lua_State *L, const char *fname, const nl_Array *a);
+
+/* The metamethods of the operators in lnlops.c, from __add to __unm, ended by
+   {NULL, NULL}; lnl_arrayMeta puts them into the metatable */
+extern const luaL_Reg lnl_operators[];
 
 /* The methods assign, fill and set in lnlwrite.c, ended by {NULL, NULL};
    lnl_arrayMeta puts them into the metatable */

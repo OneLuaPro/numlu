@@ -14,7 +14,7 @@
 -- Usage: lua lcomplex_lanes.lua detail
 --          lanes.require "numlu", required = {"numlu"}: lane arguments,
 --          returns, Linda both ways, special values, values made by
---          numlu, 1000 random bit patterns
+--          numlu, 1000 random bit patterns, z * B in a lane
 --        lua lcomplex_lanes.lua <main> <lane>
 --          which registrations let an lcomplex value pass: main numlu
 --          (lanes.require "numlu"), lcomplex (lanes.require "lcomplex",
@@ -23,8 +23,6 @@
 --          {"numlu", "lcomplex"}; one line: passes or fails as expected
 --          (passes where both states give lcomplex's functions the same
 --          name)
--- The case z * B in a lane is in templates/lcomplex_delegate.lua until
--- numlu has operators (ops-map).
 
 local val = dofile((arg[0]:gsub("[^/\\]*$", "valrun.lua")))
 local mode, laneReq = arg[1] or "detail", arg[2]
@@ -168,4 +166,29 @@ do
                                            .. "payloads included, through "
                                            .. "a Linda and back: %d differ",
                                         n, bad))
+end
+
+-- 5. z * B in a lane: lcomplex gives the call to the array there too
+do
+   local z = cmplx(0.5, 2)
+   local A = val.random(8, 31, "unit")
+   local values = {}
+   for k = 1, #A do
+      values[k] = A[k]
+   end
+   local h = lanes.gen("*", opts, function(vals, factor)
+      local B = require("numlu").array(vals)
+      local P = factor * B
+      local out = {}
+      for k = 1, #vals do
+         out[k] = P[k]
+      end
+      return out
+   end)(values, z)
+   local out, good = h[1], true
+   for k = 1, #A do
+      good = good and bits(out[k]) == bits(z * A[k])
+   end
+   check(good, "z * B in a lane: given to the array, the products with the "
+            .. "same bits in the main state")
 end

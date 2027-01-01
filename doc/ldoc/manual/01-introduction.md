@@ -11,15 +11,15 @@ with the standard Lua 5.5.
 
 **Status:** numlu is under development; version 0.1 is not released yet, and
 names may still change. Working today: creating, indexing, writing, joining
-and printing arrays, views and slices, the elementwise functions,
-comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`,
-`std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`, which can
-leave out NaN or masked elements, the cumulative functions `cumsum` and
-`cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
+and printing arrays, views and slices, the operators and elementwise
+functions, comparisons and `where`, the reductions `sum`, `prod`, `mean`,
+`var`, `std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`,
+which can leave out NaN or masked elements, the cumulative functions
+`cumsum` and `cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
 `searchsorted`), `diff`, selecting by indices and masks (`take`, `put`,
 `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared
-between lanes, and the C API. Still to come: the operators `+ - * /` on
-arrays, linear algebra, random numbers, statistics, file formats and FFT.
+between lanes, and the C API. Still to come: linear algebra, random numbers,
+statistics, file formats and FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file
@@ -93,6 +93,12 @@ print(valid:count(2))                 -- the valid samples of each channel
 -- numlu.array<int64>(3)
 --   3  4  3
 print(U:max(), valid:all())           -- 2.3  false
+local gain = numlu.array{{10}, {20}, {100}}  -- one factor per channel
+print(numlu.where(valid, U * gain, 0/0))     -- * is elementwise
+-- numlu.array<float64>(3, 4)
+--   10.0  12.0   nan  11.0
+--   40.0  42.0  46.0  44.0
+--   50.0   nan  40.0  60.0
 local second = U(2, ":")              -- a view of row 2, no copy
 second:fill(0)                        -- so this writes into U
 print(U:max(2))                       -- the largest sample of each channel
@@ -100,7 +106,7 @@ print(U:max(2))                       -- the largest sample of each channel
 --   1.2  0.0  0.6
 ```
 
-With the operators and `numlu.linalg`, which are still to come:
+With `numlu.linalg`, which is still to come:
 
 ```lua
 local linalg = numlu.linalg
@@ -110,7 +116,7 @@ local b = numlu.array{1, 2}           -- a 1-D array of length 2
 local x = assert(linalg.solve(A, b))  -- A x = b
 print(x)
 print(A:matmul(x))                    -- the matrix product is a method
-print(A * A)                          -- * is elementwise
+print(A * A)                          -- the elementwise one is *
 print(A(1, ":"))                      -- the first row, a view
 print(A[2])                           -- 2.0, the second element in column order
 ```
@@ -136,7 +142,9 @@ both. `A[k]` and `A(i, j)` give the exact value.
   negative index is an error, the last element is `A[#A]`. See
   @{03-slicing-broadcasting.md|Slicing and broadcasting}.
 - **Operators are elementwise.** `+ - * / ^ % //` work element by element,
-  with broadcasting and with Lua numbers and lcomplex values as scalars.
+  with broadcasting and with Lua numbers and lcomplex values as scalars,
+  and `& | ~` combine bool arrays: `A:gt(0) & A:lt(5)`. Each operator is a
+  function too (`A + B` is `A:add(B)`), which takes `{out = C}` as well.
   Matrix operations are methods and functions: `A:matmul(B)`, `A:solve(b)`.
   `==`, `<` and `<=` between arrays are an error; compare with `A:eq(B)`,
   `A:lt(B)`, `A:equal(B)`.

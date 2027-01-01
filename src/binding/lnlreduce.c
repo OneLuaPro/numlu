@@ -53,7 +53,7 @@ sum of each column and `A:sum(2)` the sum of each row. A 1-D array has no
 other axis, so `x:sum(1)` is a Lua value too.
 
 With `{keepdims = true}` the axis stays with length 1, so that the result
-fits the array it came from: `A:sub(A:mean(1, {keepdims = true}))`
+fits the array it came from: `A - A:mean(1, {keepdims = true})`
 subtracts from every column its mean. Without an axis, all axes of the
 result have length 1.
 
@@ -385,7 +385,7 @@ array, otherwise float64
 `out` that does not fit
 @usage local A = numlu.array{{1, 2}, {3, 6}}
 print(A:mean())                       --> 3.0
-local C = A:sub(A:mean(1, {keepdims = true}))
+local C = A - A:mean(1, {keepdims = true})
 print(C(1, 1), C(2, 1))               --> -1.0  1.0
 local x = numlu.array{1, 0/0, 3, 100}
 print(x:mean{nan = "omit", mask = x:lt(50)}) --> 2.0
@@ -409,7 +409,7 @@ the variance of a single element is NaN.
 
 float64 holds about 16 digits. Integers beyond 2^53, such as time stamps in
 nanoseconds, are rounded before they are added; subtract the first one in
-int64 before: `t:sub(t[1]):var()`.
+int64 before: `(t - t[1]):var()`.
 Also available as method `A:var(1)`.
 NumPy: `np.var(a, axis=0, ddof=1)` (`ddof` is 0 by default) · Fortran:
 `sum((A - sum(A) / size(A))**2) / (size(A) - 1)`
@@ -449,8 +449,8 @@ for a complex array
 negative `ddof` and an `out` that does not fit
 @usage local A = numlu.array{{1, 2}, {5, 2}, {3, 8}}
 print(A:std(1)[1])                    --> 2.0
-local m = A:mean(1, {keepdims = true})
-local Z = A:sub(m):div(A:std(1, {keepdims = true})) -- z-scores
+local keep = {keepdims = true}
+local Z = (A - A:mean(1, keep)) / A:std(1, keep) -- z-scores
 print(Z(1, 1), Z(2, 1), Z(3, 1))      --> -1.0  1.0  0.0
 */
 static int l_std(lua_State *L) {

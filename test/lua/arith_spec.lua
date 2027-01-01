@@ -4,13 +4,13 @@
 -- See LICENSE for the full text.
 
 -- arith_spec.lua - the arithmetic functions add, sub, mul, div, floordiv,
--- mod, pow, neg, abs, sqrt (task math-arith; API catalog sections 5 and
--- 21, design sections 7 and 9, #32, #61, #92, #151, #165, #172, #177,
--- #188, #200, #272), bit for bit against Lua and lcomplex and against
+-- mod, pow, neg, abs, sqrt and their operators (tasks math-arith and
+-- ops-map; API catalog sections 5 and 21, design sections 7 and 9, #32, #61,
+-- #92, #151, #165, #172, #177, #188, #200, #272, #285), bit for bit against Lua and lcomplex and against
 -- NumPy's results in test/data/arith (gen_reference.py). The kernels
 -- themselves are checked in test/c/test_core_math.c; the rules that all
 -- elementwise functions share (operands, dtypes, broadcasting, {out = A})
--- in process/elem_spec.lua.
+-- in process/elem_spec.lua, those of the operators in ops_spec.lua.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -60,6 +60,7 @@ local function same(A, want, what)
    assert.is_nil(bad, bad)
 end
 
+-- the operators, for numbers, lcomplex values and arrays alike
 local BINARY = {
    add = function(a, b) return a + b end,
    sub = function(a, b) return a - b end,
@@ -127,6 +128,8 @@ describe("the arithmetic functions", function()
                assert.is_true(R:equal(W, {equal_nan = true}))
             else
                same(R, function(k) return ref[k] end, kind .. " " .. name)
+               same(BINARY[name](A, B), function(k) return ref[k] end,
+                    kind .. " " .. name .. " as operator")
             end
          end
       end
@@ -143,6 +146,8 @@ describe("the arithmetic functions", function()
             for _, name in ipairs(names) do
                local f, op = numlu[name], BINARY[name]
                same(f(A, B), function(k) return op(A[k], B[k]) end, name)
+               same(op(A, B), function(k) return op(A[k], B[k]) end,
+                    name .. " as operator")
                -- both arrays stretched
                same(f(va:expand(2), vb:expand(1)),
                     function(k) return op(A[k], B[k]) end,
@@ -152,9 +157,14 @@ describe("the arithmetic functions", function()
                        name .. " with a scalar")
                   same(f(s, vb), function(k) return op(s, vb[k]) end,
                        name .. " of a scalar")
+                  same(op(va, s), function(k) return op(va[k], s) end,
+                       name .. " as operator with a scalar")
+                  same(op(s, vb), function(k) return op(s, vb[k]) end,
+                       name .. " as operator of a scalar")
                end
             end
             same(va:neg(), function(k) return -va[k] end, "neg")
+            same(-va, function(k) return -va[k] end, "-A")
             same(va:abs(), function(k) return math.abs(va[k]) end, "abs")
             same(va:sqrt(), function(k) return math.sqrt(va[k]) end, "sqrt")
          end
@@ -256,6 +266,10 @@ describe("complex arithmetic (#177, #184)", function()
       assert.equals(want, bitsOf(f(arr(z), arr(w))[1]))
       assert.equals(want, bitsOf(f(arr(z), w)[1]))
       assert.equals(want, bitsOf(f(z, arr(w))[1]))
+      -- and as operators; for z op B lcomplex asks the array
+      assert.equals(want, bitsOf(BINARY[op](arr(z), arr(w))[1]))
+      assert.equals(want, bitsOf(BINARY[op](arr(z), w)[1]))
+      assert.equals(want, bitsOf(BINARY[op](z, arr(w))[1]))
       -- a real operand as a real array
       if math.type(z) then
          assert.equals(want, bitsOf(f(numlu.array{z}, arr(w))[1]))
@@ -307,6 +321,8 @@ describe("complex arithmetic (#177, #184)", function()
       for _, op in ipairs{"add", "sub", "mul", "div"} do
          local f = BINARY[op]
          same(Z[op](Z, W), function(k) return f(Z[k], W[k]) end, op)
+         same(f(Z, W), function(k) return f(Z[k], W[k]) end,
+              op .. " as operator")
          same(Z[op](Z, V), function(k) return f(Z[k], V[k]) end,
               op .. " with a real array")
          same(numlu[op](V, W), function(k) return f(V[k], W[k]) end,
@@ -415,8 +431,10 @@ describe("pow", function()
       for _, e in ipairs{2, 2.0} do
          same(X:pow(e), function(k) return S[k] end, "pow 2")
          same(numlu.pow(X, e), function(k) return S[k] end, "pow 2")
+         same(X ^ e, function(k) return S[k] end, "^ 2")
       end
       same(X:pow(0.5), function(k) return R[k] end, "pow 0.5")
+      same(X ^ 0.5, function(k) return R[k] end, "^ 0.5")
       same(R, function(k) return math.sqrt(X[k]) end, "sqrt")
       -- in float64 for int64, whatever the size
       local K = numlu.array({3, -4, 4000000001, minint}, I)
@@ -446,6 +464,8 @@ describe("pow", function()
       local R = Z:sqrt()
       assert.equals("complex128", R.dtype)
       same(Z:pow(0.5), function(k) return R[k] end, "pow 0.5")
+      same(Z ^ 2, function(k) return Z[k] * Z[k] end, "^ 2")
+      same(Z ^ 0.5, function(k) return R[k] end, "^ 0.5")
       assert.allclose(R:mul(R), Z, {rtol = 1e-14})
       assert.is_true(numlu.complex.abs(R[2] - cmplx(0, 2)) < 1e-14)
    end)

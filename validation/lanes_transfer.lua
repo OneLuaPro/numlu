@@ -83,8 +83,9 @@ do
    linda:send("k", {a, {a}, [a] = b})
    local _, t = linda:receive("k")
    check("receive_batched, duplicates in one send and one table",
-         x == z and x ~= y and sum(x) == 6 and sum(y) == 15
-            and t[1] == t[2][1] and sum(t[t[1]]) == 15)
+         rawequal(x, z) and not rawequal(x, y) and sum(x) == 6
+            and sum(y) == 15 and rawequal(t[1], t[2][1])
+            and sum(t[t[1]]) == 15)
    a, b = nil, nil -- luacheck: no unused
 end
 lanes.collectgarbage()

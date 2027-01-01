@@ -246,6 +246,9 @@ describe("the charge of a received array", function()
          assert.same({2 * charge(1000), charge(1000)},
                      {charged("nl.neg(nl.ones(1000), {out = B})",
                               "nl.exp(nl.ones(1000), {out = B})")})
+         -- as the operand of an operator, with the result
+         assert.same({2 * charge(1000), charge(1000)},
+                     {charged("return 1 + B", "return -B")})
       end)
 
    it("is charged when the call reaches it inside a table", function()

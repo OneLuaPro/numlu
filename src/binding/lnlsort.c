@@ -175,7 +175,7 @@ NaNs count as one value, which is the last element. Of `-0.0` and `0.0`,
 which are equal, the first one in column order stays.
 
 Values that come from a calculation are often not exactly equal; round them
-first, for instance `A:mul(1000):round():unique()`.
+first, for instance `(A * 1000):round():unique()`.
 Also available as method `A:unique()`.
 NumPy: `np.unique(a)` · Fortran: –
 @function unique
@@ -267,7 +267,7 @@ print(a:searchsorted(20))             --> 2
 print(a:searchsorted(20, {side = "right"})) --> 4
 local edges = numlu.array{0, 1, 2}    -- in which interval is each value?
 local x = numlu.array{0.5, 1.5, 1}
-local k = edges:searchsorted(x, {side = "right"}):sub(1)
+local k = edges:searchsorted(x, {side = "right"}) - 1
 print(k[1], k[2], k[3])               --> 1  2  2
 */
 static int l_searchsorted(lua_State *L) {

@@ -77,8 +77,8 @@ end
 
 -- Fixed complex products and quotients whose last digits differ if a
 -- compiler contracts a * b + c to one FMA operation (#160): the installed
--- numlu, the installed lcomplex and the numbers written here agree bit
--- for bit
+-- numlu, as function and as operator, the installed lcomplex and the
+-- numbers written here agree bit for bit
 local function checkComplex(numlu, cmplx)
    for _, c in ipairs{
       {"mul", cmplx(-5, -4.7), cmplx(-4.4, -4.1),
@@ -93,10 +93,18 @@ local function checkComplex(numlu, cmplx)
       local op, z, w, want = table.unpack(c)
       local A, B = numlu.array{z}, numlu.array{w}
       local r = A[op](A, B)[1]
-      local l = op == "mul" and A[1] * B[1] or op == "div" and A[1] / B[1]
+      local function compute(x, y)
+         if op == "mul" then return x * y end
+         return x / y
+      end
+      local o, l = compute(A, B)[1], compute(A[1], B[1])
       if bitsOf(r) ~= bitsOf(want) then
          fail("numlu.%s of complex values gives %s, expected %s", op,
               bitsOf(r), bitsOf(want))
+      end
+      if bitsOf(o) ~= bitsOf(want) then
+         fail("%s as operator between arrays gives %s, expected %s", op,
+              bitsOf(o), bitsOf(want))
       end
       if bitsOf(l) ~= bitsOf(want) then
          fail("lcomplex (%s) gives %s, expected %s", op, bitsOf(l),
@@ -105,12 +113,35 @@ local function checkComplex(numlu, cmplx)
    end
 end
 
+-- The operators between arrays and numbers
+local function checkOperators(numlu)
+   local A = numlu.array{{1, -2.5}, {4, 0.5}}
+   local R = ((A + 1) * A - 2 * A) / 0.5 + A ^ 2 - A // 1 + A % 2 - -A
+   -- the same expression with numbers
+   for k = 1, #A do
+      local a = A[k]
+      local want = ((a + 1) * a - 2 * a) / 0.5 + a ^ 2 - a // 1 + a % 2 - -a
+      if R[k] ~= want then
+         fail("an expression with operators gives %s for the element %s, "
+                 .. "expected %s", R[k], a, want)
+      end
+   end
+   local M = A:gt(0) & ~A:gt(3) | (A:lt(0) ~ false)
+   if not (M[1] and not M[2] and M[3] and M[4]) then
+      fail("the operators & | ~ of bool arrays are wrong")
+   end
+   if pcall(function() return A == R end)
+      or pcall(function() return "A = " .. A end) then
+      fail("== or .. with an array raises no error")
+   end
+end
+
 -- Subnormal numbers are computed, not set to 0: the interpreter runs
 -- without FTZ and DAZ (#231)
 local function checkSubnormal(numlu)
-   local r = numlu.array{1e-310}:mul(0.5)[1]
+   local r = (numlu.array{1e-310} * 0.5)[1]
    if r == 0 or r ~= 5e-311 then
-      fail("numlu.mul(1e-310, 0.5) gives %a, expected %a (the processor "
+      fail("the array {1e-310} times 0.5 gives %a, expected %a (the processor "
               .. "sets subnormal numbers to 0?)", r, 5e-311)
    end
 end
@@ -195,6 +226,7 @@ function smokecheck.load(req)
    A:free()
    Z:free()
    checkComplex(numlu, lcomplex.cmplx)
+   checkOperators(numlu)
    checkSubnormal(numlu)
    checkNan(numlu)
    checkSum(numlu)

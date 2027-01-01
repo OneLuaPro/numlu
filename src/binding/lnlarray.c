@@ -863,6 +863,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   mt = lua_absindex(L, mt);
   lua_pushvalue(L, mt);
   luaL_setfuncs(L, metas, 0);
+  luaL_setfuncs(L, lnl_operators, 0);           /* lnlops.c */
   luaL_setfuncs(L, lnl_writeMethods, 0);
   luaL_setfuncs(L, lnl_compareFuncs, 0);        /* the same functions as
                                                    numlu.equal ... */
@@ -958,6 +959,84 @@ local row = A(2, ":")        -- 4 5 6, a 1-D view
 local col = A(":", 3)        -- 3 6
 local rev = A(1, {3, 1, -1}) -- 3 2 1
 local blk = A(":", {2, 3})   -- 2 x 2
+*/
+
+/***
+`A + B`, `-`, `*`, `/`, `^`, `%`, `//` and `-A`: elementwise arithmetic.
+Each operator is the function of the same operation without its options:
+`numlu.add`, `numlu.sub`, `numlu.mul`, `numlu.div`, `numlu.pow`, `numlu.mod`,
+`numlu.floordiv` and `numlu.neg`. Their rules for shapes and dtypes hold
+here too. One side may be a Lua number or an lcomplex value.
+
+`A * B` is not the matrix product, as in Fortran and NumPy. Every operator
+makes a new array; to write into one that exists, take the function:
+`A:add(B, {out = A})`.
+NumPy: the same operators, `**` for `^`; `//` rounds differently for a few
+floats, see @{numlu.floordiv} · Fortran: `A + B`, `A * B`, `A ** B`
+(MATLAB: `A .* B`, `A ./ B`, `A .^ B`)
+@function array:__add
+@param B an array (`numlu.array`), a Lua number or an lcomplex value
+@return a new array (`numlu.array`)
+@raise an `error()` for shapes that cannot be broadcast, for a storage type,
+and for an operand that is no array and no number, such as a plain table
+@usage local A = numlu.array{{1, 2}, {3, 4}}
+local B = (A - 1) * A / 2 + A ^ 2
+print(B(2, 1), B(2, 2))      --> 12.0  22.0
+print((-A)[1], (1 / A)(2, 2)) --> -1.0  0.25
+*/
+
+/***
+`M & N`, `M | N`, `M ~ N` and `~M`: the logical operators of bool arrays.
+They are `numlu.logical_and`, `numlu.logical_or`, `numlu.logical_xor` and
+`numlu.logical_not`, element by element; one side may be a Lua Boolean. They
+bind tighter than `==` and weaker than `+`, and a comparison is a method,
+so a condition needs no parentheses: `A:gt(0) & A:lt(5)`.
+
+Lua's `and`, `or` and `not` cannot do this: `M and N` is `N`, and `not M` is
+`false`. There are no operations on the bits of int64.
+NumPy: `m & n`, `m | n`, `m ^ n`, `~m` · Fortran: `M .and. N`, `M .or. N`,
+`M .neqv. N`, `.not. M`
+@function array:__band
+@param N a bool array (`numlu.array`) or a Lua Boolean
+@return a new bool array (`numlu.array`)
+@raise an `error()` for shapes that cannot be broadcast and for an operand
+that is not bool; `<<` and `>>` are errors of Lua
+@usage local x = numlu.array{-1, 2, 7, 30}
+local M = x:gt(0) & ~x:gt(10)
+print(M[1], M[2], M[3], M[4]) --> false  true  true  false
+print(x:pack(M):sum())       --> 9.0
+*/
+
+/***
+`A == B`, `A ~= B`, `A < B`, `A <= B`, `>` and `>=` are errors.
+Lua turns the result of a comparison into one Boolean, so these operators
+cannot compare element by element. Take `A:eq(B)`, `A:ne(B)`, `A:lt(B)`,
+`A:le(B)`, `A:gt(B)` or `A:ge(B)` for a bool array, and `A:equal(B)` or
+`A:allclose(B)` to compare whole arrays. `rawequal(A, B)` asks whether both
+are the same Lua object.
+
+In two cases Lua does not ask numlu and there is no error: an array and a
+value of another type are never equal, so `A == 0` is always `false`, and
+`A == A` is `true`. The error also comes from code that compares arbitrary
+values, for instance a search in a table that holds arrays.
+NumPy: `a == b`, `a < b` are elementwise · Fortran: `A == B`, `A < B` too
+@function array:__eq
+@raise always an `error()`, which names the methods
+@usage local A, B = numlu.array{1, 2}, numlu.array{1, 3}
+print(pcall(function() return A == B end)) --> false  an error message
+print(A:eq(B):count(), A:equal(B)) --> 1  false
+*/
+
+/***
+`..` is an error for arrays.
+It names the two ways: `tostring(A)` is the text of an array, and
+`numlu.concat{A, B}` joins two arrays.
+NumPy: – · Fortran: –
+@function array:__concat
+@raise always an `error()`
+@usage local A = numlu.array{1, 2}
+print("A = " .. tostring(A)) --> A = numlu.array<float64>(2)
+                             -->   1.0  2.0
 */
 
 /***

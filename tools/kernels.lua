@@ -132,7 +132,7 @@ unary{"neg", int = "nl_ineg(x)", real = "-x", complex = "nl_cneg(x)",
 Changes the sign of every element.
 A bool array gives int64, 0 and -1. In int64 the smallest integer stays
 itself, as `-math.mininteger` in Lua.
-Also available as method `A:neg()`.
+Also available as method `A:neg()` and as operator `-A`.
 NumPy: `np.negative(a)`, `-a` (an error for bool) · Fortran: `-A`
 @function neg
 @param A an array (`numlu.array`)
@@ -206,7 +206,7 @@ takes it and is returned
 @usage local A = numlu.array{0, 1, 710}
 print(A:exp()[1], A:exp()[3])          --> 1.0  inf
 local t = numlu.linspace(0, 1, 5)
-local decay = t:div(-0.2):exp()        -- exp(-t / 0.2)
+local decay = (t / -0.2):exp()        -- exp(-t / 0.2)
 ]]}
 unary{"log", real = vml("Ln"), complex = vml("Ln"),
       doc = [[
@@ -249,7 +249,7 @@ takes it and is returned
 @raise an `error()` for a Lua number (use `math.log(x, 10)`) and a storage type
 @usage local A = numlu.array{1000, 0.5}
 print(A:log10()[1])                    --> 3.0
-local dB = A:log10():mul(20)           -- a ratio of amplitudes in decibels
+local dB = 20 * A:log10()              -- a ratio of amplitudes in decibels
 ]]}
 -- VML has no complex log2; as NumPy: both parts of ln times log2(e)
 unary{"log2", real = vml("Log2"),
@@ -276,7 +276,7 @@ print(A:log2()[1], A:log2()[2])        --> 3.0  -2.0
 unary{"sin", real = vml("Sin"), complex = vml("Sin"),
       doc = [[
 The sine of every element, an angle in radians.
-For degrees take `A:mul(math.pi / 180):sin()`. An infinite element gives NaN.
+For degrees take `(A * (math.pi / 180)):sin()`. An infinite element gives NaN.
 The result for `math.pi` is `1.2246467991473532e-16`, not 0, as in Lua:
 `math.pi` is not exactly pi.
 A complex array gives the complex sine.
@@ -289,13 +289,13 @@ takes it and is returned
 @return a new array (`numlu.array`), or that of `out`
 @raise an `error()` for a Lua number (use `math.sin(x)`) and a storage type
 @usage local t = numlu.linspace(0, 1, 1001)
-local s = t:mul(2 * math.pi * 50):sin()    -- 50 Hz, one second
+local s = (2 * math.pi * 50 * t):sin()     -- 50 Hz, one second
 print(numlu.array{math.pi / 2}:sin()[1])   --> 1.0
 ]]}
 unary{"cos", real = vml("Cos"), complex = vml("Cos"),
       doc = [[
 The cosine of every element, an angle in radians.
-For degrees take `A:mul(math.pi / 180):cos()`. An infinite element gives NaN.
+For degrees take `(A * (math.pi / 180)):cos()`. An infinite element gives NaN.
 A complex array gives the complex cosine.
 Also available as method `A:cos()`.
 NumPy: `np.cos(a)` · Fortran: `cos(A)` (degrees: `cosd(A)`)
@@ -306,13 +306,13 @@ takes it and is returned
 @return a new array (`numlu.array`), or that of `out`
 @raise an `error()` for a Lua number (use `math.cos(x)`) and a storage type
 @usage local deg = numlu.array{0, 180}
-local C = deg:mul(math.pi / 180):cos()
+local C = (deg * (math.pi / 180)):cos()
 print(C[1], C[2])                      --> 1.0  -1.0
 ]]}
 unary{"tan", real = vml("Tan"), complex = vml("Tan"),
       doc = [[
 The tangent of every element, an angle in radians.
-For degrees take `A:mul(math.pi / 180):tan()`. An infinite element gives NaN.
+For degrees take `(A * (math.pi / 180)):tan()`. An infinite element gives NaN.
 A complex array gives the complex tangent.
 Also available as method `A:tan()`.
 NumPy: `np.tan(a)` · Fortran: `tan(A)` (degrees: `tand(A)`)
@@ -566,7 +566,7 @@ unary{"round", int = "x", real = "round(x)",
 Rounds to the nearest whole number, halves away from zero.
 So `0.5`, `1.5` and `2.5` give 1, 2 and 3, as in C, MATLAB and Fortran;
 `rint` rounds halves to the even neighbour. There is no number of digits:
-for two digits after the point take `A:mul(100):round():div(100)`.
+for two digits after the point take `(A * 100):round() / 100`.
 Int64 arrays are copied, bool arrays give int64; the result of a float64
 array is float64, also where every element is a whole number.
 Also available as method `A:round()`.
@@ -655,7 +655,7 @@ takes it and is returned
 @usage local cmplx = numlu.complex.cmplx
 local Z = numlu.array{cmplx(1, 2)}
 print(Z:conj()[1] == cmplx(1, -2))     --> true
-print(Z:mul(Z:conj())[1])              --> 5.0
+print((Z * Z:conj())[1])               --> 5.0
 ]]}
 unary{"angle", real = "nl_fangle(x)",
       complex = vml("Arg", {result = "float64"}),
@@ -684,7 +684,7 @@ unary{"logical_not", bool = "!x", result = "bool",
 Turns every element of a bool array round: true where it is false.
 Only bool arrays; `A:eq(0)` tests the elements of other arrays for 0.
 `not M` is Lua's own operator, which gives `false` for every array.
-Also available as method `A:logical_not()`.
+Also available as method `A:logical_not()` and as operator `~A`.
 NumPy: `np.logical_not(a)` (any dtype), `~a` · Fortran: `.not. A`
 @function logical_not
 @param A a bool array (`numlu.array`)
@@ -771,7 +771,7 @@ binary{"add", int = "nl_iadd(x, y)", real = "x + y",
 Adds two arrays, or an array and a number, element by element.
 Every element is exactly `A[k] + B[k]`. In int64 a sum beyond the range
 wraps around, as in Lua. Two bool arrays give int64, so `M:add(M)` counts.
-Also available as method `A:add(B)`.
+Also available as method `A:add(B)` and as operator `A + B`.
 NumPy: `np.add(a, b)`, `a + b` (two bool arrays: logical or) · Fortran:
 `A + B`
 @function add
@@ -793,7 +793,7 @@ binary{"sub", int = "nl_isub(x, y)", real = "x - y",
 Subtracts element by element.
 Every element is exactly `A[k] - B[k]`. In int64 a difference beyond the
 range wraps around, as in Lua. Two bool arrays give int64.
-Also available as method `A:sub(B)`.
+Also available as method `A:sub(B)` and as operator `A - B`.
 NumPy: `np.subtract(a, b)`, `a - b` (an error for two bool arrays) ·
 Fortran: `A - B`
 @function sub
@@ -817,7 +817,7 @@ computes it: by the written-out formula, in which a real factor `s` is
 `s + 0i`. So infinite factors can give NaN: `1 + 0i` times `math.huge` is
 `inf + nan i`. In int64 a product beyond the range wraps around, as in Lua.
 Two bool arrays give int64.
-Also available as method `A:mul(B)`.
+Also available as method `A:mul(B)` and as operator `A * B`.
 NumPy: `np.multiply(a, b)`, `a * b` (not `a @ b`) · Fortran: `A * B`
 (not `matmul(A, B)`)
 @function mul
@@ -838,7 +838,7 @@ Every element is exactly `A[k] / B[k]`, for complex arrays as lcomplex
 computes it. As Lua's `/` it gives float64 for int64 and bool arrays, and a
 division by 0 is no error: it gives an infinity or NaN. A complex number
 divided by `0 + 0i` is `nan + nan i`.
-Also available as method `A:div(B)`.
+Also available as method `A:div(B)` and as operator `A / B`.
 NumPy: `np.divide(a, b)`, `a / b` (a warning for a division by 0; the
 complex `1 / 0` is `inf + nan i`) · Fortran: `A / B` (which cuts off the
 fraction for integers)
@@ -860,7 +860,7 @@ Every element is exactly `A[k] // B[k]`. Int64 and bool arrays give int64;
 with a float operand the result is float64 and `floor(A[k] / B[k])`. In
 int64 a divisor 0 is an error that names the first one, and nothing is
 written to `out` then; in float64 it gives an infinity or NaN.
-Also available as method `A:floordiv(B)`.
+Also available as method `A:floordiv(B)` and as operator `A // B`.
 NumPy: `np.floor_divide(a, b)`, `a // b` (0 and a warning for an integer
 divided by 0; on floats it can be 1 less where `a / b` rounds up to an
 integer: `1.0 // 0.1` is 9.0 there and 10.0 here) · Fortran:
@@ -885,7 +885,7 @@ Every element is exactly `A[k] % B[k]`, also the sign of a zero: `-2.0 % 1.0`
 is `-0.0`. Int64 and bool arrays give int64; with a float operand the
 result is float64. In int64 a divisor 0 is an error that names the first
 one, and nothing is written to `out` then; in float64 it gives NaN.
-Also available as method `A:mod(B)`.
+Also available as method `A:mod(B)` and as operator `A % B`.
 NumPy: `np.mod(a, b)`, `a % b` (a zero has the sign of the divisor; 0 and
 a warning for an integer divisor 0) · Fortran: `modulo(A, B)`, not
 `mod(A, B)`, which has the sign of `A` (as MATLAB's `rem` and C's `fmod`)
@@ -922,7 +922,7 @@ larger `B * log(A)` is, as in NumPy.
 - `(0 + 0i) ^ 0` is `nan + nan i`, and so is the power 0 of a complex
   number with an infinite or NaN part (NumPy: 1).
 
-Also available as method `A:pow(B)`.
+Also available as method `A:pow(B)` and as operator `A ^ B`.
 NumPy: `np.power(a, b)`, `a ** b` (int64 stays int64, and a negative
 integer exponent is an error there) · Fortran: `A ** B`
 @function pow
@@ -976,7 +976,7 @@ takes it and is returned
 complex array or value
 @usage local Y = numlu.array{1, -1}
 local X = numlu.array{-1, 0}
-local phi = numlu.atan2(Y, X):mul(180 / math.pi)
+local phi = numlu.atan2(Y, X) * (180 / math.pi)
 print(phi[1], phi[2])                  --> 135.0  -90.0
 ]]}
 binary{"minimum", int = "nl_imin(x, y)", real = "nl_ffmin(x, y)",
@@ -1026,7 +1026,7 @@ binary{"logical_and", bool = "x & y", result = "bool",
 True where both elements are true.
 Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
 other one. Lua's `M1 and M2` is not the same: it gives `M2`.
-Also available as method `A:logical_and(B)`.
+Also available as method `A:logical_and(B)` and as operator `A & B`.
 NumPy: `np.logical_and(a, b)` (any dtype), `a & b` · Fortran: `A .and. B`
 @function logical_and
 @param A a bool array (`numlu.array`) or a Lua Boolean
@@ -1037,7 +1037,7 @@ takes it and is returned
 @raise an `error()` for shapes that cannot be broadcast and for an operand that
 is not bool, a Lua number too
 @usage local A = numlu.array{1, 5, 9}
-local M = A:gt(2):logical_and(A:lt(8))
+local M = A:gt(2) & A:lt(8)            -- or A:gt(2):logical_and(A:lt(8))
 print(M[1], M[2], M[3])                --> false  true  false
 ]]}
 binary{"logical_or", bool = "x | y", result = "bool",
@@ -1045,7 +1045,7 @@ binary{"logical_or", bool = "x | y", result = "bool",
 True where at least one of the two elements is true.
 Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
 other one. Lua's `M1 or M2` is not the same: it gives `M1`.
-Also available as method `A:logical_or(B)`.
+Also available as method `A:logical_or(B)` and as operator `A | B`.
 NumPy: `np.logical_or(a, b)` (any dtype), `a | b` · Fortran: `A .or. B`
 @function logical_or
 @param A a bool array (`numlu.array`) or a Lua Boolean
@@ -1056,7 +1056,7 @@ takes it and is returned
 @raise an `error()` for shapes that cannot be broadcast and for an operand that
 is not bool, a Lua number too
 @usage local A = numlu.array{1, 5, 9}
-local M = A:lt(2):logical_or(A:gt(8))
+local M = A:lt(2) | A:gt(8)            -- or A:lt(2):logical_or(A:gt(8))
 print(M[1], M[2], M[3])                --> true  false  true
 ]]}
 binary{"logical_xor", bool = "x ^ y", result = "bool",
@@ -1065,7 +1065,7 @@ True where exactly one of the two elements is true.
 Only bool arrays and Lua Booleans; `A:ne(0)` makes a bool array of any
 other one. With a Lua Boolean a script turns a mask round on demand:
 `M:logical_xor(true)` is `M:logical_not()`.
-Also available as method `A:logical_xor(B)`.
+Also available as method `A:logical_xor(B)` and as operator `A ~ B`.
 NumPy: `np.logical_xor(a, b)` (any dtype), `a ^ b` · Fortran: `A .neqv. B`
 @function logical_xor
 @param A a bool array (`numlu.array`) or a Lua Boolean

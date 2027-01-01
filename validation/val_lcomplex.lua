@@ -4,12 +4,12 @@
 -- See LICENSE for the full text.
 
 -- val-lcomplex (design section 16): lcomplex with numlu: the check when
--- numlu loads (#91), reading and writing elements, lcomplex values between
--- lanes (design sections 2, 4, 5 and 6, #47, #210, #224), a runner
--- (valrun.lua). CTest: val_lcomplex. The arithmetic, 10^6 random products,
--- quotients and absolute values bit for bit and the special values, still
--- runs on the prototype (the run target val-lcomplex of templates/) and
--- follows with ops-map.
+-- numlu loads (#91), reading and writing elements, the operators between
+-- arrays, lcomplex values and Lua numbers, the special values, random
+-- products, quotients and absolute values bit for bit (10^6 in a full run),
+-- lcomplex values between lanes (design sections 2, 4, 5, 6 and 9, #47,
+-- #177, #184, #210, #224, #285), a runner (valrun.lua). CTest:
+-- val_lcomplex.
 
 local val = dofile((arg[0]:gsub("[^/\\]*$", "valrun.lua")))
 
@@ -23,6 +23,18 @@ end
 
 section("reading and writing elements")
 step("lcomplex_elements.lua")
+
+section("operators between arrays, lcomplex values and Lua numbers")
+step("lcomplex_ops.lua")
+
+section("special values (design sections 2 and 9)")
+step("lcomplex_special.lua")
+
+section("random values bit for bit")
+for i, kind in ipairs{"unit", "wide", "special", "bits"} do
+   step("lcomplex_bits.lua", kind, tostring(val.count(10000, 250000)),
+        tostring(1000 * i))
+end
 
 section("lanes: lanes.require \"numlu\", required = {\"numlu\"}")
 step("lcomplex_lanes.lua", "detail")

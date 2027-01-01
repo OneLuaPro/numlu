@@ -324,7 +324,7 @@ The elements at which a mask is true.
 They come in column order, as `A[k]` counts them, and the result is 1-D for
 every shape of `A`. `M` is a bool array of exactly the shape of `A`; it is
 not stretched. To leave out the outliers of a measurement, write
-`x:pack(x:sub(x:mean()):abs():le(3 * x:std()))`.
+`x:pack((x - x:mean()):abs():le(3 * x:std()))`.
 
 For the rows or columns of a matrix for which a condition holds, take
 `A:take(m:nonzero(), 1)` with a 1-D mask `m`. To compute a sum or a mean of

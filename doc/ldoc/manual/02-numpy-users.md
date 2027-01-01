@@ -90,7 +90,7 @@ carried-over code against this list.
 - **`round` rounds halves away from zero** (as C, MATLAB and Fortran's
   `ANINT`); NumPy's `round` rounds halves to even, which numlu's `rint`
   does. It takes no number of digits: `np.round(a, 2)` is
-  `A:mul(100):rint():div(100)`.
+  `(A * 100):rint() / 100`.
 - **`clip` needs both bounds**: `np.clip(a, 0, None)` is `A:maximum(0)`,
   `np.clip(a, None, 5)` is `A:minimum(5)`. Two numbers `lo > hi` are an
   error, where NumPy sets every element to `hi`; between arrays `hi` wins as
@@ -170,6 +170,9 @@ carried-over code against this list.
   differ.
 - **`A == 0` is silently `false`**, and `A == A` is `true`: Lua compares a
   userdata with a number without asking numlu. Compare with `A:eq(0)`.
+  Between two arrays `==` and `~=` are an error, also in the code of others
+  that compares arbitrary values (`assert.are.same` of busted, a search in
+  a table). `rawequal(A, B)` asks whether both are the same Lua object.
 - **A float beside an int64 array is compared in float64**, as in NumPy, so
   above 2^53 neighbouring integers can count as equal; Lua compares such a
   pair exactly. Integers beside int64 are exact.
@@ -335,8 +338,8 @@ matrices</td>
 <code>numlu.atanh</code></td></tr>
 <tr><td><code>np.power</code></td><td><code>numlu.pow</code></td></tr>
 <tr><td><code>np.deg2rad(a)</code>, <code>np.rad2deg(a)</code></td>
-<td><code>A:mul(math.pi / 180)</code>,
-<code>A:mul(180 / math.pi)</code></td></tr>
+<td><code>A * (math.pi / 180)</code>,
+<code>A * (180 / math.pi)</code></td></tr>
 <tr><td><code>scipy.special.erf</code>, <code>erfc</code></td>
 <td><code>numlu.erf</code>, <code>numlu.erfc</code></td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>

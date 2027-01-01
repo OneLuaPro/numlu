@@ -5,52 +5,33 @@
 
 -- val-lcomplex: the fixed special values of design section 9 (#177, #184)
 -- and two more from section 2. Each case is computed four ways: lcomplex
--- alone, cval's kernel with two arrays, cval's kernel with the right
--- operand as a scalar (A op w), and with the left operand as a scalar
--- (z op B; lcomplex delegates to cval, a Lua number goes to cval
--- directly). All four must give the same bits (both NaN: INFO if the bits
--- of the NaN differ) and match the expected value of the design; a NaN
--- part is only checked to be NaN, because IEEE leaves its sign open.
+-- alone, numlu with two arrays, with the right operand as a scalar
+-- (A op w), and with the left operand as a scalar (z op B; lcomplex gives
+-- the call to the array, for a Lua number Lua does). All four must give the
+-- same bits (both NaN: INFO if the bits of the NaN differ) and match the
+-- expected value of the design; a NaN part is only checked to be NaN,
+-- because IEEE leaves its sign open.
 --
 -- Usage: lua lcomplex_special.lua
 -- Prints one line per check (OK/FAIL) or measurement (INFO).
 
-local cval = require("cval")
+local val = dofile((arg[0]:gsub("[^/\\]*$", "valrun.lua")))
+local numlu = require("numlu")
 local lcomplex = require("lcomplex")
 -- cmplx: up to lcomplex v1.2.0 new computed x + y * I, which turned
 -- new(1, math.huge) into NaN + inf i and new(-0.0, 0) into +0
-local new, real, imag = lcomplex.cmplx, lcomplex.real, lcomplex.imag
-local fmt, pack = string.format, string.pack
+local new = lcomplex.cmplx
+local parts, compare = val.parts, val.compare
+local fmt = string.format
 local inf, nan = math.huge, 0.0 / 0.0
 
--- 0: same bits; 1: both NaN, other bits; 2: different
-local function cmp(x, y)
-   if x == y then
-      return (x ~= 0 or 1 / x == 1 / y) and 0 or 2
-   end
-   if x ~= x and y ~= y then
-      return pack("<d", x) == pack("<d", y) and 0 or 1
-   end
-   return 2
-end
-
 local function show(re, im)
-   return fmt("%s %s", fmt("%.17g", re), fmt("%.17g", im))
+   return fmt("%.17g %.17g", re, im)
 end
 
--- Parts of a Lua number or an lcomplex value
-local function parts(v)
-   if math.type(v) then
-      return v + 0.0, 0.0
-   end
-   return real(v), imag(v)
-end
-
--- An array of one element
+-- A complex128 array of one element
 local function one(v)
-   local A = cval.new(1)
-   A[1] = v
-   return A
+   return numlu.array({v}, {dtype = "complex128"})
 end
 
 local ops = {
@@ -64,17 +45,17 @@ local function case(name, z, op, w, ere, eim)
    local f = ops[op]
    local results = {}
    local l = f(z, w)
-   results[1] = {"lcomplex", real(l), imag(l)}
+   results[1] = {"lcomplex", parts(l)}
    local K = f(one(z), one(w))
-   results[2] = {"kernel A " .. op .. " B", K:get(1)}
+   results[2] = {"A " .. op .. " B", parts(K[1])}
    K = f(one(z), w)
-   results[3] = {"kernel A " .. op .. " w", K:get(1)}
+   results[3] = {"A " .. op .. " w", parts(K[1])}
    K = f(z, one(w))
-   results[4] = {"kernel z " .. op .. " B", K:get(1)}
+   results[4] = {"z " .. op .. " B", parts(K[1])}
    local worst, nanBits = 0, false
    for i = 2, #results do
       for p = 2, 3 do
-         local c = cmp(results[1][p], results[i][p])
+         local c = compare(results[1][p], results[i][p])
          if c > worst then
             worst = c
          end
@@ -86,7 +67,7 @@ local function case(name, z, op, w, ere, eim)
       if e ~= e then
          return x ~= x
       end
-      return cmp(x, e) == 0
+      return compare(x, e) == 0
    end
    local zr, zi = parts(z)
    local wr, wi = parts(w)
@@ -97,15 +78,15 @@ local function case(name, z, op, w, ere, eim)
       for i, r in ipairs(results) do
          all[i] = fmt("%s %s", r[1], show(r[2], r[3]))
       end
-      print("FAIL " .. title .. ": the four ways differ: "
-               .. table.concat(all, ", "))
+      val.check(false, title .. ": the four ways differ: "
+                   .. table.concat(all, ", "))
    elseif not (matches(re, ere) and matches(im, eim)) then
-      print("FAIL " .. title .. ", expected " .. show(ere, eim))
+      val.check(false, title .. ", expected " .. show(ere, eim))
    else
-      print("OK   " .. title .. " in all four ways, as expected")
+      val.check(true, title .. " in all four ways, as expected")
    end
    if nanBits then
-      print("INFO " .. name .. ": a NaN part has other bits in one way")
+      val.info(name .. ": a NaN part has other bits in one way")
    end
 end
 
