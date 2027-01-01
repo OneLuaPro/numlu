@@ -230,8 +230,18 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   value (`A:sum()` is a number, `M:any()` a Boolean).
 - **A reduction takes one axis**, not a tuple, and by position:
   `np.sum(a, axis=(0, 1))` is `A:sum(1):sum(1)`, and `{axis = 1}` is an
-  unknown option. There is no `dtype`, `initial` or `where`; `{out}` is an error
+  unknown option. There is no `dtype` and no `initial`; `{out}` is an error
   where the result is a Lua value.
+- **`nansum`, `nanmean` and so on are an option**:
+  `np.nanmean(a, axis=0)` is `A:mean(1, {nan = "omit"})`, for every
+  reduction. Where a column holds only NaN, `min` and `max` are NaN without
+  a warning and `minloc` and `maxloc` are 0 (`np.nanargmax` raises an
+  error).
+- **`where=m` of a reduction is `{mask = M}`**: `np.sum(a, axis=0, where=m)`
+  is `A:sum(1, {mask = M})`. `M` has exactly the shape of `A`; it is not
+  broadcast. As in NumPy, and other than in `numpy.ma`, true means that the
+  element takes part. `min` and `max` need no `initial`; where no element is
+  left they are NaN for float64 and an error for the other dtypes.
 - **`cumsum` and `cumprod` never flatten**: an array with two or more axes
   needs the axis, and `np.cumsum(a)` of a matrix is
   `A:transpose():ravel():cumsum()` (NumPy goes along the rows). There is no

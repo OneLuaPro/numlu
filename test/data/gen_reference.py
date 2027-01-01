@@ -628,8 +628,70 @@ def minmax_files(out):
         write(name, x.astype(name))
 
 
+# ----------------------------------------------------------------------
+# omit/: the reductions with {nan = "omit"} (task red-options;
+# reduce_spec.lua)
+
+def omit_files(out):
+    """float.npy and complex.npy, 3000 random values as in reduce/, of which
+    the first three and a quarter of the others are NaN (a complex one in
+    one of its parts or in both); lengths.npy, those of reduce/ without 0;
+    <kind>_<function>.npy, the values for the first n elements, n from
+    lengths.npy: np.nansum and so on, var and std with ddof = 1, count of
+    the elements that are not NaN. minloc and maxloc count from 1 and are 0
+    where every element is NaN (np.nanargmin raises an error there). The
+    mean and var of complex values are computed as in reduce_files."""
+    d = os.path.join(out, "omit")
+    rng = np.random.Generator(np.random.PCG64(282))
+    lengths = REDUCE_LENGTHS[1:]
+
+    def part():
+        x = (0.5 + rng.random(3000)) * 2.0**rng.integers(-10, 11, 3000)
+        return np.where(rng.random(3000) < 0.5, -x, x)
+
+    gone = (rng.random(3000) < 0.25) | (np.arange(3000) < 3)
+    where = rng.integers(0, 3, 3000)
+    f, z = part(), (part() + 1j * part()) / 12
+    f[gone] = NAN
+    z.real[gone & (where != 1)] = NAN
+    z.imag[gone & (where != 0)] = NAN
+
+    def zmean(a):
+        s, n = np.nansum(a), np.float64(np.count_nonzero(~np.isnan(a)))
+        return complex(s.real / n, s.imag / n)
+
+    def zvar(a):
+        x = np.where(np.isnan(a), 0, a - zmean(a))
+        n = np.count_nonzero(~np.isnan(a))
+        return np.sum(x.real**2 + x.imag**2) / np.float64(max(n - 1, 0))
+
+    def loc(fn):
+        return lambda a: 0 if np.isnan(a).all() else fn(a) + 1
+
+    def count(a):
+        return np.count_nonzero(a[~np.isnan(a)])
+
+    both = [("sum", np.nansum), ("prod", np.nanprod), ("count", count)]
+    real = [("mean", np.nanmean), ("var", lambda a: np.nanvar(a, ddof=1)),
+            ("std", lambda a: np.nanstd(a, ddof=1)), ("min", np.nanmin),
+            ("max", np.nanmax), ("minloc", loc(np.nanargmin)),
+            ("maxloc", loc(np.nanargmax))]
+    spread = [("mean", zmean), ("var", zvar),
+              ("std", lambda a: np.sqrt(zvar(a)))]
+    save(os.path.join(d, "lengths.npy"), np.array(lengths))
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")         # nothing left
+        for name, a, ops in (("float", f, both + real),
+                             ("complex", z, both + spread)):
+            save(os.path.join(d, name + ".npy"), a)
+            for op, fn in ops:
+                save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                     np.array([fn(a[:n]) for n in lengths]))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
-          vml_files, vmlz_files, mask_files, reduce_files, minmax_files]
+          vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
+          omit_files]
 
 
 # ----------------------------------------------------------------------

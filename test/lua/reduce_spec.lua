@@ -5,13 +5,14 @@
 
 -- reduce_spec.lua - the reductions sum, prod and mean (task red-sum), min,
 -- max, all, any and count (task red-minmax), var and std (task red-var),
--- minloc and maxloc (task red-loc), and the cumulative functions cumsum and
--- cumprod (task red-cum; API catalog sections 7 and 21, design sections 5, 8
--- and 11, #24, #26, #35, #61, #72, #92, #94, #138, #140, #196, #216, #222,
--- #277, #278, #279, #280, #281) against NumPy's results in
--- test/data/reduce and test/data/minmax (gen_reference.py), bit by bit, and
--- against the rules for axis, {keepdims}, {out}, empty arrays and storage
--- types. The walk in
+-- minloc and maxloc (task red-loc), their options nan and mask (task
+-- red-options), and the cumulative functions cumsum and cumprod (task
+-- red-cum; API catalog sections 7 and 21, design sections 5, 8 and 11, #24,
+-- #26, #35, #61, #72, #92, #94, #138, #139, #140, #149, #196, #216, #222,
+-- #277, #278, #279, #280, #281, #282) against NumPy's results in
+-- test/data/reduce, test/data/minmax and test/data/omit (gen_reference.py),
+-- bit by bit, and against the rules for axis, {keepdims}, {out}, {nan},
+-- {mask}, empty arrays and storage types. The walk in
 -- every layout is checked in test/c/test_core_reduce.c, memory errors and
 -- references in process/elem_spec.lua.
 
@@ -389,10 +390,12 @@ describe("var and std", function()
                f, A, 1, {ddof = 1.5})
          usage(p .. "option 'ddof' must be an integer, got string",
                f, A, 1, {ddof = "1"})
-         usage(p .. "unknown option 'dof' (allowed: keepdims, out, ddof)",
+         usage(p .. "unknown option 'dof' (allowed: keepdims, out, nan, "
+                  .. "mask, ddof)",
                f, A, {dof = 0})
       end
-      usage("numlu.mean: unknown option 'ddof' (allowed: keepdims, out)",
+      usage("numlu.mean: unknown option 'ddof' (allowed: keepdims, out, "
+               .. "nan, mask)",
             mean, A, {ddof = 0})
    end)
 end)
@@ -755,6 +758,231 @@ describe("minloc and maxloc", function()
    end)
 end)
 
+describe("{nan = 'omit'} and {mask = M} of a reduction", function()
+   local nan, inf = numlu.nan, math.huge
+   local OMIT = {nan = "omit"}
+
+   it("give NumPy's results, bit by bit", function()
+      local lengths = read "omit/lengths"
+      for kind, names in pairs{
+         float = {"sum", "prod", "count", "mean", "var", "std", "min", "max",
+                  "minloc", "maxloc"},
+         complex = {"sum", "prod", "count", "mean", "var", "std"}} do
+         local A = readArray("omit/" .. kind)
+         local n = #A
+         local M = A:isnan():logical_not()
+         -- numbers in the place of NaN, which only the mask hides
+         local B = numlu.where(M, A, 1e6)
+         local R = numlu.zeros(3, n, {dtype = A.dtype})
+         local S = numlu.ones(3, n):gt(0)
+         R(2, ":"):assign(B)
+         S(2, ":"):assign(M)
+         for _, name in ipairs(names) do
+            local f = EVERY[name]
+            local ref = read("omit/" .. kind .. "_" .. name)
+            for k = 1, lengths.n do
+               local m = lengths[k]
+               local what = ("%s of %d %s"):format(name, m, kind)
+               same(ref[k], f(A({1, m}), OMIT), what .. ", nan")
+               same(ref[k], f(B({1, m}), {mask = M({1, m})}), what)
+               same(ref[k], f(A({1, m}), 1, {mask = M({1, m}),
+                                             nan = "omit"}), what .. ", both")
+               same(ref[k], f(R(":", {1, m}), 2,
+                              {mask = S(":", {1, m})})[2], what .. ", a row")
+            end
+         end
+      end
+   end)
+
+   it("take the elements where the mask is true", function()
+      local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+      local M = numlu.array{{true, false, true}, {false, false, true}}
+      local K = {mask = M}
+      same(10.0, A:sum(K))
+      same(18.0, A:prod(nil, K))
+      same(3, A:count(K))
+      same(10 / 3, A:mean(K))
+      is("float64", {3}, {1.0, 0.0, 9.0}, A:sum(1, K))
+      is("float64", {2}, {4.0, 6.0}, A:sum(2, K))
+      is("float64", {3}, {1.0, 1.0, 18.0}, A:prod(1, K))
+      is("float64", {3}, {1.0, nan, 4.5}, A:mean(1, K))
+      is("float64", {3}, {nan, nan, 4.5}, A:var(1, K))
+      is("float64", {3}, {0.0, nan, 2.25}, A:var(1, {mask = M, ddof = 0}))
+      is("float64", {3}, {1.0, nan, 3.0}, A:min(1, K))
+      is("float64", {3}, {1.0, nan, 6.0}, A:max(1, K))
+      is("int64", {3}, {1, 0, 1}, A:minloc(1, K))
+      is("int64", {3}, {1, 0, 2}, A:maxloc(1, K))
+      is("int64", {3}, {1, 0, 2}, A:count(1, K))
+      is("float64", {1, 3}, {1.0, 0.0, 9.0},
+         A:sum(1, {mask = M, keepdims = true}))
+      is("float64", {1, 1}, {10.0}, A:sum{mask = M, keepdims = true})
+      assert.same({2, 3}, {A:maxloc(K)})
+      assert.same({1, 1}, {A:minloc(K)})
+      -- as the option of the example in the reference
+      is("float64", {3}, {4.0, 5.0, 4.5}, A:mean(1, {mask = A:gt(2)}))
+      -- bool arrays, with a mask that hides what would decide
+      local T = numlu.array{true, false, true}
+      same(true, T:all{mask = T})
+      same(false, T:any{mask = T:logical_not()})
+      same(2, T:sum{mask = T})
+      same(1.0, T:mean{mask = T})
+      -- the layout of the mask does not matter
+      is("float64", {3}, {1.0, 0.0, 9.0},
+         A:sum(1, {mask = M:transpose():copy():transpose()}))
+   end)
+
+   it("leave out NaN, but not infinities", function()
+      local x = numlu.array{nan, 3, inf, nan, -1}
+      same(inf, x:sum(OMIT))
+      same(-inf, x:prod(OMIT))
+      same(-1.0, x:min(OMIT))
+      same(inf, x:max(OMIT))
+      same(5, x:minloc(OMIT))
+      same(3, x:maxloc(OMIT))
+      same(3, x:count(OMIT))
+      same(5, x:count())
+      same(1.0, x:mean{nan = "omit", mask = x:ne(inf)})
+      -- a NaN that the mask selects stays NaN
+      same(nan, x:sum{mask = x:ne(inf)})
+      same(nan, x:max{mask = x:ne(inf)})
+      same(1, x:maxloc{mask = x:ne(inf)})
+      -- a complex value is NaN if one of its parts is
+      local z = numlu.array{cmplx(1, 2), cmplx(nan, 1), cmplx(1, nan),
+                            cmplx(3, -1)}
+      same(cmplx(4, 1), z:sum(OMIT))
+      same(cmplx(2, 0.5), z:mean(OMIT))
+      same(2, z:count(OMIT))
+      -- what is left out is not computed with
+      same(cmplx(inf, 0), numlu.array{cmplx(5, 5), cmplx(inf, 0)}:prod{
+         mask = numlu.array{false, true}})
+      -- dtypes without NaN have nothing to leave out
+      same(6, numlu.array({1, 2, 3}, I):sum(OMIT))
+      same(false, numlu.array{true, false}:all(OMIT))
+      same(1, numlu.array({1, 2, 3}, {dtype = "int16"}):min(OMIT))
+      -- float32 has
+      local s = numlu.array({nan, 2, 3}, {dtype = "float32"})
+      same(2.0, s:min(OMIT))
+      same(3, s:maxloc(OMIT))
+      same(2, s:count(OMIT))
+   end)
+
+   it("have a value where nothing is left", function()
+      local A = numlu.array{{nan, 1}, {nan, 3}}
+      local none = A:gt(5)
+      for name, want in pairs{sum = 0.0, prod = 1.0, mean = nan, var = nan,
+                              std = nan, min = nan, max = nan, minloc = 0,
+                              maxloc = 0, count = 0} do
+         local f = EVERY[name]
+         same(want, f(A, 1, OMIT)[1], name)
+         same(want, f(A(":", 1), OMIT), name)
+         same(want, f(A(":", 1), 1, OMIT), name)
+         same(want, f(A, {mask = none}), name)
+         same(want, f(A, {mask = none, keepdims = true})[1], name)
+      end
+      assert.same({0, 0}, {A:minloc{mask = none}})
+      assert.same({0, 0, 0}, {numlu.ones(2, 3, 4):maxloc{
+         mask = numlu.zeros(2, 3, 4):ne(0)}})
+      same(true, none:all{mask = none})
+      same(false, none:any{mask = none})
+      local z = numlu.array{cmplx(nan, 0)}
+      same(cmplx(0, 0), z:sum(OMIT))
+      same(cmplx(1, 0), z:prod(OMIT))
+      same(cmplx(nan, nan), z:mean(OMIT))
+   end)
+
+   it("are an error for min and max that cannot be NaN", function()
+      for name, f in pairs{min = min, max = max} do
+         for _, dtype in ipairs(REAL) do
+            if dtype ~= "float64" then
+               local B = numlu.ones(2, 3, {dtype = dtype})
+               local M = numlu.array{{1, 0, 0}, {1, 0, 1}}:gt(0)
+               local out = numlu.ones(3, {dtype = dtype})
+               usage(("numlu.%s: option 'mask' leaves no element along axis "
+                         .. "1 for some place of the result, which is an "
+                         .. "error for dtype %s; A:astype(\"float64\") gives "
+                         .. "NaN there"):format(name, dtype), f, B, 1,
+                     {mask = M, out = out})
+               assert.array_equal(numlu.ones(3, {dtype = dtype}), out)
+               usage(("numlu.%s: option 'mask' leaves no element, which is "
+                         .. "an error for dtype %s; A:astype(\"float64\") "
+                         .. "gives NaN"):format(name, dtype), f, B,
+                     {mask = M:logical_xor(M), nan = dtype ~= "float32"
+                         and "omit" or nil})
+               assert.equals(dtype, f(B, 2, {mask = M}).dtype)
+            end
+         end
+      end
+      local S = numlu.array({{nan, 1}}, {dtype = "float32"})
+      local M = S:eq(1)
+      usage("numlu.min: option 'nan' leaves no element along axis 1 for "
+               .. "some place of the result, which is an error for dtype "
+               .. 'float32; A:astype("float64") gives NaN there',
+            min, S, 1, OMIT)
+      usage("numlu.max: the options 'nan' and 'mask' leave no element, "
+               .. "which is an error for dtype float32; "
+               .. 'A:astype("float64") gives NaN',
+            max, S(1, ":"), 1, {nan = "omit", mask = M(1, ":"):logical_not()})
+      is("float64", {2}, {nan, 1.0}, S:astype("float64"):min(1, OMIT))
+   end)
+
+   it("keep the rules for empty arrays", function()
+      local E = numlu.zeros(0, 3)
+      local none = E:gt(0)
+      same(0.0, E:sum{mask = none, nan = "omit"})
+      is("float64", {3}, {nan, nan, nan}, E:mean(1, {mask = none}))
+      is("float64", {0}, {}, E:max(2, {mask = none}))
+      for _, name in ipairs{"min", "max", "minloc", "maxloc"} do
+         usage("numlu." .. name .. ": an array of shape 0x3 has no elements, "
+                  .. "so there is no value", EVERY[name], E, {mask = none})
+         usage("numlu." .. name .. ": axis 1 of an array of shape 0x3 has "
+                  .. "length 0, so there is no value", EVERY[name], E, 1,
+               OMIT)
+      end
+   end)
+
+   it("go with {out}, also into the mask", function()
+      local A = numlu.array{{1, nan}, {2, 5}}
+      local S = numlu.zeros(2)
+      assert.is_true(rawequal(S, A:sum(1, {out = S, nan = "omit"})))
+      is("float64", {2}, {3.0, 5.0}, S)
+      A:sum(1, {out = A(2, ":"), mask = A:gt(1)})
+      is("float64", {4}, {1.0, 2.0, nan, 5.0}, A:ravel())
+      local M = numlu.array{{true, false}, {true, true}}
+      local N = numlu.array{{false, true}, {true, true}}
+      N:all(1, {out = M(1, ":"), mask = M})
+      is("bool", {4}, {false, true, true, true}, M:ravel())
+   end)
+
+   it("refuse a wrong value", function()
+      local A = numlu.ones(2, 3)
+      for name, f in pairs(EVERY) do
+         local p = "numlu." .. name .. ": option "
+         local B = onesFor(name, 2, 3)
+         usage(p .. "'nan' must be 'omit', got 'skip'", f, B,
+               {nan = "skip"})
+         usage(p .. "'nan' must be a string, got boolean", f, B, 1,
+               {nan = true})
+         usage(p .. "'mask' must be an array, got boolean", f, B, 1,
+               {mask = true})
+         usage(p .. "'mask' has dtype float64, it must be bool; M:ne(0) "
+                  .. "gives a bool array", f, B, {mask = A})
+         usage(p .. "'mask' has shape 3, the array has shape 2x3; they must "
+                  .. "be the same", f, B, 1, {mask = numlu.ones(3):gt(0)})
+         usage(p .. "'mask' has shape 1x3, the array has shape 2x3; they "
+                  .. "must be the same", f, B, {mask = numlu.ones(1, 3):gt(0)})
+      end
+      usage("numlu.sum: option 'mask' has shape 2x1, the array has shape 2; "
+               .. "they must be the same", sum, numlu.ones(2),
+            {mask = numlu.ones(2, 1):gt(0)})
+      local M = A:gt(0)
+      M:free()
+      usage("numlu.sum: option 'mask' is an array that has been released "
+               .. "(A:free(), <close> or its finalizer)", sum, A, {mask = M})
+      usage("numlu.cumsum: unknown option 'nan' (allowed: out)",
+            numlu.cumsum, A, 1, OMIT)
+   end)
+end)
+
 describe("cumsum and cumprod", function()
    local cumsum, cumprod = numlu.cumsum, numlu.cumprod
    local CUM = {cumsum = cumsum, cumprod = cumprod}
@@ -1037,8 +1265,8 @@ describe("a reduction refuses", function()
    end)
 
    it("an unknown option", function()
-      usage("numlu.sum: unknown option 'keepdim' (allowed: keepdims, out)",
-            sum, A, 1, {keepdim = true})
+      usage("numlu.sum: unknown option 'keepdim' (allowed: keepdims, out, "
+               .. "nan, mask)", sum, A, 1, {keepdim = true})
       usage("numlu.mean: option 'keepdims' must be a boolean, got number",
             mean, A, {keepdims = 1})
       usage("numlu.sum: option 'out' must be an array, got number",

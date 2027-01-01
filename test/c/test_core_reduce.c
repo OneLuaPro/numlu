@@ -8,8 +8,9 @@
 /*
 ** test_core_reduce.c - the reductions: their table, the walk over a whole
 ** array and the walk along one axis (tasks red-sum, red-minmax, red-var
-** and red-loc), and the cumulative functions (task red-cum; design section
-** 11, #26, #61, #92, #94, #140, #196, #277, #278, #279, #280, #281)
+** and red-loc), their options nan and mask (task red-options), and the
+** cumulative functions (task red-cum; design section 11, #26, #61, #92, #94,
+** #139, #140, #149, #196, #277, #278, #279, #280, #281, #282)
 **
 ** The result dtypes are checked against a table written out here after
 ** section 21 of the API catalog. Every value is compared bit by bit with a
@@ -73,11 +74,15 @@ static int signs;                 /* PICK: 0 both signs, 1 none below 0, -1
                                      none above 0 */
 static int nans;                  /* PICK: whether there are NaNs */
 
-/* What var and std are told; a negative ddof stands for no options */
-static nl_ReduceOpts told = {-1};
+/* What the reductions are told; a negative ddof stands for no options */
+static nl_ReduceOpts told = {-1, 0, NULL};
 
 static const nl_ReduceOpts *optsOf(void) {
   return told.ddof < 0 ? NULL : &told;
+}
+
+static int isNan(int d, Value v) {
+  return kindOf(d) > NL_KIND_INT && (isnan(v.re) || isnan(v.im));
 }
 
 static double rndPick(void) {
@@ -350,6 +355,73 @@ static Value refValue(int fn, int d, const Value *v, int64_t n) {
   return r;
 }
 
+/* Whether the element v of a at the place idx takes part */
+static int8_t takesPart(const nl_Array *a, const int64_t *idx, Value v) {
+  if (told.omitNan && isNan(a->dtype, v))
+    return 0;
+  return told.mask == NULL || *at(told.mask, idx) != 0;
+}
+
+/* As refValue, of the elements with on[i] != 0, whose number goes to *left:
+   a floating-point sum has 0 in the place of the others, every other
+   function does not see them */
+static Value refSome(int fn, int d, const Value *v, const int8_t *on,
+                     int64_t n, int64_t *left) {
+  const int complexOne = kindOf(d) == NL_KIND_COMPLEX;
+  const int spread = fn == NL_RED_VAR || fn == NL_RED_STD;
+  const int64_t ddof = told.ddof < 0 ? 1 : told.ddof;
+  Value *some = (Value *)malloc((size_t)(n + 1) * sizeof *some);
+  double *x = (double *)malloc((size_t)(n + 1) * 2 * sizeof *x);
+  Value r = {0, 0.0, 0.0};
+  int64_t i, m = 0;
+  if (some == NULL || x == NULL)
+    abort();
+  for (i = 0; i < n; i++) {
+    x[2 * i] = !on[i] ? 0.0
+      : kindOf(d) <= NL_KIND_INT ? (double)v[i].iv : v[i].re;
+    x[2 * i + 1] = on[i] ? v[i].im : 0.0;
+    if (on[i])
+      some[m++] = v[i];
+  }
+  *left = m;
+  if (m == n || nl_kernReduce[fn][d].leaf == 0) {
+    if (m == 0 && (fn == NL_RED_MIN || fn == NL_RED_MAX))
+      r.re = positiveNan();
+    else if (m > 0 || !nl_reduceLocates(fn))
+      r = refValue(fn, d, some, m);
+  } else if (m == 0 || (spread && m <= ddof)) {
+    r = refValue(fn, d, v, 0);
+  } else {
+    const int lanes = complexOne ? 4 : 8;
+    r.re = refSum(x, n, lanes, 16 * lanes) + 0.0;
+    r.im = refSum(x + 1, n, lanes, 16 * lanes) + 0.0;
+    if (fn != NL_RED_SUM) {
+      r.re /= (double)m;
+      r.im /= (double)m;
+    }
+    if (spread) {
+      for (i = 0; i < n; i++) {
+        const double u = x[2 * i] - r.re, w = x[2 * i + 1] - r.im;
+        x[2 * i] = !on[i] ? 0.0 : complexOne ? u * u + w * w : u * u;
+      }
+      r.re = refSum(x, n, 8, 128) / (double)(m - ddof);
+      r.im = 0.0;
+      if (fn == NL_RED_STD)
+        r.re = sqrt(r.re);
+    }
+  }
+  free(some);
+  free(x);
+  return r;
+}
+
+/* Whether fn has no value for an array of dtype d of which nothing is
+   left */
+static int noValue(int fn, int d, int64_t left) {
+  return left == 0 && d != NL_FLOAT64
+    && (fn == NL_RED_MIN || fn == NL_RED_MAX);
+}
+
 /* Writes the value r, which has the dtype from, as an element of dtype to */
 static void putValue(int from, Value r, int to, char *p) {
   double re = realOf(from, r);
@@ -363,12 +435,16 @@ static void putValue(int from, Value r, int to, char *p) {
     putComplex(to, p, re, from == NL_COMPLEX128 ? r.im : 0.0);
 }
 
-/* The elements of a along axis at the place idx (idx[axis] is changed) */
-static void lineOf(const nl_Array *a, int32_t axis, int64_t *idx, Value *v) {
+/* The elements of a along axis at the place idx (idx[axis] is changed), and
+   which ones take part (on may be NULL) */
+static void lineOf(const nl_Array *a, int32_t axis, int64_t *idx, Value *v,
+                   int8_t *on) {
   int64_t i;
   for (i = 0; i < nl_arrayShape(a)[axis]; i++) {
     idx[axis] = i;
     v[i] = readValue(a->dtype, at(a, idx));
+    if (on != NULL)
+      on[i] = takesPart(a, idx, v[i]);
   }
   idx[axis] = 0;
 }
@@ -382,15 +458,17 @@ static long long allCalls, axisCalls;
 static void checkPlace(const nl_Array *a, int fn) {
   const int64_t n = nl_arrayCount(a);
   Value *list = (Value *)malloc((size_t)(n + 1) * sizeof *list);
-  int64_t idx[NL_MAXDIM] = {0}, got[NL_MAXDIM], i, place;
+  int8_t *on = (int8_t *)malloc((size_t)(n + 1));
+  int64_t idx[NL_MAXDIM] = {0}, got[NL_MAXDIM], i, place, left = 0;
   int32_t k;
   int wrong = 0;
-  if (list == NULL)
+  if (list == NULL || on == NULL)
     abort();
   for (k = 0; k < NL_MAXDIM; k++)
     got[k] = -7;
   for (i = 0; i < n; i++) {
     list[i] = readValue(a->dtype, at(a, idx));
+    on[i] = takesPart(a, idx, list[i]);
     for (k = 0; k < a->ndim; k++) {
       if (++idx[k] < nl_arrayShape(a)[k])
         break;
@@ -399,15 +477,21 @@ static void checkPlace(const nl_Array *a, int fn) {
   }
   NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==,
                n == 0 ? NL_EINVAL : NL_OK);
-  place = n == 0 ? 0 : refValue(fn, a->dtype, list, n).iv - 1;
+  /* the place among those that take part, then among all */
+  place = n == 0 ? 0 : refSome(fn, a->dtype, list, on, n, &left).iv - 1;
+  for (i = 0; left > 0 && i <= place; i++)
+    place += !on[i];
   for (k = 0; k < NL_MAXDIM; k++) {
     const int64_t m = k < a->ndim ? nl_arrayShape(a)[k] : 0;
-    wrong += got[k] != (n == 0 || k >= a->ndim ? -7 : place % m + 1);
+    wrong += got[k] != (n == 0 || k >= a->ndim ? -7
+                        : left == 0 ? 0 : place % m + 1);
     place = m > 0 ? place / m : place;
   }
   NL_CHECK_MSG(wrong == 0, "place: fn %d, %s, %d axes, %" PRId64
-               " elements", fn, nl_dtype(a->dtype)->name, (int)a->ndim, n);
+               " elements, %" PRId64 " left", fn, nl_dtype(a->dtype)->name,
+               (int)a->ndim, n, left);
   free(list);
+  free(on);
   allCalls++;
 }
 
@@ -417,18 +501,23 @@ static void checkAll(const Made *v, int fn) {
   const int result = nl_kernReduce[fn][a->dtype].result;
   const int64_t n = nl_arrayCount(a);
   Value *list = (Value *)malloc((size_t)(n + 1) * sizeof *list);
-  int64_t idx[NL_MAXDIM] = {0}, i;
+  int8_t *on = (int8_t *)malloc((size_t)(n + 1));
+  int64_t idx[NL_MAXDIM] = {0}, i, left;
+  Value r;
+  int none;
   nl_Complex got[2], want[2];
   int32_t k;
   if (nl_reduceLocates(fn)) {
     free(list);
+    free(on);
     checkPlace(a, fn);
     return;
   }
-  if (list == NULL)
+  if (list == NULL || on == NULL)
     abort();
   for (i = 0; i < n; i++) {
     list[i] = readValue(a->dtype, at(a, idx));
+    on[i] = takesPart(a, idx, list[i]);
     for (k = 0; k < a->ndim; k++) {             /* the smallest stride
                                                    first */
       if (++idx[v->order[k]] < nl_arrayShape(a)[v->order[k]])
@@ -443,15 +532,21 @@ static void checkAll(const Made *v, int fn) {
     NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==, NL_EINVAL);
     NL_CHECK(memcmp(got, want, sizeof got) == 0);
     free(list);
+    free(on);
     return;
   }
-  putValue(result, refValue(fn, a->dtype, list, n), result, (char *)want);
-  NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==, NL_OK);
+  r = refSome(fn, a->dtype, list, on, n, &left);
+  none = noValue(fn, a->dtype, left);
+  if (!none)
+    putValue(result, r, result, (char *)want);
+  NL_CHECK_I64(nl_reduceAll(a, fn, optsOf(), got), ==,
+               none ? NL_ENOVALUE : NL_OK);
   NL_CHECK_MSG(memcmp(got, want, sizeof got) == 0,
-               "all: fn %d, %s, %d axes, %" PRId64 " elements: %a instead "
-               "of %a", fn, nl_dtype(a->dtype)->name, (int)a->ndim, n,
-               got[0].re, want[0].re);
+               "all: fn %d, %s, %d axes, %" PRId64 " elements, %" PRId64
+               " left: %a instead of %a", fn, nl_dtype(a->dtype)->name,
+               (int)a->ndim, n, left, got[0].re, want[0].re);
   free(list);
+  free(on);
   allCalls++;
 }
 
@@ -464,7 +559,8 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
   const int result = nl_kernReduce[fn][a->dtype].result;
   const int none = shape[axis] == 0 && nl_reduceNeedsElement(fn);
   Value *list = (Value *)malloc((size_t)(shape[axis] + 1) * sizeof *list);
-  int64_t small[NL_MAXDIM], idx[NL_MAXDIM] = {0}, bytes;
+  int8_t *on = (int8_t *)malloc((size_t)(shape[axis] + 1));
+  int64_t small[NL_MAXDIM], idx[NL_MAXDIM] = {0}, bytes, missing = 0;
   char *before, *memory;
   Made out;
   int32_t k, m = 0;
@@ -475,7 +571,7 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
       small[m++] = shape[k];
     else if (keep)
       small[m++] = 1;
-  if (list == NULL || !make(&out, to, m, small, plain))
+  if (list == NULL || on == NULL || !make(&out, to, m, small, plain))
     abort();
   bytes = out.bytes;
   memory = out.a->buffer->data;
@@ -486,13 +582,19 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
   memset(before, 0x5a, (size_t)bytes);
   if (nl_arrayCount(out.a) > 0 && !none)
     for (;;) {
-      int64_t place[NL_MAXDIM];
+      int64_t place[NL_MAXDIM], left, i;
+      Value r;
       for (k = m = 0; k < a->ndim; k++)
         if (k != axis || keep)
           place[m++] = idx[k];
-      lineOf(a, axis, idx, list);
-      putValue(result, refValue(fn, a->dtype, list, shape[axis]), to,
-               before + (at(out.a, place) - memory));
+      lineOf(a, axis, idx, list, on);
+      r = refSome(fn, a->dtype, list, on, shape[axis], &left);
+      for (i = 0; nl_reduceLocates(fn) && left > 0 && i < r.iv; i++)
+        r.iv += !on[i];                         /* the place among all */
+      if (noValue(fn, a->dtype, left))
+        missing++;
+      else
+        putValue(result, r, to, before + (at(out.a, place) - memory));
       for (k = 0; k < a->ndim; k++) {
         if (k == axis)
           continue;
@@ -503,8 +605,10 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
       if (k == a->ndim)
         break;
     }
+  if (missing > 0)                              /* then nothing is written */
+    memset(before, 0x5a, (size_t)bytes);
   NL_CHECK_I64(nl_reduceAxis(out.a, a, axis, fn, optsOf(), NULL), ==,
-               none ? NL_EINVAL : NL_OK);
+               none ? NL_EINVAL : missing > 0 ? NL_ENOVALUE : NL_OK);
   NL_CHECK_MSG(memcmp(before, memory, (size_t)bytes) == 0,
                "axis %d of %d (length %" PRId64 "): fn %d, %s into %s",
                (int)axis, (int)a->ndim, shape[axis], fn,
@@ -512,6 +616,7 @@ static void checkAxis(const Made *v, int fn, int32_t axis, int to, int keep,
   drop(&out);
   free(before);
   free(list);
+  free(on);
   axisCalls++;
 }
 
@@ -888,6 +993,7 @@ static void testOverlap(void) {
 /* Without shared memory nothing is allocated */
 static void testNoAllocation(void) {
   static const int64_t shape[2] = {300, 200};
+  const nl_ReduceOpts opts = {1, 1, NULL};
   nl_ArrayStore out;
   int64_t place[2];
   double sum;
@@ -906,6 +1012,9 @@ static void testNoAllocation(void) {
   NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_MINLOC, NULL, NULL), ==,
                NL_OK);
   NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_MINLOC, NULL, place), ==, NL_OK);
+  NL_CHECK_I64(nl_reduceAxis(&out.a, a.a, 0, NL_RED_STD, &opts, NULL), ==,
+               NL_OK);
+  NL_CHECK_I64(nl_reduceAll(a.a, NL_RED_MINLOC, &opts, place), ==, NL_OK);
   nl_testFailAlloc(0);
   nl_arrayRelease(&out.a);
   drop(&a);
@@ -916,7 +1025,7 @@ static void testNoAllocation(void) {
 static void testDdof(void) {
   static const int64_t shape[2] = {3, 1}, one = 1;
   const double x[3] = {1.0, 2.0, 6.0};          /* 4 + 1 + 9 = 14 */
-  nl_ReduceOpts opts = {-1};
+  nl_ReduceOpts opts = {-1, 0, NULL};
   nl_ArrayStore a, out;
   double value = 7.0;
   if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 0, NULL) != NL_OK
@@ -944,6 +1053,321 @@ static void testDdof(void) {
   NL_CHECK(isnan(*(const double *)nl_arrayData(&out.a)));
   nl_arrayRelease(&a.a);
   nl_arrayRelease(&out.a);
+}
+
+/* ---- The options nan and mask -------------------------------------------- */
+
+/* Makes a mask for a with a layout of its own, or (like != 0) with the one
+   of a, and hides in a what must not be seen: where the mask is false some
+   elements become NaN or infinite, with omitNan some others NaN. In some
+   masks whole sequences along the axis are false. */
+static void makeMask(Made *mask, const Made *v, int like, int32_t axis) {
+  const nl_Array *a = v->a;
+  const int real = kindOf(a->dtype) == NL_KIND_FLOAT;
+  int64_t idx[NL_MAXDIM] = {0};
+  const int lines = rnd(0, 2) == 0;
+  int32_t k;
+  if (like) {
+    int64_t strides[NL_MAXDIM], n = v->bytes / esOf(a->dtype) + 1;
+    nl_ArrayStore whole;
+    for (k = 0; k < a->ndim; k++)
+      strides[k] = nl_arrayStrides(a)[k] / esOf(a->dtype);
+    mask->bytes = n;
+    mask->a = (nl_Array *)malloc(sizeof(nl_ArrayStore));
+    if (mask->a == NULL || nl_arrayNew(&whole.a, NL_UINT8, 1, &n, 1, NULL)
+        != NL_OK)
+      abort();
+    NL_CHECK_I64(nl_arrayView(mask->a, whole.a.buffer,
+                              (nl_arrayData(a) - a->buffer->data)
+                              / esOf(a->dtype), NL_BOOL, a->ndim,
+                              nl_arrayShape(a), strides, 0), ==, NL_OK);
+    nl_arrayRelease(&whole.a);
+  } else if (!make(mask, NL_BOOL, a->ndim, nl_arrayShape(a),
+                   rnd(0, 2) == 0)) {
+    abort();
+  }
+  fillRandom(mask->a, PICK);
+  if (nl_arrayCount(a) == 0)
+    return;
+  do {
+    char *q = at(mask->a, idx), *p = at(a, idx);
+    int64_t other = 0;
+    for (k = 0; k < a->ndim; k++)
+      if (k != axis)
+        other += idx[k];
+    if (lines && other % 3 == 1)
+      *q = 0;
+    if (kindOf(a->dtype) > NL_KIND_INT
+        && (told.omitNan ? rnd(0, 7) == 0 : *q == 0 && rnd(0, 1))) {
+      const double bad = *q == 0 && rnd(0, 1) ? (double)INFINITY
+        : positiveNan();
+      const int part = (int)rnd(0, 2);
+      if (a->dtype == NL_FLOAT64)
+        memcpy(p, &bad, 8);
+      else if (real)
+        putFloat(p, bad);
+      else
+        putComplex(a->dtype, p, part == 1 ? 1.0 : bad,
+                   part == 0 ? 1.0 : bad);
+    }
+    for (k = 0; k < a->ndim; k++) {
+      if (++idx[k] < nl_arrayShape(a)[k])
+        break;
+      idx[k] = 0;
+    }
+  } while (k < a->ndim);
+}
+
+/* One array with a mask, with omitNan or with both (kind 0, 1, 2) */
+static void checkOptions(int d, int fn, int32_t ndim, const int64_t *shape,
+                         int kind, int plain) {
+  const int32_t axis = (int32_t)rnd(0, ndim - 1);
+  Made a, mask;
+  int32_t k;
+  if (!make(&a, d, ndim, shape, plain))
+    abort();
+  fillRandom(a.a, whatFor(fn));
+  told.omitNan = kind != 0;
+  makeMask(&mask, &a, rnd(0, 1) == 0, axis);
+  told.mask = kind != 1 ? mask.a : NULL;
+  told.ddof = rnd(0, 3);
+  checkAll(&a, fn);
+  for (k = 0; k < ndim; k++)
+    if (k == axis || ndim == 2)
+      checkAxis(&a, fn, k, nl_kernReduce[fn][d].result, (int)rnd(0, 1),
+                plain);
+  told.omitNan = 0;
+  told.mask = NULL;
+  told.ddof = -1;
+  drop(&mask);
+  drop(&a);
+}
+
+static void testOptionsRandom(void) {
+  static const int64_t most[5] = {0, 300, 30, 9, 6};
+  int round;
+  for (round = 0; round < 20000; round++) {
+    const int d = round % NL_NDTYPES, fn = (int)rnd(0, NL_NREDUCE - 1);
+    const int32_t ndim = (int32_t)rnd(1, 4);
+    int64_t shape[NL_MAXDIM];
+    int32_t k;
+    if (nl_kernReduce[fn][d].result == NL_NOTYPE)
+      continue;
+    for (k = 0; k < ndim; k++)
+      shape[k] = rnd(0, 19) == 0 ? rnd(0, 1) : rnd(1, most[ndim]);
+    checkOptions(d, fn, ndim, shape, (int)rnd(0, 2), rnd(0, 3) == 0);
+  }
+}
+
+/* Lengths around the pieces of 128 elements and the splits of a sum, with
+   numbers of sequences around the strips of 16 */
+static void testOptionsLengths(void) {
+  static const int64_t lengths[] = {1, 2, 15, 16, 17, 63, 64, 65, 127, 128,
+                                    129, 255, 256, 257, 1031};
+  static const int64_t beside[] = {1, 15, 16, 17, 33};
+  size_t i;
+  int d, fn;
+  for (i = 0; i < sizeof lengths / sizeof lengths[0]; i++)
+    for (d = 0; d < NL_NDTYPES; d++)
+      for (fn = 0; fn < NL_NREDUCE; fn++) {
+        int64_t shape[2];
+        if (nl_kernReduce[fn][d].result == NL_NOTYPE)
+          continue;
+        shape[0] = lengths[i];
+        shape[1] = beside[rnd(0, 4)];
+        checkOptions(d, fn, 1, shape, (int)rnd(0, 2), (int)rnd(0, 1));
+        checkOptions(d, fn, 2, shape, (int)rnd(0, 2), (int)rnd(0, 1));
+      }
+}
+
+/* Options that leave nothing out change no bit, whatever the layout of the
+   mask */
+static void testOptionsAll(void) {
+  static const int64_t shape[2] = {1000, 7};
+  int64_t idx[2];
+  int fn, kind;
+  for (fn = 0; fn < NL_NREDUCE; fn++)
+    for (kind = 0; kind < 3; kind++) {
+      const int d = fn == NL_RED_ALL || fn == NL_RED_ANY ? NL_BOOL
+        : NL_FLOAT64;
+      nl_ReduceOpts all = {1, 0, NULL};
+      char want[7 * 8], got[7 * 8];
+      int64_t one[2] = {0, 0}, two[2] = {0, 0};
+      nl_ArrayStore r;
+      Made a, mask;
+      if (!make(&a, d, 2, shape, kind == 0)
+          || !make(&mask, NL_BOOL, 2, shape, kind == 1)
+          || nl_arrayNew(&r.a, nl_kernReduce[fn][d].result, 1, &shape[1], 1,
+                         NULL) != NL_OK)
+        abort();
+      do
+        fillRandom(a.a, whatFor(fn));
+      while (nans && whatFor(fn) == PICK);
+      for (idx[1] = 0; idx[1] < 7; idx[1]++)
+        for (idx[0] = 0; idx[0] < 1000; idx[0]++)
+          *at(mask.a, idx) = (char)0x80;
+      all.omitNan = kind != 0;
+      all.mask = kind != 1 ? mask.a : NULL;
+      memset(want, 0, sizeof want);
+      memset(got, 0, sizeof got);
+      NL_CHECK_I64(nl_reduceAxis(&r.a, a.a, 0, fn, NULL, NULL), ==, NL_OK);
+      memcpy(want, nl_arrayData(&r.a), (size_t)(7 * esOf(r.a.dtype)));
+      NL_CHECK_I64(nl_reduceAxis(&r.a, a.a, 0, fn, &all, NULL), ==, NL_OK);
+      memcpy(got, nl_arrayData(&r.a), (size_t)(7 * esOf(r.a.dtype)));
+      NL_CHECK(memcmp(want, got, sizeof want) == 0);
+      NL_CHECK_I64(nl_reduceAll(a.a, fn, NULL, one), ==, NL_OK);
+      NL_CHECK_I64(nl_reduceAll(a.a, fn, &all, two), ==, NL_OK);
+      NL_CHECK(memcmp(one, two, sizeof one) == 0);
+      nl_arrayRelease(&r.a);
+      drop(&mask);
+      drop(&a);
+    }
+}
+
+/* Rows taken together: one sequence of all and any is decided by its first
+   element, another one only by one of its last */
+static void testOptionsDecided(void) {
+  static const int64_t shape[2] = {5, 300}, five = 5;
+  nl_ReduceOpts opts = {1, 0, NULL};
+  nl_ArrayStore a, mask, r;
+  int fn, j;
+  if (nl_arrayNew(&a.a, NL_BOOL, 2, shape, 0, NULL) != NL_OK
+      || nl_arrayNew(&mask.a, NL_BOOL, 2, shape, 0, NULL) != NL_OK
+      || nl_arrayNew(&r.a, NL_BOOL, 1, &five, 0, NULL) != NL_OK)
+    abort();
+  memset(nl_arrayData(&mask.a), 1, 1500);
+  opts.mask = &mask.a;
+  for (fn = NL_RED_ALL; fn <= NL_RED_ANY; fn++) {
+    const int usual = fn == NL_RED_ALL;
+    memset(nl_arrayData(&a.a), usual, 1500);
+    nl_arrayData(&a.a)[0] = (char)!usual;
+    nl_arrayData(&a.a)[3 + 5 * 290] = (char)!usual;
+    nl_arrayData(&mask.a)[7] = 0;
+    NL_CHECK_I64(nl_reduceAxis(&r.a, &a.a, 1, fn, &opts, NULL), ==, NL_OK);
+    for (j = 0; j < 5; j++)
+      NL_CHECK_I64(nl_arrayData(&r.a)[j], ==,
+                   j == 0 || j == 3 ? !usual : usual);
+  }
+  nl_arrayRelease(&r.a);
+  nl_arrayRelease(&mask.a);
+  nl_arrayRelease(&a.a);
+}
+
+/* An element that is left out is not computed with: a mean that overflows
+   stays infinite, and so does its variance; a complex product keeps an
+   infinite value and the signs of its zeros */
+static void testOptionsIeee(void) {
+  static const int64_t four = 4, two = 2;
+  const double big[4] = {1e308, 1e308, 5.0, 1e308};
+  const double some[4] = {5.0, 5.0, (double)INFINITY, 0.0};
+  const double zero[4] = {5.0, 5.0, -1.0, -0.0};
+  const unsigned char three[4] = {1, 1, 0, 1}, second[2] = {0, 1};
+  nl_ReduceOpts opts = {1, 0, NULL};
+  nl_ArrayStore x, z, m3, m2;
+  double value[2];
+  if (nl_arrayNew(&x.a, NL_FLOAT64, 1, &four, 0, NULL) != NL_OK
+      || nl_arrayNew(&z.a, NL_COMPLEX128, 1, &two, 0, NULL) != NL_OK
+      || nl_arrayNew(&m3.a, NL_BOOL, 1, &four, 0, NULL) != NL_OK
+      || nl_arrayNew(&m2.a, NL_BOOL, 1, &two, 0, NULL) != NL_OK)
+    abort();
+  memcpy(nl_arrayData(&x.a), big, sizeof big);
+  memcpy(nl_arrayData(&m3.a), three, sizeof three);
+  memcpy(nl_arrayData(&m2.a), second, sizeof second);
+  opts.mask = &m3.a;
+  NL_CHECK_I64(nl_reduceAll(&x.a, NL_RED_MEAN, &opts, value), ==, NL_OK);
+  NL_CHECK_F64(value[0], ==, (double)INFINITY);
+  NL_CHECK_I64(nl_reduceAll(&x.a, NL_RED_VAR, &opts, value), ==, NL_OK);
+  NL_CHECK_F64(value[0], ==, (double)INFINITY);
+  opts.mask = &m2.a;
+  memcpy(nl_arrayData(&z.a), some, sizeof some);
+  NL_CHECK_I64(nl_reduceAll(&z.a, NL_RED_PROD, &opts, value), ==, NL_OK);
+  NL_CHECK(memcmp(value, some + 2, sizeof value) == 0);
+  memcpy(nl_arrayData(&z.a), zero, sizeof zero);
+  NL_CHECK_I64(nl_reduceAll(&z.a, NL_RED_PROD, &opts, value), ==, NL_OK);
+  NL_CHECK(memcmp(value, zero + 2, sizeof value) == 0);
+  nl_arrayRelease(&m2.a);
+  nl_arrayRelease(&m3.a);
+  nl_arrayRelease(&z.a);
+  nl_arrayRelease(&x.a);
+}
+
+/* The result goes into the mask, into the array, and a mask that does not
+   fit is refused */
+static void testOptionsErrors(void) {
+  static const int64_t shape[2] = {3, 3}, other[3] = {3, 1, 3}, ten = 10;
+  static const unsigned char bits[9] = {1, 1, 0, 1, 1, 1, 0, 0, 0};
+  nl_ReduceOpts opts = {1, 0, NULL};
+  nl_ArrayStore a, mask, row, wrong;
+  const int64_t step = 3;
+  double value = 7.0, sums[3];
+  int fail;
+  if (nl_arrayNew(&a.a, NL_FLOAT64, 2, shape, 1, NULL) != NL_OK
+      || nl_arrayNew(&mask.a, NL_BOOL, 2, shape, 1, NULL) != NL_OK)
+    abort();
+  opts.mask = &mask.a;
+  for (fail = 1; fail >= 0; fail--) {
+    const unsigned char *now =
+      (const unsigned char *)nl_arrayData(&mask.a);
+    memcpy(nl_arrayData(&mask.a), bits, sizeof bits);
+    /* the first row of the mask; all: a mask over itself */
+    NL_CHECK_I64(nl_arrayView(&row.a, mask.a.buffer, 0, NL_BOOL, 1, shape,
+                              &step, 0), ==, NL_OK);
+    nl_testFailAlloc(fail);
+    NL_CHECK_I64(nl_reduceAxis(&row.a, &mask.a, 0, NL_RED_ANY, &opts, NULL),
+                 ==, fail ? NL_ENOMEM : NL_OK);
+    nl_testFailAlloc(0);
+    NL_CHECK(now[0] == 1 && now[3] == 1 && now[6] == 0);
+    nl_arrayRelease(&row.a);
+  }
+  {                                             /* a bool array beside the
+                                                   mask, out in the mask */
+    nl_ArrayStore ones;
+    const unsigned char *now =
+      (const unsigned char *)nl_arrayData(&mask.a);
+    if (nl_arrayNew(&ones.a, NL_BOOL, 2, shape, 1, NULL) != NL_OK)
+      abort();
+    memset(nl_arrayData(&ones.a), 1, 9);
+    memset(nl_arrayData(&mask.a), 1, 9);
+    nl_arrayData(&ones.a)[0] = 0;
+    NL_CHECK_I64(nl_arrayView(&row.a, mask.a.buffer, 0, NL_BOOL, 1, shape,
+                              &step, 0), ==, NL_OK);
+    for (fail = 1; fail >= 0; fail--) {
+      nl_testFailAlloc(fail);
+      NL_CHECK_I64(nl_reduceAxis(&row.a, &ones.a, 0, NL_RED_ALL, &opts,
+                                 NULL), ==, fail ? NL_ENOMEM : NL_OK);
+      nl_testFailAlloc(0);
+      NL_CHECK(now[0] == fail && now[3] == 1 && now[6] == 1);
+    }
+    nl_arrayRelease(&row.a);
+    nl_arrayRelease(&ones.a);
+  }
+  if (nl_arrayNew(&row.a, NL_FLOAT64, 1, shape, 0, NULL) != NL_OK)
+    abort();
+  memset(nl_arrayData(&row.a), 0x5a, sizeof sums);
+  memcpy(sums, nl_arrayData(&row.a), sizeof sums);
+  if (nl_arrayNew(&wrong.a, NL_BOOL, 1, &ten, 1, NULL) != NL_OK)
+    abort();
+  opts.mask = &wrong.a;                         /* another ndim */
+  NL_CHECK_I64(nl_reduceAll(&a.a, 0, &opts, &value), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&row.a, &a.a, 0, 0, &opts, NULL), ==,
+               NL_ESHAPE);
+  nl_arrayRelease(&wrong.a);                    /* without a buffer */
+  NL_CHECK_I64(nl_reduceAll(&a.a, 0, &opts, &value), ==, NL_EINVAL);
+  if (nl_arrayNew(&wrong.a, NL_BOOL, 2, other, 1, NULL) != NL_OK)
+    abort();
+  NL_CHECK_I64(nl_reduceAll(&a.a, 0, &opts, &value), ==, NL_ESHAPE);
+  NL_CHECK_I64(nl_reduceAxis(&row.a, &a.a, 0, 0, &opts, NULL), ==,
+               NL_ESHAPE);
+  nl_arrayRelease(&wrong.a);
+  opts.mask = &a.a;                             /* not bool */
+  NL_CHECK_I64(nl_reduceAll(&a.a, 0, &opts, &value), ==, NL_EINVAL);
+  NL_CHECK_I64(nl_reduceAxis(&row.a, &a.a, 0, 0, &opts, NULL), ==,
+               NL_EINVAL);
+  NL_CHECK_F64(value, ==, 7.0);
+  NL_CHECK(memcmp(sums, nl_arrayData(&row.a), sizeof sums) == 0);
+  nl_arrayRelease(&row.a);
+  nl_arrayRelease(&mask.a);
+  nl_arrayRelease(&a.a);
 }
 
 /* ---- Cumulative functions ------------------------------------------------ */
@@ -985,7 +1409,7 @@ static void expectCum(const nl_Array *a, const nl_Array *out, int32_t axis,
   if (list == NULL)
     abort();
   do {
-    lineOf(a, axis, idx, list);
+    lineOf(a, axis, idx, list, NULL);
     refCum(fn, a->dtype, list, shape[axis]);
     for (i = 0; i < shape[axis]; i++) {
       idx[axis] = i;
@@ -1331,6 +1755,12 @@ int main(void) {
   NL_RUN(testNoAllocation);
   NL_RUN(testDdof);
   NL_RUN(testErrors);
+  NL_RUN(testOptionsRandom);
+  NL_RUN(testOptionsLengths);
+  NL_RUN(testOptionsAll);
+  NL_RUN(testOptionsDecided);
+  NL_RUN(testOptionsIeee);
+  NL_RUN(testOptionsErrors);
   NL_RUN(testCumTable);
   NL_RUN(testCumRandom);
   NL_RUN(testCumLengths);

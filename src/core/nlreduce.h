@@ -8,9 +8,10 @@
 /*
 ** nlreduce.h - the walk of the reductions: sum, prod, mean (task red-sum),
 ** min, max, all, any, count (red-minmax), var, std (red-var), minloc,
-** maxloc (red-loc), and of the cumulative functions cumsum and cumprod
-** (red-cum; design section 11, #26, #35, #61, #92, #94, #140, #196, #277,
-** #278, #279, #280, #281)
+** maxloc (red-loc), their options nan and mask (red-options), and of the
+** cumulative functions cumsum and cumprod (red-cum; design section 11, #26,
+** #35, #61, #92, #94, #139, #140, #149, #196, #277, #278, #279, #280, #281,
+** #282)
 **
 ** A reduction makes one value of many elements: over the whole array
 ** (nl_reduceAll) or along one axis, one value per place of the other axes
@@ -51,6 +52,16 @@
 ** (nl_reduceNeedsElement). var and std are NaN for n <= ddof elements. A
 ** sum of only -0.0 is 0.0, as in NumPy.
 **
+** With omitNan the elements that are NaN are left out, with a mask those
+** where it is false; n is then the number of the others. The value is that
+** of an array without the elements left out, only the last digits of a sum
+** (mean, var, std) can differ from it: the sum has 0 in their place, so its
+** blocks stay those of the whole array and its bits are those of
+** np.nansum. An element that is left out is never computed with. If none
+** is left the value is that of no elements; min and max of float64 are then
+** NaN, of every other dtype there is no value (NL_ENOVALUE), and minloc and
+** maxloc are 0.
+**
 ** cumsum and cumprod (nl_cumulate) keep the shape: value i along the axis is
 ** the sum or the product of the elements 1 to i, computed one element after
 ** the other, as np.cumsum does. So the last value of cumsum can differ from
@@ -73,6 +84,13 @@ typedef struct nl_ReduceOpts {
   int64_t ddof;                   /* >= 0: var and std divide by n - ddof;
                                      the default is 1, the other functions
                                      do not read it */
+  int omitNan;                    /* 1: leaves out every NaN, a complex one
+                                     with NaN in one part too; other dtypes
+                                     have none. 0 is the default */
+  const nl_Array *mask;           /* a bool array of the shape of the array:
+                                     only the elements where it is true (any
+                                     byte but 0) take part; NULL is the
+                                     default (borrowed) */
 } nl_ReduceOpts;
 
 /* 1 if the function fn has no value without elements (min, max, minloc,
@@ -86,10 +104,12 @@ int nl_reduceLocates(int fn);
 /* Reduces all elements of a with the function fn (NL_RED_*) into *value,
    which has room and alignment for one element of the dtype
    nl_kernReduce[fn][a->dtype].result; for minloc and maxloc value points to
-   a->ndim int64 values, the index in every axis. Returns NL_OK, or
+   a->ndim int64 values, the index in every axis. Returns NL_OK;
    NL_EINVAL for an unknown function, a dtype it refuses, an array without
-   a buffer, an empty one where the function needs an element, and a
-   negative ddof.
+   a buffer, an empty one where the function needs an element, a negative
+   ddof and a mask that is not bool or has no buffer; NL_ESHAPE for a mask of
+   another shape; NL_ENOVALUE, and then nothing is written, for min and max
+   if the options leave no element and the dtype is not float64.
    Allocates nothing (borrows a, which the caller holds, and opts). */
 int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
                  void *value);
@@ -97,14 +117,16 @@ int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
 /* Reduces a along axis (from 0) into out, whose shape is that of a either
    without the axis or with length 1 there, and whose dtype takes the
    result by same_kind; the values are converted to it. out may share
-   memory with a: the values then go through a temporary array of the size
-   of out. Returns NL_OK; NL_EINVAL for an unknown function or axis, a
-   dtype that is refused, an array without a buffer, a read-only out and a
-   negative ddof;
-   NL_EINVAL also for an axis of length 0 where the function needs an
-   element, even if out is empty; NL_ESHAPE for another shape of out;
-   NL_ENOMEM without memory for the temporary array, and then nothing is
-   written (borrows out, a, opts and lowMemory, which may be NULL). */
+   memory with a and with the mask: the values then go through a temporary
+   array of the size of out. Returns NL_OK; NL_EINVAL for an unknown
+   function or axis, a dtype that is refused, an array without a buffer, a
+   read-only out, a negative ddof and a mask that is not bool or has no
+   buffer; NL_EINVAL also for an axis of length 0 where the function needs an
+   element, even if out is empty; NL_ESHAPE for another shape of out or of
+   the mask; NL_ENOVALUE for min and max if the options leave no element for
+   one of the values and the dtype of a is not float64; NL_ENOMEM without
+   memory for the temporary array. Nothing is written unless it returns
+   NL_OK (borrows out, a, opts and lowMemory, which may be NULL). */
 int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
                   int fn, const nl_ReduceOpts *opts,
                   const nl_LowMemory *lowMemory);

@@ -42,5 +42,9 @@
                                    backend names routine and argument in
                                    the message (be-base, #245); not a code
                                    of the C API */
+#define NL_ENOVALUE 6           /* a reduction whose options leave no
+                                   element for a value that the dtype
+                                   cannot mark as missing (red-options,
+                                   #139, #282); not a code of the C API */
 
 #endif /* NLSTATUS_H */

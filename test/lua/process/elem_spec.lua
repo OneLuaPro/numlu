@@ -622,7 +622,21 @@ describe("the memory of a reduction", function()
       failAlloc(2)
       usage("numlu.minloc: not enough memory for an array of shape 1x1 of "
                .. "int64", numlu.minloc, A, {keepdims = true})
+      -- {out} in the mask
       failAlloc(0)
+      local M, none = A:gt(0), A:gt(5)
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.all: not enough memory for a temporary array of the size "
+               .. "of option 'out', which shares memory with the array or "
+               .. "the mask", numlu.all, none, 2,
+            {out = M(":", 7), mask = M})
+      failAlloc(0)
+      assert.is_true(M:all())
+      collectgarbage()                          -- the view of option out
+      assert.equals(1, numlu.__testrefs(M))
+      M:free()
+      none:free()
       assert.array_equal(C, A)
       assert.equals(1, numlu.__testrefs(C))
       collectgarbage()
