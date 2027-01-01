@@ -74,8 +74,8 @@ carried-over code against this list.
 - **`matmul` on int64 gives float64**: numlu's linear algebra computes in
   float64 (NumPy keeps int64).
 - **A complex power differs from repeated multiplication** in the last
-  digits, also for whole-number exponents, and `(0 + 0i) ^ 0` is NaN
-  (NumPy: 1).
+  digits, also for whole-number exponents, and `(0 + 0i) ^ 0` is NaN, as is
+  the power 0 of a base with an infinite or NaN part (NumPy: 1).
 - **Complex special values follow the written-out formulas** of the basic
   operations, as lcomplex computes them: `(1 + 0i) / (0 + 0i)` gives
   `nan + nan·i` (NumPy: `inf + nan·i`), and a real scalar acts as `s + 0i`

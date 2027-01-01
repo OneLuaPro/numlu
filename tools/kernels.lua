@@ -121,8 +121,9 @@ The square root of every element.
 Bool and int64 are computed in float64. Every real element is exactly
 `math.sqrt(A[k])`; a negative one gives NaN, no error and no complex
 number. A complex array gives the root with a real part that is not
-negative; its last digit can depend on the processor. For complex roots of
-a real array convert it first: `A:astype("complex128"):sqrt()`.
+negative; the cut is the negative real axis, and the last digit can depend
+on the processor. For complex roots of a real array convert it first:
+`A:astype("complex128"):sqrt()`.
 Also available as method `A:sqrt()`.
 NumPy: `np.sqrt(a)` (a warning for negative elements) · Fortran:
 `sqrt(A)`
@@ -163,8 +164,9 @@ The natural logarithm of every element.
 0 gives `-inf` and a negative element NaN, no error and no complex number;
 for the complex logarithm of a real array convert it first:
 `A:astype("complex128"):log()`. A complex array gives the principal value,
-with an imaginary part from -pi to pi. `log2` and `log10` have the bases 2
-and 10; for another base `b` take `A:log():div(math.log(b))`.
+with an imaginary part from -pi to pi; the cut is the negative real axis.
+`log2` and `log10` have the bases 2 and 10; for another base `b` take
+`A:log():div(math.log(b))`.
 Also available as method `A:log()`.
 NumPy: `np.log(a)` (a warning for 0 and negative elements) · Fortran:
 `log(A)`
@@ -178,13 +180,14 @@ base as second argument
 @usage local A = numlu.array{1, 0, -1}
 print(A:log()[1], A:log()[2])          --> 0.0  -inf
 print(A:log()[3] == A:log()[3])        --> false (NaN)
+print(A:astype("complex128"):log()[3]:imag() == math.pi) --> true
 ]]}
 unary{"log10", real = vml("Log10"), complex = vml("Log10"),
       doc = [[
 The logarithm to the base 10 of every element.
 Whole powers of 10 give whole numbers: 1000 gives 3. 0 gives `-inf` and a
 negative element NaN, as in `log`. A complex array gives the principal
-value.
+value, with the cut of `log`.
 Also available as method `A:log10()`.
 NumPy: `np.log10(a)` (a warning for 0 and negative elements) · Fortran:
 `log10(A)`
@@ -205,7 +208,8 @@ unary{"log2", real = vml("Log2"),
 The logarithm to the base 2 of every element.
 Whole powers of 2 give whole numbers: 8 gives 3. 0 gives `-inf` and a
 negative element NaN, as in `log`. A complex array gives the principal
-value.
+value, with the cut of `log`; it is computed from `log`, so the last
+digits can be off, also for whole powers of 2.
 Also available as method `A:log2()`.
 NumPy: `np.log2(a)` (a warning for 0 and negative elements) · Fortran: –
 (`log(A) / log(2.0)`; MATLAB `log2(A)`)
@@ -277,7 +281,8 @@ unary{"asin", real = vml("Asin"), complex = vml("Asin"),
 The arcsine of every element: the angle in radians, from -pi/2 to pi/2.
 An element outside of -1 to 1 gives NaN, no error and no complex number.
 Where only rounding errors lead beyond the range, take
-`A:clip(-1, 1):asin()`. A complex array gives the principal value.
+`A:clip(-1, 1):asin()`. A complex array gives the principal value; the
+cuts are the real axis below -1 and above 1.
 Also available as method `A:asin()`.
 NumPy: `np.arcsin(a)`, `np.asin(a)` (a warning outside of -1 to 1) ·
 Fortran: `asin(A)`
@@ -297,7 +302,7 @@ The arccosine of every element: the angle in radians, from 0 to pi.
 An element outside of -1 to 1 gives NaN, no error and no complex number.
 Where only rounding errors lead beyond the range, as in the angle between
 two unit vectors, take `A:clip(-1, 1):acos()`. A complex array gives the
-principal value.
+principal value, with the cuts of `asin`.
 Also available as method `A:acos()`.
 NumPy: `np.arccos(a)`, `np.acos(a)` (a warning outside of -1 to 1) ·
 Fortran: `acos(A)`
@@ -314,7 +319,8 @@ unary{"atan", real = vml("Atan"), complex = vml("Atan"),
       doc = [[
 The arctangent of every element: the angle in radians, from -pi/2 to pi/2.
 It takes one array: what Lua writes as `math.atan(y, x)` is
-`numlu.atan2(Y, X)`. A complex array gives the principal value.
+`numlu.atan2(Y, X)`. A complex array gives the principal value; the cuts
+are the imaginary axis below -i and above i.
 Also available as method `A:atan()`.
 NumPy: `np.arctan(a)`, `np.atan(a)` · Fortran: `atan(A)`
 @function atan
@@ -379,7 +385,8 @@ print(A:tanh()[1], A:tanh()[2])        --> 0.0  1.0
 unary{"asinh", real = vml("Asinh"), complex = vml("Asinh"),
       doc = [[
 The inverse hyperbolic sine of every element.
-It is defined for every number. A complex array gives the principal value.
+It is defined for every number. A complex array gives the principal value,
+with the cuts of `atan`.
 Also available as method `A:asinh()`.
 NumPy: `np.arcsinh(a)`, `np.asinh(a)` · Fortran: `asinh(A)`
 @function asinh
@@ -395,7 +402,8 @@ unary{"acosh", real = vml("Acosh"), complex = vml("Acosh"),
       doc = [[
 The inverse hyperbolic cosine of every element, a number from 0 on.
 An element below 1 gives NaN, no error and no complex number. A complex
-array gives the principal value.
+array gives the principal value, with a real part that is not negative; the
+cut is the real axis below 1.
 Also available as method `A:acosh()`.
 NumPy: `np.arccosh(a)`, `np.acosh(a)` (a warning below 1) · Fortran:
 `acosh(A)`
@@ -413,7 +421,8 @@ unary{"atanh", real = vml("Atanh"), complex = vml("Atanh"),
       doc = [[
 The inverse hyperbolic tangent of every element.
 -1 and 1 give `-inf` and `inf`; an element outside gives NaN, no error and
-no complex number. A complex array gives the principal value.
+no complex number. A complex array gives the principal value, with the cuts
+of `asin`.
 Also available as method `A:atanh()`.
 NumPy: `np.arctanh(a)`, `np.atanh(a)` (a warning from -1 and 1 on) ·
 Fortran: `atanh(A)`
@@ -775,14 +784,17 @@ As Lua's `^` it computes in float64 for int64 and bool arrays. The
 exponents 2 and 0.5, given as a Lua number, are computed as `A:mul(A)` and
 `A:sqrt()`, so both are as exact as these. All others go through oneMKL: a
 power of real numbers can differ from Lua's `A[k] ^ B[k]` in the last
-digit, results that are whole numbers are exact. A complex power can
-differ from repeated multiplication in the last digits.
+digit, results that are whole numbers are exact. A complex power is
+computed as `exp(B * log(A))`, with the cut of `log`: it can differ from
+repeated multiplication in the last digits, and it loses more digits the
+larger `B * log(A)` is, as in NumPy.
 
 - A negative base with a fractional exponent gives NaN; convert to
   complex128 for the complex power.
 - The exponent 0.5 follows the square root for two special values:
   `-math.huge` gives NaN and `-0.0` gives `-0.0` (Lua: `inf` and `0.0`).
-- `(0 + 0i) ^ 0` is `nan + nan i` (NumPy: 1).
+- `(0 + 0i) ^ 0` is `nan + nan i`, and so is the power 0 of a complex
+  number with an infinite or NaN part (NumPy: 1).
 
 Also available as method `A:pow(B)`.
 NumPy: `np.power(a, b)`, `a ** b` (int64 stays int64, and a negative

@@ -383,8 +383,80 @@ def vml_files(out):
         save(os.path.join(d, name + ".npy"), r)
 
 
+# ----------------------------------------------------------------------
+# vmlz/: the functions computed by oneMKL for complex arrays (task
+# math-vml-complex, vmlz_spec.lua)
+
+# As in vml/ exact values from long double, each part rounded to float64.
+# The real and the imaginary parts of the first values: every pair of them.
+VMLZ_PARTS = [0.0, -0.0, 1.0, -1.0, 0.5, -2.0, np.pi / 2, 1e-310, -1e-200,
+              1e-20, 1e5, -1e200, 1.7976931348623157e308, 709.9, -745.0,
+              INF, -INF, NAN]
+VMLZ_POINTS = [                         # where a formula loses digits
+    0.6 + 0.8j, -0.8 + 0.6j, 1 + 1e-9j, 1 - 1e-12 - 1e-10j,
+    -1 + 1e-9 + 1e-12j, 1e-9 + 1j, -1e-12 - (1 - 1e-10) * 1j,
+    0.7071067811865476 + 0.7071067811865475j, 0.99 - 0.02j,
+    3 - 4j, -5.5 + 7.25j, 8j, 1000 + 0j, -0.3 - 0.1j, 1e-8 + 1e-9j,
+    1e-9 - 1e-8j, 1e-30 + 1e-200j, 3.14159 + 1e-7j, -1.5708 - 1e-6j,
+    1e-7 - 3.14159j, 2e-5 + 1.5708j, 19.5 + 2j, 0.25 - 22.5j, 400 - 300j,
+    1e150 + 1e-150j, -1e10 + 1e10j, 710.2 + 0.7j, 0.7 - 710.2j,
+    -3 + 1e-17j, 7 - 1e-300j]
+VMLZ_BASES = [1 + 0j, -1 + 0j, 2 + 0j, 1j, -6 - 6j, 3 + 4j, 0.5 - 0.25j,
+              -1.5 + 2j, 0.6 + 0.8j, -8 + 0j, 1e-5 + 1e-3j, 1e20 - 1e18j,
+              1.0000001 + 1e-8j]
+VMLZ_EXPS = [0j, 1 + 0j, 2 + 0j, -1 + 0j, 3 + 0j, 0.5 + 0j, 1j, -2.5 + 0j,
+             1 / 3 + 0j, 0.5 - 2j, -1.25 + 0.75j, 10 + 0j, 7 - 7j]
+
+
+def check_near_complex(name, r, other):
+    """check_near for complex results: the distance counts relative to the
+    absolute value; the sign of a zero or an infinity is not compared."""
+    fin = np.isfinite(r) & np.isfinite(other)
+    np.testing.assert_allclose(r[fin], other[fin], rtol=2e-13,
+                               atol=5e-324, err_msg=name)
+    for a, b in (r.real, other.real), (r.imag, other.imag):
+        np.testing.assert_array_equal(np.isnan(a), np.isnan(b), name)
+        np.testing.assert_array_equal(np.isinf(a), np.isinf(b), name)
+
+
+def vmlz_files(out):
+    """The values z.npy (1-D: every pair of VMLZ_PARTS, the real part runs
+    fastest, then VMLZ_POINTS) and per function its result; base.npy,
+    exponent.npy (1-D) and power.npy of every base (row) with every exponent
+    (column)."""
+    d = os.path.join(out, "vmlz")
+    n = len(VMLZ_PARTS)
+    grid = np.empty(n * n, dtype=np.complex128)
+    grid.real = np.tile(VMLZ_PARTS, n)
+    grid.imag = np.repeat(VMLZ_PARTS, n)
+    z = np.concatenate([grid, np.array(VMLZ_POINTS)])
+    a, b = np.array(VMLZ_BASES), np.array(VMLZ_EXPS)
+    save(os.path.join(d, "z.npy"), z)
+    save(os.path.join(d, "base.npy"), a)
+    save(os.path.join(d, "exponent.npy"), b)
+    wide = z.astype(np.clongdouble)
+    ops = [("sqrt", np.sqrt), ("exp", np.exp), ("log", np.log),
+           ("log10", np.log10), ("log2", np.log2), ("sin", np.sin),
+           ("cos", np.cos), ("tan", np.tan), ("asin", np.arcsin),
+           ("acos", np.arccos), ("atan", np.arctan), ("sinh", np.sinh),
+           ("cosh", np.cosh), ("tanh", np.tanh), ("asinh", np.arcsinh),
+           ("acosh", np.arccosh), ("atanh", np.arctanh)]
+    with np.errstate(all="ignore"):
+        for name, fn in ops:
+            r = fn(wide).astype(np.complex128)
+            check_near_complex(name, r, fn(z))
+            save(os.path.join(d, "z_%s.npy" % name), r)
+        r = np.angle(wide).astype(np.float64)
+        check_near("angle", r, np.angle(z))
+        save(os.path.join(d, "z_angle.npy"), r)
+        r = np.power(a.astype(np.clongdouble)[:, None],
+                     b.astype(np.clongdouble)[None, :]).astype(np.complex128)
+        check_near_complex("power", r, np.power(a[:, None], b[None, :]))
+        save(os.path.join(d, "power.npy"), r)
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
-          vml_files]
+          vml_files, vmlz_files]
 
 
 # ----------------------------------------------------------------------

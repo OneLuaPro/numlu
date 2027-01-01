@@ -690,10 +690,17 @@ well: `A:add(B)` is `numlu.add(A, B)`. These rules hold for all of them:
 - An element outside of the domain of a function is no error and gives no
   warning: the result is NaN or an infinity, as in Lua's `math`.
 - The exponential, logarithmic, trigonometric, hyperbolic and error
-  functions, `hypot` and `pow` come from oneMKL. A real result is the exact
-  value rounded to float64 or one of its two neighbours, so it can differ in
-  the last digit from Lua's `math` and between processors. It does not
-  depend on the layout: a view gives the same digits as its copy.]]
+  functions, `hypot` and `pow` come from oneMKL. A real result, and each of
+  the two parts of a complex one, is the exact value rounded to float64 or
+  one of its two neighbours (not for a complex `log2` or `pow`, see there),
+  so it can differ in the last digit from Lua's `math` and between
+  processors. It does not depend on the layout: a view gives the same
+  digits as its copy.
+- Where a function has several values for a complex number, the result is
+  the principal value, as in C and NumPy. On the line where it jumps (the
+  cut) the sign of a zero decides the side: the logarithm of `-1 + 0i` is
+  `pi i`, that of `-1 - 0i` is `-pi i`. A converted real array
+  (`A:astype("complex128")`) lies on the side of `+0i`.]]
 
 -- The file ldoc reads: the module numlu named again, the section and one
 -- block per declaration with a field doc, in table order. Without any it

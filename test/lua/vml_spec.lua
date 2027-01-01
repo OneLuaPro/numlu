@@ -393,24 +393,6 @@ describe("the layout of the arrays", function()
    end)
 end)
 
-describe("complex arrays", function()
-   it("take all functions but erf, erfc, hypot and atan2", function()
-      -- the values themselves: test_backend_vml.c, math-vml-complex
-      local V = numlu.array{cmplx(0.5, 0.25), cmplx(-1.5, 2)}
-      for _, name in ipairs(UNARY) do
-         if not name:find "^erf" then
-            assert.equals("complex128", V[name](V).dtype, name)
-         end
-      end
-      assert.allclose(V, V:exp():log(), {rtol = 1e-14})
-      assert.allclose(V, V:sinh():asinh():mul(numlu.array{1, -1})
-                         :add(numlu.array{0, cmplx(0, pi)}), {rtol = 1e-14})
-      -- the way to a complex result for a real array
-      local R = numlu.array{-1}:astype("complex128"):log()
-      assert.allclose(numlu.array{cmplx(0, pi)}, R)
-   end)
-end)
-
 describe("what they do not take", function()
    it("a Lua number alone", function()
       local text = "numlu.%s: the argument is a Lua number; use %s"
