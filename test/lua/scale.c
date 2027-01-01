@@ -7,7 +7,7 @@
 
 /*
 ** scale.c - the example module of the manual page "The C API"
-** (doc/ldoc/manual/05-c-api.md), built and called by
+** (doc/ldoc/manual/22-c-api.md), built and called by
 ** test/lua/process/scale_spec.lua (task capi-base, design #266): a
 ** foreign C module that knows only numlu.h and the headers of Lua and does
 ** not link against numlu. scaled reads one array and creates another,

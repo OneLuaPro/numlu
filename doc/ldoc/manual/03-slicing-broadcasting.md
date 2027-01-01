@@ -305,7 +305,68 @@ channel", with one channel per column, reads
 local centered = A - A:mean(1, {keepdims = true})   -- 1 x p, stretched
 ```
 
-Why so strict: for arrays with different numbers of axes there are two
+Without `keepdims` the mean is a 1-D array, and the subtraction an error.
+For the mean of every row it is `A - A:mean(2, {keepdims = true})`, with an
+m × 1 array.
+
+The dtype of the result follows from the operands, not from their shapes; see
+@{04-dtypes-nan.md|dtypes and NaN}.
+
+### Examples
+
+```lua
+local A = numlu.array{{1, 2, 3}, {4, 5, 6}}
+-- one factor for each column: a 1 x 3 array; for each row: 2 x 1
+print(A * numlu.array{{1, 10, 100}})
+-- numlu.array<float64>(2, 3)
+--     1.0   20.0  300.0
+--     4.0   50.0  600.0
+print(A * numlu.array{{1}, {10}})
+-- numlu.array<float64>(2, 3)
+--    1.0   2.0   3.0
+--   40.0  50.0  60.0
+
+-- every column to mean 0 and standard deviation 1
+local keep = {keepdims = true}
+local z = (A - A:mean(1, keep)) / A:std(1, keep)
+print(z(1, ":"))
+-- numlu.array<float64>(3)
+--   -0.7071  -0.7071  -0.7071
+
+-- a column and a row stretch each other: all products, all differences
+local u, v = numlu.seq(1, 3), numlu.seq(1, 4)
+print(u:expand(2) * v:expand(1))
+-- numlu.array<float64>(3, 4)
+--   1.0  2.0  3.0   4.0
+--   2.0  4.0  6.0   8.0
+--   3.0  6.0  9.0  12.0
+local distance = (u:expand(2) - v:expand(1)):abs()      -- 3 x 4
+
+-- three operands: the mask has one value for each row
+local good = numlu.array{{true}, {false}}
+print(numlu.where(good, A, 0))
+-- numlu.array<float64>(2, 3)
+--   1.0  2.0  3.0
+--   0.0  0.0  0.0
+```
+
+Two long vectors make a large matrix: `u:expand(2) - v:expand(1)` with
+10,000 elements each has 100 million elements, 800 MB. If a result is
+unexpectedly large, a row has met a column.
+
+### Where nothing is stretched
+
+- **The array that is written**: `{out = C}` has exactly the shape of the
+  result, and `V:assign(B)` stretches only `B`.
+- **Masks of `pack`, `assign`, `fill` and the reductions** have exactly the
+  shape of the array. The mask of `where` is an operand and is stretched.
+- **`A:equal(B)`** gives `false` for two shapes, where `A:allclose(B)`
+  stretches.
+- **`concat` and `stack`** join the arrays as they are.
+
+### Why so strict
+
+For arrays with different numbers of axes there are two
 common rules, and they compute different things on a square matrix. NumPy
 aligns at the right (a 1-D array fits the last axis and is subtracted from
 every row), Julia at the left (a 1-D array is a column). The strict rule

@@ -137,7 +137,7 @@ very array. Such calls are every `lua_push…` and `lua_new…` that creates an
 object, `luaL_Buffer`, `luaL_error`, `numlu_import`, the entries `create`,
 `fromForeign`, `lowMemory` and `retain`, and `checkArray` and `testArray`
 on an array that was just received from another lane (numlu counts it for
-this state then, see @{04-lanes.md|numlu and lanes}). `info` itself never runs the collector.
+this state then, see @{21-lanes.md|numlu and lanes}). `info` itself never runs the collector.
 
 So a C function works in a safe order:
 

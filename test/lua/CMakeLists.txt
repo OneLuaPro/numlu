@@ -144,7 +144,7 @@ function(numlu_capi_test name)
   numlu_busted_test(${name} ${ARGN})
   set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
     "NUMLU_TEST_CAPI=${NUMLU_CAPI_DIR}"
-    "NUMLU_TEST_CAPI_PAGE=${PROJECT_SOURCE_DIR}/doc/ldoc/manual/05-c-api.md"
+    "NUMLU_TEST_CAPI_PAGE=${PROJECT_SOURCE_DIR}/doc/ldoc/manual/22-c-api.md"
     "NUMLU_TEST_CAPI_SCALE=${CMAKE_CURRENT_SOURCE_DIR}/scale.c")
 endfunction()
 numlu_capi_test(test_busted_capi "${proc}/capi_spec.lua"

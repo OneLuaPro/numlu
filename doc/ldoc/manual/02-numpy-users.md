@@ -78,6 +78,9 @@ carried-over code against this list.
 
 ### Arithmetic and dtypes
 
+The complete rules for the dtype of a result and for NaN are in
+@{04-dtypes-nan.md|dtypes and NaN}.
+
 - **`floordiv` (`//`) on floats is `floor(a / b)`**, like Lua's `//`.
   NumPy's `floor_divide` differs when `a / b` rounds to an integer while the
   exact quotient lies just below it, typically with decimal step sizes:
@@ -164,6 +167,8 @@ carried-over code against this list.
   `{axes = {A.ndim - 1, A.ndim}}`.
 
 ### Comparisons and conditions
+
+@{05-traps.md|Traps} shows these cases with examples.
 
 - **`isclose` and `allclose` compute float32 in float64**, and complex64 in
   complex128; NumPy stays in float32. Close to the tolerance the results can

@@ -65,8 +65,11 @@ topics = {
    'manual/01-introduction.md',
    'manual/02-numpy-users.md',
    'manual/03-slicing-broadcasting.md',
-   'manual/04-lanes.md',
-   'manual/05-c-api.md',
+   'manual/04-dtypes-nan.md',
+   'manual/05-traps.md',
+   'manual/06-fast-loops.md',
+   'manual/21-lanes.md',
+   'manual/22-c-api.md',
 }
 -- The example scripts of design section 15 come with ex-linalg, ex-meas
 -- and ex-signal as examples = {'examples/linalg.lua', ...}

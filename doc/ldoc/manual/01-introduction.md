@@ -147,7 +147,8 @@ both. `A[k]` and `A(i, j)` give the exact value.
   function too (`A + B` is `A:add(B)`), which takes `{out = C}` as well.
   Matrix operations are methods and functions: `A:matmul(B)`, `A:solve(b)`.
   `==`, `<` and `<=` between arrays are an error; compare with `A:eq(B)`,
-  `A:lt(B)`, `A:equal(B)`.
+  `A:lt(B)`, `A:equal(B)`. `A == 0` is silently `false`, see
+  @{05-traps.md|Traps}.
 - **Optional arguments in one table.** Required arguments come first and
   positionally; everything optional goes into one options table at the end:
   `numlu.zeros(3, 4, {dtype = "int64"})`, `A:sum(1, {keepdims = true})`. An
@@ -169,7 +170,8 @@ indices, counters and masks; `int8`, `uint8`, `int16`, `uint16`, `int32`,
 `uint32`, `float32` and `complex64` store data compactly (raw data of
 instruments, MATLAB `single`) and are converted with `A:astype("float64")`
 for computing. dtypes are strings: `{dtype = "int16"}`. A constructor makes
-`float64` by default, also from Lua integers.
+`float64` by default, also from Lua integers. The dtype of a result and the
+rules for NaN are in @{04-dtypes-nan.md|dtypes and NaN}.
 
 ## Memory
 
@@ -194,7 +196,7 @@ another lane that shares the memory keeps it alive; `A:free()` returns
 whether this call freed it. `numlu.memstats()` shows the memory numlu
 holds, e.g. for a leak test. Inside a finalizer numlu cannot collect, and
 a finalizer may find an array it holds already released; see
-@{04-lanes.md|numlu and lanes} for both and for arrays shared between
+@{21-lanes.md|numlu and lanes} for both and for arrays shared between
 lanes.
 
 The memory of released arrays stays with numlu for the next arrays of about
@@ -205,7 +207,8 @@ how much it is. `numlu.config{keep_bytes = 0}` gives it back and keeps
 nothing from then on. An array of 64 MB or more is not kept by default: a
 loop over such arrays becomes faster with a higher limit, for example
 `numlu.config{keep_bytes = 2^29}` for 512 MB, or without new arrays at all,
-with `{out = A}`.
+with `{out = A}`. What that saves is in
+@{06-fast-loops.md|Fast loops with large arrays}.
 
 ## Errors
 
@@ -228,5 +231,11 @@ singular matrix reports only "attempt to index a nil value".
   above all those that carried-over code does not notice.
 - @{03-slicing-broadcasting.md|Slicing and broadcasting}: indices, slices,
   views, writing, and how arrays of different shapes combine.
-- @{04-lanes.md|numlu and lanes}: arrays shared between threads.
-- @{05-c-api.md|The C API}: numlu arrays in other C modules.
+- @{04-dtypes-nan.md|dtypes and NaN}: the dtype of a result, raw data, and
+  missing values.
+- @{05-traps.md|Traps}: lines that do something else than they seem to, such
+  as `A == 0`, and the most common errors.
+- @{06-fast-loops.md|Fast loops with large arrays}: `{out = A}`, and what
+  temporary arrays cost.
+- @{21-lanes.md|numlu and lanes}: arrays shared between threads.
+- @{22-c-api.md|The C API}: numlu arrays in other C modules.

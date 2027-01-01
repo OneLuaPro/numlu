@@ -47,7 +47,7 @@ print(y(":", {1, 4, 2}))                     -- every second column
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Coding guidelines (`G<n>`), file layout, commit messages, workflow, build options and tests |
 | [PLAN.md](PLAN.md) | Implementation plan from the first task to version 1.0; replaces a changelog |
 
-The user documentation is built with ldoc from `doc/ldoc/` (configuration, style and the manual pages "Introduction", "numlu for NumPy users", "Slicing and broadcasting", "numlu and lanes" and "The C API") and from the ldoc blocks of the sources; it grows with the code.
+The user documentation is built with ldoc from `doc/ldoc/` (configuration, style and the manual pages "Introduction", "numlu for NumPy users", "Slicing and broadcasting", "dtypes and NaN", "Traps", "Fast loops with large arrays", "numlu and lanes" and "The C API") and from the ldoc blocks of the sources; it grows with the code.
 
 ## Building
 
