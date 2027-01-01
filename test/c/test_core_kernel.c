@@ -96,6 +96,13 @@ static void testTables(void) {
   NL_CHECK_I64(nm, ==, 18);
   NL_CHECK_I64(nj, ==, 2);
   NL_CHECK_I64(ne, ==, 24);
+  /* the reductions, which test_core_reduce checks; the mean of float64 and
+     complex128 uses the kernels of the sum */
+  for (f = 0; f < NL_NREDUCE; f++)
+    for (a = 0; a < NL_NDTYPES; a++)
+      elementwise += nl_kernReduce[f][a].run != NULL
+                     && (f != NL_RED_MEAN || nl_kernReduce[f][a].run
+                         != nl_kernReduce[NL_RED_SUM][a].run);
   /* the elementwise functions, which test_core_math checks */
   for (a = 0; a < NL_NDTYPES; a++) {
     elementwise += nl_kernZero[a] != NULL;

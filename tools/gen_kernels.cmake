@@ -42,7 +42,7 @@ set(NUMLU_GEN_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/gen_kernels.lua")
 
 function(numlu_gen_kernels target dir table)
   set(core nlgen_convert.c nlgen_fill.c nlgen_compare.c nlgen_unary.c
-    nlgen_binary.c nlgen_select.c)
+    nlgen_binary.c nlgen_select.c nlgen_reduce.c)
   set(backend nlgen_vml.c)
   set(doc nlgen_doc.c)
   set(files ${core} ${backend} ${doc})

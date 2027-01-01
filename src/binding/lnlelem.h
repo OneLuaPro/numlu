@@ -85,6 +85,12 @@ void lnl_checkOperand(lua_State *L, int arg, const char *fname,
 int lnl_checkOut(lua_State *L, const char *fname, int opts, int dtype,
                  int32_t ndim, const int64_t *shape);
 
+/* Raises "numlu.<name>: float32 is a storage type and does not compute;
+   convert with A:astype("float64")", the error of every function that
+   computes, for an array of dtype. Never returns; the result type is for
+   "return lnl_refuseStorage(...)". */
+int lnl_refuseStorage(lua_State *L, const char *fname, int dtype);
+
 /* The function fname(A [, {out}]) with the code fn (NL_UN_*, nlkernel.h):
    checks the arguments, computes and pushes the result, a new array or
    the array of out itself. Raises a usage error otherwise; for a Lua

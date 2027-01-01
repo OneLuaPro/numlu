@@ -126,11 +126,22 @@ local function checkNan(numlu)
    end
 end
 
+-- 1000 times 0.1, pairwise as NumPy adds them: no compiler flag has changed
+-- the order of the additions (#277); one after the other they give
+-- 0x1.8ffffffffff9dp+6
+local function checkSum(numlu)
+   local s = numlu.full(1000, 0.1):sum()
+   if s ~= 0x1.9000000000001p+6 then
+      fail("the sum of 1000 times 0.1 is %a, expected %a", s,
+           0x1.9000000000001p+6)
+   end
+end
+
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
 -- _VERSION, _BACKEND, numlu.complex, the function table of the C API, two
--- small arrays, complex products and quotients, a subnormal number and
--- isnan.
+-- small arrays, complex products and quotients, a subnormal number,
+-- isnan and a sum.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -182,6 +193,7 @@ function smokecheck.load(req)
    checkComplex(numlu, lcomplex.cmplx)
    checkSubnormal(numlu)
    checkNan(numlu)
+   checkSum(numlu)
 
    return numlu, {
       "numlu          " .. cmod,

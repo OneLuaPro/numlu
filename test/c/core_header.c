@@ -18,6 +18,7 @@
 #include "nliter.h"
 #include "nlkernel.h"
 #include "nlmath.h"
+#include "nlreduce.h"
 #include "nlstatus.h"
 
 int coreHeaderAlone(void);
@@ -36,5 +37,6 @@ int coreHeaderAlone(void) {
          && NL_ITER_NOWRITE == 2 && sizeof(nl_ConvCtx) > 0
          && nl_kernConvert[NL_BOOL][NL_BOOL] != NULL
          && nl_kernUnaryResult[NL_UN_NEG][NL_BOOL] == NL_INT64
-         && nl_imod(-7, 2) == 1;
+         && nl_imod(-7, 2) == 1
+         && nl_reduceAll(NULL, NL_RED_SUM, &n) == NL_EINVAL;
 }

@@ -841,6 +841,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   luaL_setfuncs(L, lnl_viewFuncs, 0);
   luaL_setfuncs(L, lnl_copyFuncs, 0);
   luaL_setfuncs(L, lnl_elemFuncs, 0);
+  luaL_setfuncs(L, lnl_reduceFuncs, 0);
   lua_pop(L, 1);
 }
 

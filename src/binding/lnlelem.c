@@ -196,6 +196,13 @@ int lnl_checkOut(lua_State *L, const char *fname, int opts, int dtype,
   return lua_gettop(L);
 }
 
+int lnl_refuseStorage(lua_State *L, const char *fname, int dtype) {
+  const nl_DType *d = nl_dtype(dtype);
+  return lnl_error(L, fname, "%s is a storage type and does not compute; "
+                   "convert with A:astype(\"%s\")", d->name,
+                   d->kind == NL_KIND_COMPLEX ? "complex128" : "float64");
+}
+
 /* Raises the error for operands that the catalog refuses (section 21): a
    is the dtype of an array, b that of the other array or of the scalar,
    NL_NOTYPE with one operand. onlyBool: the function takes bool alone;
@@ -204,7 +211,6 @@ int lnl_checkOut(lua_State *L, const char *fname, int opts, int dtype,
 static int refuse(lua_State *L, const char *fname, int a, int b,
                   int onlyBool, int noComplex) {
   const nl_DType *da = nl_dtype(a), *db = nl_dtype(b == NL_NOTYPE ? a : b);
-  const nl_DType *bad;
   if (onlyBool)
     return lnl_error(L, fname, "needs bool operands, got %s; A:ne(0) gives a "
                      "bool array",
@@ -213,10 +219,8 @@ static int refuse(lua_State *L, const char *fname, int a, int b,
       && (da->kind == NL_KIND_COMPLEX || db->kind == NL_KIND_COMPLEX))
     return lnl_error(L, fname, "is not defined for complex values; "
                      "A:real() and A:abs() give real ones");
-  bad = da->cls == NL_CLASS_STORAGE ? da : db;
-  return lnl_error(L, fname, "%s is a storage type and does not compute; "
-                   "convert with A:astype(\"%s\")", bad->name,
-                   bad->kind == NL_KIND_COMPLEX ? "complex128" : "float64");
+  return lnl_refuseStorage(L, fname,
+                           (da->cls == NL_CLASS_STORAGE ? da : db)->code);
 }
 
 /* ---- Division in int64 --------------------------------------------------- */

@@ -3,14 +3,16 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- The kernel generator of numlu (tasks gen-base and gen-math; design
--- section 14, "Generation of the kernels", #79, #88, #229, #242, #270).
+-- The kernel generator of numlu (tasks gen-base, gen-math and red-sum;
+-- design section 14, "Generation of the kernels", #79, #88, #229, #242,
+-- #270, #277).
 -- Reads the kernel table (kernels.lua) and writes plain C files into the
 -- build directory: the kernels as run functions of nl_iterRuns and the
 -- tables of src/core/nlkernel.h that hold them (this file: the kernels
--- without computation; gen_math.lua: the elementwise functions), the
--- block functions that call VML with the tables of src/backend/bevml.h,
--- and the ldoc blocks of the table. Standard Lua 5.5 only, run with
+-- without computation; gen_math.lua: the elementwise functions;
+-- gen_reduce.lua: the reductions), the block functions that call VML with
+-- the tables of src/backend/bevml.h, and the ldoc blocks of the table.
+-- Standard Lua 5.5 only, run with
 -- lua -E by the interpreter of LUA_HINTS (LUA_PATH and LUA_INIT of the
 -- environment ignored); helper modules are loaded by path with loadfile.
 -- The prototype was validation/templates/gen_kernels.lua (val-gen).
@@ -204,6 +206,10 @@ local mathGen = loadTracked(genDir .. "/gen_math.lua")()
 local elementwise = mathGen.declare(env, {
    dtypes = dtypes, entryError = entryError, checkKeys = checkKeys,
    addFamily = addFamily, families = families})
+
+-- reduce and pairwise: the reductions
+local reductions = loadTracked(genDir .. "/gen_reduce.lua")().declare(env, {
+   dtypes = dtypes, entryError = entryError, checkKeys = checkKeys})
 
 setmetatable(env, {__index = function(_, k)
    error("unknown declaration '" .. tostring(k) .. "'", 2)
@@ -728,9 +734,12 @@ do
    files["nlgen_compare.c"] = out
 end
 
--- nlgen_unary.c, nlgen_binary.c, nlgen_select.c (with the count of all
--- kernels), nlgen_vml.c and nlgen_doc.c
+-- nlgen_reduce.c, then nlgen_unary.c, nlgen_binary.c, nlgen_select.c (with
+-- the count of all kernels), nlgen_vml.c and nlgen_doc.c
 local vmlCount
+count = reductions:write(files, count, {
+   HEAD = HEAD, factChecks = factChecks, valueAs = valueAs,
+   REP_CTYPE = REP_CTYPE})
 elementwise.conj = conjDoc
 count, vmlCount = elementwise:write(files, count, {
    HEAD = HEAD, LICENSE = LICENSE, factChecks = factChecks, kernel = kernel,
@@ -739,7 +748,7 @@ count, vmlCount = elementwise:write(files, count, {
 
 local fileOrder = {"nlgen_convert.c", "nlgen_fill.c", "nlgen_compare.c",
                    "nlgen_unary.c", "nlgen_binary.c", "nlgen_select.c",
-                   "nlgen_vml.c", "nlgen_doc.c"}
+                   "nlgen_reduce.c", "nlgen_vml.c", "nlgen_doc.c"}
 
 -- The text of each file; every line at most 80 columns, no tab, no
 -- trailing blank (CONTRIBUTING.md, section 4)

@@ -199,6 +199,13 @@ numlu_c_test(test_core_kernel SOURCES test_core_kernel.c
 numlu_c_test(test_core_math SOURCES test_core_math.c
   LIBS numlu::layer_core numlu::core)
 
+# The reductions (red-sum): their table against section 21 of the API
+# catalog, whole arrays and every axis of random layouts bit by bit against
+# references written another way, results into random layouts and other
+# dtypes, results that share memory with the array, failed allocations
+numlu_c_test(test_core_reduce SOURCES test_core_reduce.c
+  LIBS numlu::layer_core numlu::core)
+
 # The core as a whole in a module built like numlu.so (test-linux-core):
 # its one NL_EXPORT function walks the core, nothing of the core or of the
 # portability layer is visible; on Linux -z nodelete keeps it loaded, and

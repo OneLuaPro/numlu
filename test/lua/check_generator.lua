@@ -116,6 +116,7 @@ check(disk["out/nlgen_select.c"]:find("nl_kernCount = " .. tostring(kernels)
 -- the depfile names what the generator loads, blanks escaped
 local dep = disk["out/gen.d"]
 for _, name in ipairs{"gen_kernels.lua", "gen_dtypes.lua", "gen_math.lua",
+                      "gen_reduce.lua",
                       "somewhere/with\\ a\\ blank/kernels.lua"} do
    check(dep:find(name, 1, true), "the depfile does not name %s", name)
 end
@@ -222,6 +223,14 @@ for _, case in ipairs{
    {'zero{mask = true}', "unknown field 'mask'"},
    {'convert{mask = 1}', "field 'mask' must be true or false"},
    {'fill{}', "fill already declared in line "},
+   {'reduce{"sum", int = "x"}', "reduction sum already declared in line "},
+   {'reduce{"Bad", int = "x"}', "name of the function expected"},
+   {'reduce{"new"}', "new has no form (int, real, complex)"},
+   {'reduce{"new", bool = "x"}', "unknown field 'bool'"},
+   {'reduce{"new", int = pairwise}',
+    "pairwise is for the real and the complex form"},
+   {'reduce{"new", real = vml("Exp")}',
+    "field 'real' must be a C expression or pairwise"},
    {'unray{"new"}', "unknown declaration 'unray'"},
    {'unary{"new", real = "x"', "'}' expected near <eof>"}
 } do

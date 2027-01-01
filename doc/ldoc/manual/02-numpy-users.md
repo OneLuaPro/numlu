@@ -89,6 +89,12 @@ carried-over code against this list.
   when all are real; NumPy's result type depends on the values.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
+- **Sums are pairwise along every axis**, and the elements are taken in the
+  order of their index, whatever the layout is. For 1-D and contiguous
+  arrays `sum`, `prod` and `mean` have NumPy's bits. Along an axis that is
+  not contiguous NumPy adds one element after the other, and the mean of a
+  long int64 array or of a complex array is rounded in other places: there
+  the last digits can differ. Compare with `allclose`.
 - **`var` and `std` divide by N − 1** (`{ddof = 1}`); NumPy divides by N.
 - **`cov` and `corrcoef` expect the variables in columns**, as MATLAB does:
   100 measurements of 3 channels are a 100 × 3 array and give a 3 × 3
@@ -210,6 +216,10 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   operand is a row on the left and a column on the right.
 - **There are no 0-D arrays**: a reduction over all elements returns a Lua
   value (`A:sum()` is a number, `M:any()` a Boolean).
+- **A reduction takes one axis**, not a tuple, and by position:
+  `np.sum(a, axis=(0, 1))` is `A:sum(1):sum(1)`, and `{axis = 1}` is an
+  unknown option. There is no `dtype`, `initial` or `where`; `{out}` is an error
+  where the result is a Lua value.
 - **A Lua table is not an array**: where NumPy takes a list, numlu wants
   `numlu.array{...}`. A table of numbers where an array or the options
   table may stand is an error that ends with `use numlu.array{...}`. Lua

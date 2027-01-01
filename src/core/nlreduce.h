@@ -1,0 +1,65 @@
+/*
+** numlu - N-D arrays for Lua
+** Copyright (c) 2026 The OneLuaPro project authors
+** SPDX-License-Identifier: MIT
+** See LICENSE for the full text.
+*/
+
+/*
+** nlreduce.h - the walk of the reductions: sum, prod, mean (task red-sum;
+** design section 11, #26, #61, #196, #277)
+**
+** A reduction makes one value of many elements: over the whole array
+** (nl_reduceAll) or along one axis, one value per place of the other axes
+** (nl_reduceAxis). The kernels are those of nl_kernReduce (nlkernel.h),
+** indexed by the codes NL_RED_*. The order of the elements decides the last
+** digits of a floating-point value:
+**
+** - Along an axis they are taken in the order of their index, whatever the
+**   layout of the array, so a view gives the bits of its copy and the
+**   value for column j those of a 1-D array with the elements of column j.
+** - Over the whole array they are taken in the order of their axes in
+**   memory: the axis with the smallest stride first, each one from index
+**   1 on. For a 1-D array this is the order of the index again, for a
+**   new array column order. Gaps between the elements change nothing.
+**
+** A sum (and the mean) of floating-point values is pairwise, with the
+** blocks and splits of NumPy, so a 1-D array and a contiguous one have the
+** bits of np.sum. Along an axis that is not the one with the smallest
+** stride NumPy adds the elements one after the other; numlu is pairwise
+** there too. A product is computed one element after the other.
+**
+** Without elements the sum is 0, the product 1 and the mean NaN. A sum of
+** only -0.0 is 0.0, as in NumPy.
+*/
+
+#ifndef NLREDUCE_H
+#define NLREDUCE_H
+
+#include "nlport.h"
+
+#include <stdint.h>
+
+#include "nlarray.h"
+#include "nlstatus.h"
+
+/* Reduces all elements of a with the function fn (NL_RED_*) into *value,
+   which has room and alignment for one element of the dtype
+   nl_kernReduce[fn][a->dtype].result. Returns NL_OK, or NL_EINVAL for an
+   unknown function, a dtype it refuses and an array without a buffer.
+   Allocates nothing (borrows a, which the caller holds). */
+int nl_reduceAll(const nl_Array *a, int fn, void *value);
+
+/* Reduces a along axis (from 0) into out, whose shape is that of a either
+   without the axis or with length 1 there, and whose dtype takes the
+   result by same_kind; the values are converted to it. out may share
+   memory with a: the values then go through a temporary array of the size
+   of out. Returns NL_OK; NL_EINVAL for an unknown function or axis, a
+   dtype that is refused, an array without a buffer and a read-only out;
+   NL_ESHAPE for another shape of out; NL_ENOMEM without memory for the
+   temporary array, and then nothing is written (borrows out, a and
+   lowMemory, which may be NULL). */
+int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
+                  int fn, const nl_LowMemory *lowMemory);
+
+#endif /* NLREDUCE_H */

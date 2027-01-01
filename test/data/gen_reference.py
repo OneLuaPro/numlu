@@ -30,6 +30,7 @@ import hashlib
 import os
 import sys
 import tempfile
+import warnings
 
 import numpy as np
 import scipy
@@ -506,8 +507,56 @@ def mask_files(out):
              np.where(f[:, None] > 0, f[:, None], i[None, :]))
 
 
+# ----------------------------------------------------------------------
+# reduce/: sum, prod and mean (task red-sum, reduce_spec.lua)
+
+# around the blocks and splits of the pairwise sum
+REDUCE_LENGTHS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65, 71,
+                  127, 128, 129, 136, 255, 256, 257, 511, 1000, 1001, 2047,
+                  3000]
+
+
+def reduce_files(out):
+    """Random values of magnitudes 2^-11 ... 2^11, whose sums depend on
+    the order: float.npy, complex.npy, int.npy (int64, all bits) and
+    bool.npy, 3000 each; lengths.npy; per function and dtype the values
+    for the first n elements, n from lengths.npy. NumPy computes them from
+    1-D arrays, so every one is pairwise. The mean of complex values is
+    np.sum with each part divided by n: np.mean multiplies by 1 / n there,
+    which rounds twice."""
+    d = os.path.join(out, "reduce")
+    rng = np.random.Generator(np.random.PCG64(277))
+
+    def part():
+        x = (0.5 + rng.random(3000)) * 2.0**rng.integers(-10, 11, 3000)
+        return np.where(rng.random(3000) < 0.5, -x, x)
+
+    data = {"float": part(), "complex": (part() + 1j * part()) / 12,
+            "int": rng.integers(-2**63, 2**63, 3000, dtype=np.int64),
+            "bool": rng.random(3000) < 0.5}
+
+    def mean(a):
+        if a.dtype != np.complex128:
+            return np.mean(a)
+        s = np.sum(a)
+        return complex(s.real / np.float64(len(a)),
+                       s.imag / np.float64(len(a)))
+
+    # the product of all ones, so that the one of bool is not always 0
+    data["bool"][:9] = True
+    save(os.path.join(d, "lengths.npy"), np.array(REDUCE_LENGTHS))
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")         # the mean of no elements
+        for name, a in data.items():
+            save(os.path.join(d, name + ".npy"), a)
+            for op, fn in (("sum", np.sum), ("prod", np.prod),
+                           ("mean", mean)):
+                save(os.path.join(d, "%s_%s.npy" % (name, op)),
+                     np.array([fn(a[:n]) for n in REDUCE_LENGTHS]))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
-          vml_files, vmlz_files, mask_files]
+          vml_files, vmlz_files, mask_files, reduce_files]
 
 
 # ----------------------------------------------------------------------

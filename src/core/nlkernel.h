@@ -7,14 +7,14 @@
 
 /*
 ** nlkernel.h - the tables of the generated kernels and the contexts they
-** take (tasks gen-base and gen-math; design sections 7, 9 and 14, #229,
-** #241, #242, #270)
+** take (tasks gen-base, gen-math and red-sum; design sections 7, 9, 11 and
+** 14, #229, #241, #242, #270, #277)
 **
 ** tools/gen_kernels.lua writes the kernels from tools/kernels.lua into
 ** the build directory (nlgen_*.c, part of numlu::core; those that call
-** VML belong to numlu::backend, bevml.h); this header is
-** the contract between them and their callers. Every kernel is a run
-** function of nl_iterRuns (nliter.h): it gets its context, the n
+** VML belong to numlu::backend, bevml.h); this header is the contract
+** between them and their callers. Every kernel but those of the reductions
+** is a run function of nl_iterRuns (nliter.h): it gets its context, the n
 ** elements of one inner run, the address p[op] of the run's first element
 ** of operand op and its stride s[op] in bytes (0 for a stretched input).
 ** Operand 0 is the output, the inputs follow; a mask is the last input.
@@ -32,7 +32,8 @@
 ** Every result is exact in the sense of design section 16, first tier:
 ** the same bits with every compiler and processor, NaN only as some NaN;
 ** except where |z| of a complex value enters (abs, sign, isclose), which
-** is the C library's hypot (nlcomplex.h).
+** is the C library's hypot (nlcomplex.h), and for the floating-point
+** reductions, which are second tier: their order may change.
 */
 
 #ifndef NLKERNEL_H
@@ -249,6 +250,47 @@ typedef struct nl_ZeroCtx {
    7), so that nothing is half written when the caller raises the error.
    floordiv and mod give 0 for a divisor 0 and never trap. */
 extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
+
+/* ---- Reductions (red-sum) ------------------------------------------------
+** The functions that make one value of many elements, along one axis or
+** over a whole array (design section 11, #26, #61, #196, #277). Their walk
+** is nlreduce.h; no other file calls these kernels. */
+
+#define NL_RED_SUM  0
+#define NL_RED_PROD 1
+#define NL_RED_MEAN 2             /* the kernels of a sum in float64 or
+                                     complex128; the walk divides */
+#define NL_NREDUCE  3
+
+/* The most sequences of one call */
+#define NL_RED_STRIP 128
+
+/* Reduces m sequences of n elements each (n >= 1, 1 <= m <=
+   NL_RED_STRIP): element i of sequence j is at p + i * sn + j * sm, and
+   acc[j], an accumulator of the dtype nl_ReduceKern.result, gets its
+   value. first: 1, acc is only written and begins with the elements i = 0;
+   0, acc goes on from the value it holds (never with leaf != 0). The
+   value of a sequence does not depend on m and the strides. */
+typedef void (*nl_ReduceFn)(int first, int64_t n, int64_t m, void *acc,
+                            const char *p, int64_t sn, int64_t sm);
+
+typedef struct nl_ReduceKern {
+  nl_ReduceFn run;                /* NULL: the catalog refuses the dtype */
+  int result;                     /* the dtype of the accumulator and of
+                                     the value; NL_NOTYPE if refused */
+  int leaf;                       /* 0: the elements are folded in their
+                                     order, any n. Otherwise a pairwise
+                                     sum: one call takes at most leaf
+                                     elements, and the walk adds the
+                                     halves of longer sequences; a split
+                                     is at a multiple of leaf / 16, as in
+                                     NumPy */
+} nl_ReduceKern;
+
+/* [function][dtype] */
+extern const nl_ReduceKern nl_kernReduce[NL_NREDUCE][NL_NDTYPES];
+
+/* ---- Lua scalars and the count ------------------------------------------ */
 
 /* Lua scalars: the iterator walks arrays only, so a scalar reaches a
    kernel as an operand of stride 0, which the kernels compute as fast as

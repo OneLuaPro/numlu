@@ -93,20 +93,21 @@ describe("require 'numlu'", function()
          fields[#fields + 1] = tostring(k)
       end
       table.sort(fields)
-      assert.equals("_BACKEND _VERSION __array_mt abs acos acosh add adjoint "
-                       .. "allclose angle array asin asinh astype atan atan2 "
-                       .. "atanh blas ceil clip complex concat conj copy cos "
-                       .. "cosh diag diagonal div eq equal erf erfc exp "
-                       .. "expand eye features fft flip floor floordiv full "
-                       .. "gcoptions ge gt hypot imag io isarray isclose "
-                       .. "iscontiguous isfinite isfortran isinf isnan lapack "
-                       .. "le linalg linspace log log10 log2 logical_and "
-                       .. "logical_not logical_or logical_xor lt maximum "
-                       .. "memstats minimum mod mul nan ne neg ones permute "
-                       .. "pow printoptions random ravel readonly real "
-                       .. "reshape rint round seq sign signal sin sinh split "
-                       .. "sqrt squeeze stack stats sub tan tanh totable "
-                       .. "transpose tril triu trunc where zeros",
+      assert.equals("_BACKEND _VERSION __array_mt abs acos acosh "
+                       .. "add adjoint allclose angle array asin asinh "
+                       .. "astype atan atan2 atanh blas ceil clip complex "
+                       .. "concat conj copy cos cosh diag diagonal div eq "
+                       .. "equal erf erfc exp expand eye features fft flip "
+                       .. "floor floordiv full gcoptions ge gt hypot imag "
+                       .. "io isarray isclose iscontiguous isfinite "
+                       .. "isfortran isinf isnan lapack le linalg linspace "
+                       .. "log log10 log2 logical_and logical_not "
+                       .. "logical_or logical_xor lt maximum mean memstats "
+                       .. "minimum mod mul nan ne neg ones permute pow "
+                       .. "printoptions prod random ravel readonly real "
+                       .. "reshape rint round seq sign signal sin sinh "
+                       .. "split sqrt squeeze stack stats sub sum tan tanh "
+                       .. "totable transpose tril triu trunc where zeros",
                     table.concat(fields, " "))
    end)
 end)
@@ -238,9 +239,12 @@ describe("the strict module tables (section 8, #25, #97, #159, #246)",
              "numlu.io.signnal does not exist; did you mean numlu.signal?")
       raises(function() return numlu.linalg.zz end,
              "numlu.linalg.zz does not exist")
-      -- the names of lcomplex are never proposed (#247)
-      noHint(raises(function() return numlu.linalg.proj end,
-                    "numlu.linalg.proj does not exist"))
+      -- the names of lcomplex are never proposed (#247): not
+      -- numlu.complex.proj
+      raises(function() return numlu.linalg.proj end,
+             "numlu.linalg.proj does not exist; did you mean numlu.prod?")
+      noHint(raises(function() return numlu.linalg.tostring end,
+                    "numlu.linalg.tostring does not exist"))
    end)
 
    it("give the fixed hints on NumPy names and numlu.testing", function()

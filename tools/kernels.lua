@@ -10,10 +10,11 @@
 -- the declarations below; each records the line it is called from, so
 -- that errors and the generated C name the line of the entry.
 --
--- Every kernel is a run function of nl_iterRuns (src/core/nliter.h); its
--- table, its operands and its context are described in
--- src/core/nlkernel.h. Which dtype pairs get a kernel follows design
--- section 7 and is decided by the generator from gen_dtypes.lua:
+-- Every kernel is a run function of nl_iterRuns (src/core/nliter.h), those
+-- of the reductions aside (src/core/nlreduce.h); its table, its operands
+-- and its context are described in src/core/nlkernel.h. Which dtype pairs
+-- get a kernel follows design section 7 and is decided by the generator
+-- from gen_dtypes.lua:
 --
 --   convert{}             nl_kernConvert: astype, copy, concat, assign;
 --                         every pair of dtypes but complex to real
@@ -65,8 +66,22 @@
 --                         by the task that binds the function, so that the
 --                         reference names only what exists
 
+-- The reductions (design section 11) are declared in the order of their
+-- codes in nlkernel.h:
+--
+--   reduce{"name", ...}   nl_kernReduce
+--
+-- Their fields int, real and complex hold a C expression in a, the value
+-- of the elements so far, and x, the next element, which is computed for
+-- one element after the other and begins with the first one itself; or
+-- pairwise, the sum of NumPy. The value has the dtype int64, float64 or
+-- complex128 of the field. bool counts as int64, both without int as
+-- float64; storage types are refused. The ldoc blocks stand in
+-- src/binding/lnlreduce.c.
+
 -- luacheck: read globals convert conj fill equal isclose
 -- luacheck: read globals unary binary clip where zero vml
+-- luacheck: read globals reduce pairwise
 
 convert{}
 convert{mask = true}
@@ -1228,3 +1243,10 @@ print(B[1], B[2], B[3])                --> 1.0  0.0  3.0
 print(numlu.where(A:gt(2), 1, 0).dtype) --> int64
 ]]}
 zero{}
+
+-- ---- Reductions ------------------------------------------------------
+
+reduce{"sum", int = "nl_iadd(a, x)", real = pairwise, complex = pairwise}
+reduce{"prod", int = "nl_imul(a, x)", real = "a * x",
+       complex = "nl_cmul(a, x)"}
+reduce{"mean", real = pairwise, complex = pairwise}

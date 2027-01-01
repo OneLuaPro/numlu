@@ -7,10 +7,11 @@
 -- elementwise functions (task math-promote, design sections 7 and 9,
 -- #20, #61, #151, #271): the rules that they share; what is particular to a
 -- function is in arith_spec.lua, own_spec.lua, vml_spec.lua, vmlz_spec.lua
--- and mask_spec.lua. Runs against the test copy of the module, which counts
--- references and makes allocations fail, in a process of its own. The
--- expected dtypes are the rows of the API catalog, section 21, the expected
--- values what Lua and lcomplex compute.
+-- and mask_spec.lua. The last block holds memory errors and references of
+-- the reductions (reduce_spec.lua, task red-sum). Runs against the test
+-- copy of the module, which counts references and makes allocations fail,
+-- in a process of its own. The expected dtypes are the rows of the API
+-- catalog, section 21, the expected values what Lua and lcomplex compute.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -588,4 +589,71 @@ describe("memory", function()
       for _ = 1, 100 do mul(A, 1.0, {out = A}) end
       assert.equals(since, numlu.memstats().since_gc)
    end)
+end)
+
+describe("the memory of a reduction", function()
+   local sum = numlu.sum
+   local function garbage(fn) setmetatable({}, {__gc = fn}) end
+   after_each(function()
+      failAlloc(0)
+      collectgarbage()
+   end)
+
+   it("missing is an error, and nothing is written", function()
+      local A = numlu.linspace(1, 9, 3000):reshape(30, 100)
+      local C = A:copy()
+      collectgarbage()
+      local base = numlu.memstats()
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.sum: not enough memory for an array of shape 100 of "
+               .. "float64", sum, A, 1)
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.sum: not enough memory for an array of shape 1x1 of "
+               .. "float64", sum, A, {keepdims = true})
+      garbage(function() failAlloc(1) end)
+      failAlloc(1)
+      usage("numlu.sum: not enough memory for a temporary array of the size "
+               .. "of option 'out', which shares memory with the array",
+            sum, A, 2, {out = A(":", 7)})
+      failAlloc(0)
+      assert.array_equal(C, A)
+      assert.equals(1, numlu.__testrefs(C))
+      collectgarbage()
+      local after = numlu.memstats()
+      assert.equals(base.live_bytes, after.live_bytes)
+      assert.equals(base.live_buffers, after.live_buffers)
+   end)
+
+   it("is not needed for a Lua value and for {out}", function()
+      local A, S = numlu.ones(30, 100), numlu.zeros(100)
+      failAlloc(1)
+      assert.equals(3000.0, sum(A))
+      assert.is_true(rawequal(S, sum(A, 1, {out = S})))
+      failAlloc(0)
+      assert.array_equal(numlu.full(100, 30), S)
+      assert.equals(1, numlu.__testrefs(A))
+      assert.equals(1, numlu.__testrefs(S))
+      assert.equals(1, numlu.__testrefs(sum(A, 1)))
+      assert.equals(1, numlu.__testrefs(A))
+   end)
+
+   it("stays valid when a finalizer releases the arrays of the call",
+      function()
+         -- the emergency collection for the temporary array
+         local A = numlu.ones(30, 100)
+         local W = A(":", 7)
+         garbage(function() free(W) free(A) end)
+         failAlloc(1)
+         assert.is_true(rawequal(W, sum(A, 2, {out = W})))
+         assert.is_false(free(W))
+         assert.is_false(free(A))
+         -- for the result: the array is checked again
+         local C = numlu.ones(3, 4)
+         garbage(function() free(C) end)
+         failAlloc(1)
+         usage("numlu.sum: argument #1 is an array that has been released "
+                  .. "(A:free(), <close> or its finalizer)", sum, C, 1)
+      end)
 end)
