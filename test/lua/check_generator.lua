@@ -116,7 +116,7 @@ check(disk["out/nlgen_select.c"]:find("nl_kernCount = " .. tostring(kernels)
 -- the depfile names what the generator loads, blanks escaped
 local dep = disk["out/gen.d"]
 for _, name in ipairs{"gen_kernels.lua", "gen_dtypes.lua", "gen_math.lua",
-                      "gen_reduce.lua",
+                      "gen_reduce.lua", "gen_order.lua",
                       "somewhere/with\\ a\\ blank/kernels.lua"} do
    check(dep:find(name, 1, true), "the depfile does not name %s", name)
 end
@@ -262,6 +262,9 @@ for _, case in ipairs{
    {'accumulate{"cumnew", row = "add", int = "x", real = pairwise}',
     "field 'real' must be a string"},
    {'accumulate{"cumnew", bool = "x"}', "unknown field 'bool'"},
+   {'sort{}', "sort already declared in line "},
+   {'search{}', "search already declared in line "},
+   {'sort{"sort"}', "unknown field '1'"},
    {'unray{"new"}', "unknown declaration 'unray'"},
    {'unary{"new", real = "x"', "'}' expected near <eof>"}
 } do
@@ -270,6 +273,7 @@ for _, case in ipairs{
                .. case[2])
 end
 mustFail("no zero{}", edited("\nzero{}", "\n"), "gen_kernels: ")
+mustFail("no search{}", edited("\nsearch{}", "\n"), "gen_kernels: ")
 mustFail("a generated line that is too long",
          edited('real = "x / y"', 'real = "x' .. (" + y"):rep(30) .. '"'),
          "gen_kernels: nlgen_binary.c:")

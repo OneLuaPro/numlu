@@ -689,9 +689,73 @@ def omit_files(out):
                      np.array([fn(a[:n]) for n in lengths]))
 
 
+# ----------------------------------------------------------------------
+# sort/: sort, argsort, unique, searchsorted and diff (task sel-sort;
+# sort_spec.lua)
+
+def sort_files(out):
+    """<dtype>.npy, 500 elements of each real dtype, every value about three
+    times, and four NaN among the floats; no zero is negative here, because
+    np.unique may give either of two equal elements. <dtype>_sort.npy and
+    _argsort.npy (kind="stable"; from 1), _unique.npy, _values.npy: 200
+    values to look for in the sorted array, and _search.npy: their places,
+    side "left" in the first column, "right" in the second.
+
+    matrix.npy, 40 x 25 values of float64 with equal ones, zeros of both
+    signs, infinities and NaN; matrix_sort1.npy, _argsort1.npy, _diff1.npy
+    and the same with 2: along its first and its second axis. int64_diff.npy
+    and bool_diff.npy, the differences in int64."""
+    d = os.path.join(out, "sort")
+    rng = np.random.Generator(np.random.PCG64(283))
+    for name in ("bool", "int8", "uint8", "int16", "uint16", "int32",
+                 "uint32", "int64", "float32", "float64"):
+        if name == "bool":
+            pool = np.array([False, True])
+        elif name.startswith("float"):
+            pool = (rng.uniform(-1, 1, 170)
+                    * 10.0**rng.integers(-5, 6, 170)).astype(name)
+            pool[:3] = 0.0, np.inf, -np.inf
+        else:
+            info = np.iinfo(name)
+            pool = rng.integers(info.min, info.max, 170, name, True)
+            pool[:3] = 0, info.min, info.max
+        x = rng.choice(pool, 500)
+        # half of them elements, the others mostly between two elements
+        v = np.concatenate([rng.choice(pool, 100),
+                            (rng.choice(pool, 100) * 0.5).astype(name)])
+        if name.startswith("float"):
+            x[[7, 100, 101, 499]] = NAN
+            v[:2] = NAN
+            v[v == 0] = 0.0
+        a = np.sort(x, kind="stable")
+        for part, r in (("", x), ("_sort", a),
+                        ("_argsort", np.argsort(x, kind="stable") + 1),
+                        ("_unique", np.unique(x)), ("_values", v),
+                        ("_search", np.stack(
+                            [np.searchsorted(a, v, side) + 1
+                             for side in ("left", "right")], axis=1))):
+            save(os.path.join(d, name + part + ".npy"), r)
+        if name == "bool":
+            save(os.path.join(d, "bool_diff.npy"), np.diff(x.astype("int64")))
+        elif name == "int64":
+            save(os.path.join(d, "int64_diff.npy"), np.diff(x))
+    m = np.round(rng.normal(0, 3, (40, 25)), 1)
+    m[rng.random((40, 25)) < 0.1] = 0.0
+    m[rng.random((40, 25)) < 0.1] = -0.0
+    m[rng.random((40, 25)) < 0.05] = NAN
+    m[3, 4], m[20, 4], m[3, 20] = np.inf, -np.inf, -np.inf
+    save(os.path.join(d, "matrix.npy"), m)
+    with np.errstate(invalid="ignore"):
+        for axis in (0, 1):
+            for part, r in (("sort", np.sort(m, axis, "stable")),
+                            ("argsort", np.argsort(m, axis, "stable") + 1),
+                            ("diff", np.diff(m, axis=axis))):
+                save(os.path.join(d, "matrix_%s%d.npy" % (part, axis + 1)), r)
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
-          omit_files]
+          omit_files, sort_files]
 
 
 # ----------------------------------------------------------------------

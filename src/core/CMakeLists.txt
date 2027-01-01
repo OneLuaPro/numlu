@@ -18,10 +18,11 @@
 # (nliter.h) walks for the elementwise functions, with the kernels that the
 # generator writes into the build directory (numlu_gen_CORE, tables in
 # nlkernel.h). The reductions and the cumulative functions have a walk of
-# their own (nlreduce.h).
+# their own (nlreduce.h), as have sorting and searching (nlsort.h).
 add_library(numlu_core STATIC nldtype.c nldtype.h nlcomplex.h
   nlbuffer.c nlbuffer.h nlstatus.h nlarray.c nlarray.h nliter.c nliter.h
-  nlkernel.c nlkernel.h nlmath.h nlreduce.c nlreduce.h ${numlu_gen_CORE})
+  nlkernel.c nlkernel.h nlmath.h nlreduce.c nlreduce.h nlsort.c nlsort.h
+  ${numlu_gen_CORE})
 add_library(numlu::core ALIAS numlu_core)
 add_dependencies(numlu_core numlu_gen)
 target_link_libraries(numlu_core PRIVATE numlu::layer_core)

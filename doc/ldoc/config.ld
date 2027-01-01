@@ -32,9 +32,10 @@ slicing and strict broadcasting, on Intel oneMKL. Start with the
 -- numlu takes the blocks of further files, which name it again (@module
 -- numlu, merged by merge = true): the creating functions, the views, the
 -- copies, the joining functions, the elementwise functions, the
--- reductions, the comparisons, the output, the functions of memory, then
--- the type array, each in a section of its own (#252, #253, #260, #262 to
--- #265, #272, #277; @submodule would put them under "lnlcreate Functions").
+-- reductions, sorting and searching, the comparisons, the output, the
+-- functions of memory, then the type array, each in a section of its own
+-- (#252, #253, #260, #262 to #265, #272, #277, #283; @submodule would put
+-- them under "lnlcreate Functions").
 -- A file with an ldoc block that is missing here fails the test test_doc.
 file = {
    '../../src/binding/lnlmodule.c',
@@ -44,6 +45,7 @@ file = {
    '../../src/binding/lnljoin.c',
    generated,
    '../../src/binding/lnlreduce.c',
+   '../../src/binding/lnlsort.c',
    '../../src/binding/lnlcompare.c',
    '../../src/binding/lnlprint.c',
    '../../src/binding/lnlcall.c',

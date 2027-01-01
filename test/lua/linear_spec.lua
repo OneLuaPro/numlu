@@ -475,7 +475,9 @@ describe("linear access and the memory rules (design section 6)", function()
          collectgarbage(mode)
       end)
       local z = cmplx(1, 2)
-      local wrote = 0
+      -- no assertion in the loop: the collector goes through the whole heap
+      -- again and again meanwhile, which took most of the time of the suite
+      local wrote, wrong = 0, nil
       for _ = 1, 100 do
          local A = numlu.zeros(4, {dtype = "complex128"})
          local note = {ran = false}
@@ -489,13 +491,12 @@ describe("linear access and the memory rules (design section 6)", function()
          arm()
          local before = note.ran
          local ok, msg = pcall(write, A, 4, z)
-         assert.equals(not before, ok)
-         if ok then
-            wrote = wrote + 1
-         else
-            assert.equals(released, msg)
+         if ok == before or not ok and msg ~= released then
+            wrong = wrong or {before, ok, msg}
          end
+         wrote = wrote + (ok and 1 or 0)
       end
+      assert.is_nil(wrong)
       assert.is_true(wrote > 0)
    end)
 end)

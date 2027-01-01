@@ -475,6 +475,7 @@ static NL_NOINLINE int openCore(lua_State *L) {
   luaL_setfuncs(L, lnl_elemFuncs, 0);
   luaL_setfuncs(L, lnl_selectFuncs, 0);
   luaL_setfuncs(L, lnl_reduceFuncs, 0);
+  luaL_setfuncs(L, lnl_sortFuncs, 0);
   luaL_setfuncs(L, lnl_printFuncs, 0);
   luaL_setfuncs(L, lnl_callFuncs, 0);
   /* numlu.complex, through which lanes.require "numlu" registers

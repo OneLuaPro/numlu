@@ -343,6 +343,49 @@ typedef struct nl_CumKern {
 /* [function][dtype] */
 extern const nl_CumKern nl_kernCum[NL_NCUM][NL_NDTYPES];
 
+/* ---- Sorting and searching (sel-sort) ------------------------------------
+** The order of the elements of a dtype (design section 11, #92, #283): that
+** of the numbers, false before true, NaN behind all numbers and equal to
+** every other NaN, -0.0 equal to 0.0. The complex dtypes have none. The
+** walks are those of nlsort.h; no other file calls these kernels. Every
+** pointer is to contiguous elements that share no memory with the others,
+** except that of the array that is searched. */
+
+typedef struct nl_SortKern {
+  /* Sorts the n >= 0 elements of x; equal ones keep their order. work has
+     room for n elements and is undefined afterwards. */
+  void (*sort)(int64_t n, void *x, void *work);
+  /* The same, and at[k] gets the place from 1 on that element k of the
+     result had in x; atWork has room for n places */
+  void (*argsort)(int64_t n, void *x, int64_t *at, void *work,
+                  int64_t *atWork);
+  /* Moves the first one of every group of equal elements of the sorted x to
+     the front; returns the number of the groups */
+  int64_t (*distinct)(int64_t n, void *x);
+} nl_SortKern;
+
+/* [dtype]; NULL for the complex ones */
+extern const nl_SortKern nl_kernSort[NL_NDTYPES];
+
+/* Searches the m values of v in the n >= 0 sorted elements, element i at a +
+   i * s: at[j] gets the place from 1 on of the first element that is not
+   before v[j], with right != 0 of the first one that is behind it, n + 1 if
+   there is none. If the elements are not sorted, the places are any from 1
+   to n + 1. */
+typedef void (*nl_SearchFn)(int64_t n, const char *a, int64_t s, int right,
+                            int64_t m, const void *v, int64_t *at);
+
+typedef struct nl_SearchKern {
+  nl_SearchFn i;                  /* v is int64; NULL for elements of a
+                                     floating-point dtype */
+  nl_SearchFn r;                  /* v is float64, and so the elements are
+                                     compared; only int64 elements beyond
+                                     2^53 are rounded for that */
+} nl_SearchKern;
+
+/* [dtype of the elements]; NULL for the complex ones */
+extern const nl_SearchKern nl_kernSearch[NL_NDTYPES];
+
 /* ---- Lua scalars and the count ------------------------------------------ */
 
 /* Lua scalars: the iterator walks arrays only, so a scalar reaches a

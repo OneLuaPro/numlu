@@ -94,23 +94,22 @@ describe("require 'numlu'", function()
       end
       table.sort(fields)
       assert.equals("_BACKEND _VERSION __array_mt abs acos acosh add "
-                       .. "adjoint all allclose angle any array asin "
+                       .. "adjoint all allclose angle any argsort array asin "
                        .. "asinh astype atan atan2 atanh blas ceil clip "
-                       .. "complex concat conj copy cos cosh count "
-                       .. "cumprod cumsum diag diagonal div eq equal erf "
-                       .. "erfc exp expand eye features fft flip floor "
-                       .. "floordiv full "
-                       .. "gcoptions ge gt hypot imag io isarray isclose "
-                       .. "iscontiguous isfinite isfortran isinf isnan "
-                       .. "lapack le linalg linspace log log10 log2 "
-                       .. "logical_and logical_not logical_or logical_xor "
-                       .. "lt max maximum maxloc mean memstats min "
-                       .. "minimum minloc mod mul nan ne neg ones permute "
-                       .. "pow printoptions prod random ravel readonly "
-                       .. "real reshape rint round seq sign signal sin "
-                       .. "sinh split sqrt squeeze stack stats std sub sum "
-                       .. "tan tanh totable transpose tril triu trunc var "
-                       .. "where zeros",
+                       .. "complex concat conj copy cos cosh count cumprod "
+                       .. "cumsum diag diagonal diff div eq equal erf erfc "
+                       .. "exp expand eye features fft flip floor floordiv "
+                       .. "full gcoptions ge gt hypot imag io isarray isclose "
+                       .. "iscontiguous isfinite isfortran isinf isnan lapack "
+                       .. "le linalg linspace log log10 log2 logical_and "
+                       .. "logical_not logical_or logical_xor lt max maximum "
+                       .. "maxloc mean memstats min minimum minloc mod mul "
+                       .. "nan ne neg ones permute pow printoptions prod "
+                       .. "random ravel readonly real reshape rint round "
+                       .. "searchsorted seq sign signal sin sinh sort split "
+                       .. "sqrt squeeze stack stats std sub sum tan tanh "
+                       .. "totable transpose tril triu trunc unique var where "
+                       .. "zeros",
                     table.concat(fields, " "))
    end)
 end)

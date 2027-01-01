@@ -103,10 +103,20 @@
 --                         operation, with which the walk goes from one row
 --                         of an array to the next
 -- The ldoc blocks stand in src/binding/lnlreduce.c.
+--
+-- Sorting and searching need no expression, only an order, which every
+-- dtype but the complex ones has:
+--
+--   sort{}                nl_kernSort: the stable sort, the one that gives
+--                         the places, and the distinct elements of a
+--                         sorted sequence
+--   search{}              nl_kernSearch: the search in a sorted sequence
+-- The ldoc blocks stand in src/binding/lnlsort.c.
 
 -- luacheck: read globals convert conj fill equal isclose
 -- luacheck: read globals unary binary clip where zero vml
 -- luacheck: read globals reduce pairwise accumulate
+-- luacheck: read globals sort search
 
 convert{}
 convert{mask = true}
@@ -1289,3 +1299,8 @@ accumulate{"cumsum", row = "add", int = "nl_iadd(a, x)", real = "a + x",
            complex = "nl_cadd(a, x)"}
 accumulate{"cumprod", row = "mul", int = "nl_imul(a, x)", real = "a * x",
            complex = "nl_cmul(a, x)"}
+
+-- ---- Sorting and searching -------------------------------------------
+
+sort{}
+search{}

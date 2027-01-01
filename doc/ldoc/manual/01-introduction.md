@@ -15,8 +15,9 @@ and printing arrays, views and slices, the elementwise functions,
 comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`,
 `std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`, which can
 leave out NaN or masked elements, the cumulative functions `cumsum` and
-`cumprod`, arrays shared between lanes, and the C API. Still to come:
-sorting, the operators `+ - * /` on arrays, linear algebra, random numbers,
+`cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
+`searchsorted`), `diff`, arrays shared between lanes, and the C API. Still
+to come: the operators `+ - * /` on arrays, linear algebra, random numbers,
 statistics, file formats and FFT. The manual describes numlu as it is
 designed, so some examples use functions that do not exist yet; the
 reference (the modules in the index) lists only what exists today. The file

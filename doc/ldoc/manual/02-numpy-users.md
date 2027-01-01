@@ -246,6 +246,15 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   needs the axis, and `np.cumsum(a)` of a matrix is
   `A:transpose():ravel():cumsum()` (NumPy goes along the rows). There is no
   `dtype`; `{out = A}` works in place.
+- **`sort` gives a new array**: NumPy's `a.sort()` in place is
+  `A:assign(A:sort(1))`. The sort is always stable; there is no `kind`, and
+  the descending order is `A:sort(1):flip(1)`.
+- **`argsort` and `searchsorted` count from 1**, as every index does:
+  `a:searchsorted(v)` is `np.searchsorted(a, v) + 1`, and the number of
+  elements smaller than `v` is `a:searchsorted(v) - 1`. There is no `sorter`.
+- **The second argument of `diff` is the axis**, where `np.diff(a, 2)` takes
+  the differences twice: that is `A:diff(1):diff(1)`.
+- **`unique` gives only the values**, without counts or indices.
 - **A Lua table is not an array**: where NumPy takes a list, numlu wants
   `numlu.array{...}`. A table of numbers where an array or the options
   table may stand is an error that ends with `use numlu.array{...}`. Lua
@@ -341,13 +350,15 @@ once: numlu has no aliases.
 - **The storage types do not compute**: int8, uint8, int16, uint16, int32,
   uint32, float32 and complex64 store, copy, slice, read and compare, and an
   arithmetic function on them is an error with a hint to `astype`. `min`,
-  `max`, `minloc`, `maxloc` and `count` take them as they are. A
+  `max`, `minloc`, `maxloc`, `count`, `sort`, `argsort`, `unique` and
+  `searchsorted` take them as they are. A
   comparison (`eq`, `ne`, `equal`, `allclose`, `isclose`) of two arrays needs
   the same dtype if one of them is a storage type, and so does `where`; `lt`,
   `le`, `gt` and `ge` compare a storage type only with a number. There is no
   uint64.
-- **`lt`, `le`, `gt`, `ge`, `min`, `max`, `minloc` and `maxloc` do not
-  order complex values**, where NumPy compares the real parts first and then the imaginary parts.
+- **`lt`, `le`, `gt`, `ge`, `min`, `max`, `minloc`, `maxloc`, `sort`,
+  `argsort`, `unique` and `searchsorted` do not order complex values**, where
+  NumPy compares the real parts first and then the imaginary parts.
 - **`all` and `any` take only bool**, where NumPy counts every number but 0
   as true: `np.any(a)` is `A:ne(0):any()`. `np.count_nonzero(a)` is
   `A:count()`, for every dtype.

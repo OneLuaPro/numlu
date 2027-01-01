@@ -206,6 +206,12 @@ numlu_c_test(test_core_math SOURCES test_core_math.c
 numlu_c_test(test_core_reduce SOURCES test_core_reduce.c
   LIBS numlu::layer_core numlu::core)
 
+# Sorting and searching (sel-sort): every axis of random layouts against
+# the properties that define the stable order, the distinct elements, the
+# search against counting, unsorted arrays, failed allocations
+numlu_c_test(test_core_sort SOURCES test_core_sort.c
+  LIBS numlu::layer_core numlu::core)
+
 # The core as a whole in a module built like numlu.so (test-linux-core):
 # its one NL_EXPORT function walks the core, nothing of the core or of the
 # portability layer is visible; on Linux -z nodelete keeps it loaded, and

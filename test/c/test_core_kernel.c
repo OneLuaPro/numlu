@@ -110,6 +110,11 @@ static void testTables(void) {
   for (f = 0; f < NL_NCUM; f++)
     for (a = 0; a < NL_NDTYPES; a++)
       elementwise += nl_kernCum[f][a].run != NULL;
+  /* sorting and searching, which test_core_sort checks */
+  for (a = 0; a < NL_NDTYPES; a++)
+    elementwise += 3 * (nl_kernSort[a].sort != NULL)
+                   + (nl_kernSearch[a].i != NULL)
+                   + (nl_kernSearch[a].r != NULL);
   /* the elementwise functions, which test_core_math checks */
   for (a = 0; a < NL_NDTYPES; a++) {
     elementwise += nl_kernZero[a] != NULL;
