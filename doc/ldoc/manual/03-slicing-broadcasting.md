@@ -10,8 +10,8 @@ indices and slices, `A[k]`, `A[k] = v`, `pairs(A)`, `A:size(k)`, `set`,
 `assign` and `fill` work, and so do all views, `copy`, `astype`, `ravel`,
 `totable`, `triu`, `tril`, `adjoint`, `concat` and `stack`, `equal`,
 `allclose`, `isclose` and `print(A)`; `assign`, `allclose` and `isclose` with
-broadcasting. The option `{mask = M}` of `assign` and `fill` arrives with a
-later task.
+broadcasting, `assign` and `fill` with `{mask = M}`, and `take`, `put`,
+`pack` and `nonzero`.
 
 ## Memory order
 
@@ -240,6 +240,40 @@ source or target has a storage type, both need the same dtype; convert with
 If source and target of an operation share memory, as in
 `A({2, n}):assign(A({1, n - 1}))`, numlu notices it and works through a
 temporary copy, so the result is the same as with separate arrays.
+
+## Selecting by indices and masks
+
+`A(...)` takes integers and slices only, so that it is always clear whether
+an element, a view or an error comes out. Elements in any order and
+elements that fulfil a condition are selected by methods, which copy:
+
+<table>
+<tr><th>Expression</th><th>Result</th></tr>
+<tr><td><code>A:take({7, 2, 2})</code></td>
+<td>the elements 7, 2 and 2 in column order, as <code>A[k]</code> counts
+them</td></tr>
+<tr><td><code>A:take({3, 1}, 1)</code></td>
+<td>the rows 3 and 1; with the axis 2 the columns 3 and 1</td></tr>
+<tr><td><code>A:pack(A:gt(0))</code></td>
+<td>the positive elements, 1-D, in column order</td></tr>
+<tr><td><code>A:take(A(":", 1):gt(0):nonzero(), 1)</code></td>
+<td>the rows whose first element is positive</td></tr>
+<tr><td><code>A:put({7, 2}, 0)</code></td>
+<td>writes 0 into the elements 7 and 2; an array as the second argument has
+one value for each index</td></tr>
+<tr><td><code>A:fill(0, {mask = A:lt(0)})</code></td>
+<td>writes 0 into every negative element</td></tr>
+<tr><td><code>A:assign(B, {mask = A:isnan()})</code></td>
+<td>writes the elements of <code>B</code> where <code>A</code> has a
+NaN</td></tr>
+</table>
+
+Indices are a Lua table of integers or an int64 array, as `argsort`,
+`searchsorted` and `nonzero` return it; they count from 1, and one that does
+not exist is an error before anything is written. A mask is a bool array, as
+the comparisons return it, of exactly the shape of the array: it is not
+stretched. A reduction of the chosen elements needs no copy:
+`A:mean({mask = M})`.
 
 ## Broadcasting
 

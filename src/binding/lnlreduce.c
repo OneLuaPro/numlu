@@ -115,28 +115,6 @@ static const lnl_Option spreadOpts[] = {
   {NULL, 0, NULL}
 };
 
-/* Checks the option mask of the table at argument opts for the array a and
-   pushes the mask; returns its place on the stack */
-static int checkMask(lua_State *L, const char *fname, int opts,
-                     const nl_Array *a) {
-  const nl_Array *mask;
-  lnl_pushOption(L, opts, "mask");
-  mask = lnl_testArray(L, -1);
-  if (mask == NULL || mask->buffer == NULL)
-    lnl_error(L, fname, "option 'mask' is an array that " LNL_RELEASED);
-  if (mask->dtype != NL_BOOL)
-    lnl_error(L, fname, "option 'mask' has dtype %s, it must be bool; "
-              "M:ne(0) gives a bool array", nl_dtype(mask->dtype)->name);
-  if (mask->ndim != a->ndim
-      || memcmp(nl_arrayShape(mask), nl_arrayShape(a),
-                (size_t)a->ndim * sizeof(int64_t)) != 0)
-    lnl_error(L, fname, "option 'mask' has shape %s, the array has shape %s; "
-              "they must be the same",
-              lnl_pushShape(L, mask->ndim, nl_arrayShape(mask)),
-              lnl_pushShape(L, a->ndim, nl_arrayShape(a)));
-  return lua_gettop(L);
-}
-
 /* Raises the error for min and max where the options leave no element and
    the dtype of a has no value for that: over the whole array (axis < 0) or
    along the axis */
@@ -298,7 +276,7 @@ static int reduce(lua_State *L, const char *fname, int fn) {
                      "result is a Lua value; {keepdims = true} makes it an "
                      "array of length 1");
   if (v[OPT_MASK].type != 0)
-    mask = checkMask(L, fname, opts, a);
+    mask = lnl_optionMask(L, fname, opts, a);
   checkElements(L, fname, a, fn, axis);
   if (axis < 0 && nl_reduceLocates(fn))
     return locateAll(&call, a, fn, &how, mask, v[OPT_KEEP].b);

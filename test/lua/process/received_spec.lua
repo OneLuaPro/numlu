@@ -16,8 +16,9 @@
 -- A:size(k), two lanes on one array (numlu.__testrefs counts the
 -- references to its buffer) and read-only arrays (A:readonly()), and the
 -- same of set, assign and fill (task api-write, #261), of the views (task
--- api-views, #262), of the copies (task api-copy, #263) and of concat,
--- stack, triu, tril and adjoint (task api-join, #264).
+-- api-views, #262), of the copies (task api-copy, #263), of concat,
+-- stack, triu, tril and adjoint (task api-join, #264) and of take, put,
+-- pack, nonzero and masks (task sel-index, #284).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -123,8 +124,9 @@ describe("the charge of a received array", function()
    -- each case receives an array of 1000 elements as a lane argument and
    -- reports since_gc before anything, after the first use and after a
    -- second one
-   local function charged(first, second)
-      local A = numlu.ones(1000)
+   local function charged(first, second, dtype)
+      local A = numlu.full(1000, dtype ~= "bool" and 1 or true,
+                           {dtype = dtype})
       local r = table.pack(gen([[
          local first, second = ...
          return function(B)
@@ -200,6 +202,39 @@ describe("the charge of a received array", function()
       assert.same({2 * charge(1000), charge(1000)},
                   {charged("nl.zeros(1000):assign(B)",
                            "nl.zeros(1000):assign(B)")})
+   end)
+
+   it("is charged by take, put, pack and nonzero, also as the mask of fill "
+         .. "and assign", function()
+      -- the first use with what the call makes, the second without B
+      local two, all = charge(2), charge(1000)
+      assert.same({all + 2 * two, 2 * two},
+                  {charged("B:take({1, 2})", "B:take({1, 2}, 1)")})
+      assert.same({all + two, two},
+                  {charged("B:put({1, 2}, 5)", "B:put({1, 2}, 6)")})
+      assert.same({2 * all, all}, {charged("B:nonzero()", "B:nonzero()")})
+      -- as indices and as values
+      local one = charge(1)
+      assert.same({all + one + all, one},
+                  {charged("nl.ones(1):take(B)", "nl.ones(1):put(B, 2)",
+                           "int64")})
+      assert.same({3 * all, 2 * all},
+                  {charged("nl.ones(1000):put(nl.ones(1000, {dtype = "
+                              .. "'int64'}), B)",
+                           "nl.ones(1000):put(nl.ones(1000, {dtype = "
+                              .. "'int64'}), B)")})
+      -- as the mask; B has 1000 bytes
+      local mask = 1000 + 128
+      assert.same({all + mask + all, all},
+                  {charged("nl.ones(1000):pack(B)",
+                           "nl.ones(1000):fill(1, {mask = B})", "bool")})
+      assert.same({all + mask, all},
+                  {charged("nl.ones(1000):fill(1, {mask = B})",
+                           "nl.ones(1000):fill(1, {mask = B})", "bool")})
+      assert.same({all + one + mask, all + one},
+                  {charged("nl.ones(1000):assign(nl.ones(1), {mask = B})",
+                           "nl.ones(1000):assign(nl.ones(1), {mask = B})",
+                           "bool")})
    end)
 
    it("is charged as the operand and as {out} of an elementwise function",

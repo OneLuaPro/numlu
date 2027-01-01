@@ -56,8 +56,10 @@
    no method; #276), lnl_reduceFuncs in lnlreduce.c (the reductions and the
    cumulative functions, methods too; #277, #278, #281), lnl_sortFuncs in
    lnlsort.c (argsort, diff, searchsorted, sort, unique, methods too; #283),
-   lnl_printFuncs in lnlprint.c (printoptions; #265), then lnl_callFuncs in lnlcall.c
-   (gcoptions, memstats; declared in lnlcall.h, #253) */
+   lnl_indexFuncs in lnlselect.c (nonzero, pack, put, take, methods too;
+   #284), lnl_printFuncs in lnlprint.c (printoptions; #265), then
+   lnl_callFuncs in lnlcall.c (gcoptions, memstats; declared in lnlcall.h,
+   #253) */
 extern const luaL_Reg lnl_createFuncs[];
 extern const luaL_Reg lnl_compareFuncs[];
 extern const luaL_Reg lnl_viewFuncs[];
@@ -65,6 +67,7 @@ extern const luaL_Reg lnl_copyFuncs[];
 extern const luaL_Reg lnl_joinFuncs[];
 extern const luaL_Reg lnl_reduceFuncs[];
 extern const luaL_Reg lnl_sortFuncs[];
+extern const luaL_Reg lnl_indexFuncs[];
 extern const luaL_Reg lnl_printFuncs[];
 
 /* The functions of the submodules, each list in the file of its

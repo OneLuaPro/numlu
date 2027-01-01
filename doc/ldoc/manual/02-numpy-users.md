@@ -41,7 +41,40 @@ carried-over code against this list.
   it from a deliberately empty range.
 - **A table in `A(...)` is a slice, not a list of indices.** `A({1, 3, 5})`
   is 1 to 3 with step 5, one element; NumPy's `a[[0, 2, 4]]` is
-  `A:take({1, 3, 5})`.
+  `A:take({1, 3, 5})`, and for a matrix, whose rows NumPy selects with it,
+  `A:take({1, 3, 5}, 1)`.
+- **Index arrays and masks have methods of their own**: `A(...)` takes
+  neither.
+
+  <table>
+  <tr><th>NumPy</th><th>numlu</th></tr>
+  <tr><td><code>x[i]</code>, <code>a[i]</code> (rows),
+  <code>a[:, j]</code></td>
+  <td><code>x:take(i)</code>, <code>A:take(i, 1)</code>,
+  <code>A:take(j, 2)</code></td></tr>
+  <tr><td><code>a[m]</code></td><td><code>A:pack(M)</code></td></tr>
+  <tr><td><code>a[a[:, 0] &gt; 0]</code></td>
+  <td><code>A:take(A(":", 1):gt(0):nonzero(), 1)</code></td></tr>
+  <tr><td><code>x[i] = v</code></td><td><code>x:put(i, v)</code></td></tr>
+  <tr><td><code>a[m] = 0</code></td>
+  <td><code>A:fill(0, {mask = M})</code></td></tr>
+  <tr><td><code>a[m] = b[m]</code></td>
+  <td><code>A:assign(B, {mask = M})</code></td></tr>
+  <tr><td><code>a[m] = values</code></td>
+  <td><code>A:put(M:ravel():nonzero(), values)</code></td></tr>
+  <tr><td><code>np.flatnonzero(m)</code></td>
+  <td><code>M:ravel():nonzero()</code></td></tr>
+  </table>
+
+- **`take` without an axis, `put`, `pack` and `nonzero` count in column
+  order**, NumPy in row order: for a matrix `A:pack(M)` has the elements of
+  `a[m]` in another order.
+- **The indices of `take` and `put` are int64**: `numlu.array{3, 1}` is
+  float64 and an error, `numlu.array({3, 1}, {dtype = "int64"})` or the Lua
+  table `{3, 1}` is right. There is no `mode`: an index that does not exist
+  is an error, a negative one too.
+- **`put` wants one value or as many as indices**; `np.put` repeats the values
+  or drops the rest.
 
 ### Arithmetic and dtypes
 

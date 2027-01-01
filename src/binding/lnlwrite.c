@@ -8,7 +8,8 @@
 /*
 ** lnlwrite.c - the methods that write into an array: A:set(i, j, v),
 ** V:assign(B), V:fill(x) (task api-write; design sections 5 to 9, #16,
-** #61, #107, #151, #164, #179, #217, #222, #241, #242, #261). Their
+** #61, #107, #151, #164, #179, #217, #222, #241, #242, #261), the last two
+** with the option {mask = M} (task sel-index, #73, #149, #196, #284). Their
 ** reference is with the type array in lnlarray.c.
 **
 ** One writing rule (design section 7) for all of them and for A[k] = v:
@@ -19,7 +20,7 @@
 ** set is an exempt access like A[k] = v (design section 6, #164): no
 ** frame, no reference. assign and fill run in an lnl_Call and hold their
 ** arrays during the walk, because the emergency collection for the copy
-** of a source that shares memory with the target runs finalizers.
+** of a source or mask that shares memory with the target runs finalizers.
 */
 
 #include "lnlarray.h"
@@ -86,43 +87,47 @@ static int m_set(lua_State *L) {
 
 /* ---- V:assign(B), V:fill(x) --------------------------------------------- */
 
-/* Argument 3, where {mask = M} will stand (task sel-index): it must not be
-   ignored, or the call would write every element */
-static void noOptions(lua_State *L, const char *fname) {
-  if (lua_isnoneornil(L, 3))
-    return;
-  if (lua_type(L, 3) != LUA_TTABLE)
-    luaL_typeerror(L, 3, "options table");
-  lnl_error(L, fname, "takes no options yet; {mask = M} comes with a later "
-            "version");
+static const lnl_Option writeOpts[] = {
+  {"mask", LNL_OPT_ARRAY, NULL},
+  {NULL, 0, NULL}
+};
+
+/* The option mask of the table at argument 3 for the target a: pushes the
+   mask and returns its place on the stack, or 0 without one */
+static int maskArgument(lua_State *L, const char *fname, const nl_Array *a) {
+  lnl_OptValue opt[1];
+  lnl_checkOptions(L, 3, fname, writeOpts, opt);
+  return opt[0].type != 0 ? lnl_optionMask(L, fname, 3, a) : 0;
 }
 
 static int m_assign(lua_State *L) {
   static const char fname[] = "A:assign";
-  static const int args[2] = {1, 2};
+  int args[3] = {1, 2, 0};
   lnl_Call call;
   const nl_Array *a, *b;
-  nl_ArrayStore held1, held2;
-  nl_Array *const ops[2] = {&held1.a, &held2.a};
+  nl_ArrayStore held1, held2, held3;
+  nl_Array *const ops[3] = {&held1.a, &held2.a, &held3.a};
   nl_ConvCtx ctx = {NULL};
   nl_Iter it;
-  int rc;
+  int masked, rc;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   if (lnl_valueKind(L, 2) >= 0)
     return lnl_error(L, fname, "the source is %s; A:fill(x) writes one "
                      "value into every element", lnl_pushWhatIs(L, 2));
   b = lnl_checkArray(L, 2, fname);
-  noOptions(L, fname);
+  args[2] = maskArgument(L, fname, a);
+  masked = args[2] != 0;
   lnl_checkWritable(L, fname, a);
-  lnl_checkSameKind(L, fname, a, b);
+  lnl_checkSameKind(L, fname, a, b, "B");
   lnl_checkStretch(L, fname, a, b);
-  lnl_callHold(&call, 2, args, ops);
-  rc = nl_iterInit(&it, ops[0], 1, (const nl_Array *const *)&ops[1], 0,
-                   &call.lowMemory);
+  lnl_callHold(&call, masked ? 3 : 2, args, ops);
+  rc = nl_iterInit(&it, ops[0], masked ? 2 : 1,
+                   (const nl_Array *const *)&ops[1], 0, &call.lowMemory);
   if (rc == NL_OK) {
     /* never refuses an element: no pair of same_kind can (nlkernel.h) */
-    nl_iterRuns(&it, nl_kernConvert[ops[1]->dtype][ops[0]->dtype], &ctx);
+    nl_iterRuns(&it, (masked ? nl_kernConvertMask : nl_kernConvert)
+                [ops[1]->dtype][ops[0]->dtype], &ctx);
     nl_iterFree(&it);
   }
   lnl_callDrop(&call);
@@ -130,28 +135,29 @@ static int m_assign(lua_State *L) {
                                                    else is checked; shape
                                                    and dtype stay in the
                                                    released copy */
-    return lnl_error(L, fname, "not enough memory for a copy of the source, "
+    return lnl_error(L, fname, "not enough memory for a copy of the source%s, "
                      "which shares memory with the target (shape %s of %s)",
-                     lnl_pushShape(L, held2.a.ndim,
-                                   nl_arrayShape(&held2.a)),
+                     masked ? " or the mask" : "",
+                     lnl_pushShape(L, held2.a.ndim, nl_arrayShape(&held2.a)),
                      nl_dtype(held2.a.dtype)->name);
   return 0;
 }
 
 static int m_fill(lua_State *L) {
   static const char fname[] = "A:fill";
-  static const int args[1] = {1};
+  int args[2] = {1, 0};
   lnl_Call call;
   const nl_Array *a;
-  nl_ArrayStore held;
-  nl_Array *const ops[1] = {&held.a};
+  nl_ArrayStore held1, held2;
+  nl_Array *const ops[2] = {&held1.a, &held2.a};
   lnl_Element x;
   nl_Iter it;
-  int code, rc;
+  int code, masked, rc;
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   luaL_checkany(L, 2);
-  noOptions(L, fname);
+  args[1] = maskArgument(L, fname, a);
+  masked = args[1] != 0;
   if (lnl_testArray(L, 2) != NULL)
     return lnl_error(L, fname, "the value is a numlu array; A:assign(B) "
                      "writes the elements of an array");
@@ -159,16 +165,20 @@ static int m_fill(lua_State *L) {
   code = lnl_toElement(L, 2, a->dtype, x.bytes);
   if (code != LNL_ELEM_OK)
     return lnl_elementError(L, fname, code, 2, a->dtype, "the value");
-  lnl_callHold(&call, 1, args, ops);
-  rc = nl_iterInit(&it, ops[0], 0, NULL, 0, &call.lowMemory);
+  lnl_callHold(&call, masked ? 2 : 1, args, ops);
+  rc = nl_iterInit(&it, ops[0], masked ? 1 : 0,
+                   (const nl_Array *const *)&ops[1], 0, &call.lowMemory);
   if (rc == NL_OK) {
-    nl_iterRuns(&it, nl_kernFill[ops[0]->dtype], x.bytes);
+    nl_iterRuns(&it, (masked ? nl_kernFillMask : nl_kernFill)
+                [ops[0]->dtype], x.bytes);
     nl_iterFree(&it);
   }
   lnl_callDrop(&call);
-  if (rc != NL_OK)                              /* never: nothing is
-                                                   allocated */
-    return lnl_error(L, fname, "not enough memory");
+  if (rc != NL_OK)                              /* only for a mask that
+                                                   shares memory with the
+                                                   target */
+    return lnl_error(L, fname, "not enough memory for a copy of the mask, "
+                     "which shares memory with the array");
   return 0;
 }
 

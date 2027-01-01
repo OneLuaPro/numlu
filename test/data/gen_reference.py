@@ -753,9 +753,65 @@ def sort_files(out):
                 save(os.path.join(d, "matrix_%s%d.npy" % (part, axis + 1)), r)
 
 
+def select_files(out):
+    """Everything in column order, as numlu counts: <dtype>.npy, 8 x 13
+    values of every dtype; idx.npy, 30 x 4 indices from 1 into all elements,
+    some of them twice; rows.npy and cols.npy, 20 indices along each axis.
+    <dtype>_take.npy, _rows.npy and _cols.npy: the elements, rows and columns
+    there; _put.npy: the array after the elements of _take in reverse went to
+    idx.npy (the last one stays).
+
+    mask.npy, 8 x 13, about a third true; <dtype>_pack.npy: the elements where
+    it is true; <dtype>_fill.npy: the array with its first element written
+    there, <dtype>_assign.npy: with its columns in reverse order.
+    nonzero.npy: the two indices of the true elements as columns, linear.npy:
+    their places among all elements."""
+    d = os.path.join(out, "select")
+    rng = np.random.Generator(np.random.PCG64(284))
+    shape = (8, 13)
+    idx = rng.integers(0, 104, (30, 4))
+    rows, cols = rng.integers(0, 8, 20), rng.integers(0, 13, 20)
+    mask = rng.random(shape) < 0.35
+    for name, x in (("idx", idx + 1), ("rows", rows + 1), ("cols", cols + 1),
+                    ("mask", mask)):
+        save(os.path.join(d, name + ".npy"), x)
+    j, i = np.nonzero(mask.T)
+    save(os.path.join(d, "nonzero.npy"), np.stack([i + 1, j + 1], axis=1))
+    save(os.path.join(d, "linear.npy"),
+         np.flatnonzero(mask.ravel(order="F")) + 1)
+    for name in ("bool", "int8", "uint8", "int16", "uint16", "int32",
+                 "uint32", "int64", "float32", "float64", "complex64",
+                 "complex128"):
+        if name == "bool":
+            x = rng.random(shape) < 0.5
+        elif name.startswith("complex"):
+            x = (rng.normal(size=shape)
+                 + 1j * rng.normal(size=shape)).astype(name)
+        elif name.startswith("float"):
+            x = rng.normal(size=shape).astype(name)
+            x[1, 2], x[5, 7], x[0, 0] = -0.0, np.inf, NAN
+        else:
+            info = np.iinfo(name)
+            x = rng.integers(info.min, info.max, shape, name, True)
+        flat = x.ravel(order="F")
+        some = flat[idx]
+        put = flat.copy()
+        for to, v in zip(idx.ravel(order="F"), some.ravel(order="F")[::-1]):
+            put[to] = v
+        fill, assign = x.copy(), x.copy()
+        fill[mask] = x[0, 0]
+        np.copyto(assign, x[:, ::-1], where=mask)
+        for part, r in (("", x), ("_take", some), ("_rows", x[rows]),
+                        ("_cols", x[:, cols]),
+                        ("_put", put.reshape(shape, order="F")),
+                        ("_pack", x.T[mask.T]), ("_fill", fill),
+                        ("_assign", assign)):
+            save(os.path.join(d, name + part + ".npy"), r)
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
-          omit_files, sort_files]
+          omit_files, sort_files, select_files]
 
 
 # ----------------------------------------------------------------------

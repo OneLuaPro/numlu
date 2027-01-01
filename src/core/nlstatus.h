@@ -46,5 +46,9 @@
                                    element for a value that the dtype
                                    cannot mark as missing (red-options,
                                    #139, #282); not a code of the C API */
+#define NL_EINDEX  7            /* an element of an index array that is no
+                                   place of the array it is used for
+                                   (sel-index, #284); not a code of the C
+                                   API */
 
 #endif /* NLSTATUS_H */

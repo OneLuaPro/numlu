@@ -22,8 +22,8 @@ set(NUMLU_BINDING_SOURCES
   lnlhint.c lnlhint.h lnloptions.c lnloptions.h lnlarray.c lnlarray.h
   lnlcall.c lnlcall.h lnllanes.c lnllanes.h lnlindex.c lnlindex.h lnlwrite.c
   lnlcreate.c lnlcompare.c lnlelem.c lnlelem.h lnlreduce.c lnlsort.c
-  lnlviews.c lnlcopy.c lnljoin.c lnlprint.c lnllinalg.c lnlblas.c lnllapack.c lnlfft.c
-  lnlrandom.c lnlstats.c lnlio.c lnlsignal.c)
+  lnlselect.c lnlviews.c lnlcopy.c lnljoin.c lnlprint.c lnllinalg.c lnlblas.c
+  lnllapack.c lnlfft.c lnlrandom.c lnlstats.c lnlio.c lnlsignal.c)
 
 # numlu_binding_module(<target> <directory>): the module from the sources
 # above, named numlu in <directory>

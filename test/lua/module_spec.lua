@@ -104,10 +104,11 @@ describe("require 'numlu'", function()
                        .. "le linalg linspace log log10 log2 logical_and "
                        .. "logical_not logical_or logical_xor lt max maximum "
                        .. "maxloc mean memstats min minimum minloc mod mul "
-                       .. "nan ne neg ones permute pow printoptions prod "
-                       .. "random ravel readonly real reshape rint round "
+                       .. "nan ne neg nonzero ones pack permute pow "
+                       .. "printoptions prod put random ravel readonly real "
+                       .. "reshape rint round "
                        .. "searchsorted seq sign signal sin sinh sort split "
-                       .. "sqrt squeeze stack stats std sub sum tan tanh "
+                       .. "sqrt squeeze stack stats std sub sum take tan tanh "
                        .. "totable transpose tril triu trunc unique var where "
                        .. "zeros",
                     table.concat(fields, " "))

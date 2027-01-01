@@ -215,11 +215,26 @@ static void checkWhole(lua_State *L, const nl_Array *a, int idx, int axis,
 
 /* ---- A(...) ------------------------------------------------------------- */
 
+/* Raises the error for an index array or a mask as the argument at idx,
+   which A(...) keeps free for later (#73) */
+static void notHere(lua_State *L, int idx) {
+  const nl_Array *b = lnl_testArray(L, idx);
+  if (b->dtype == NL_BOOL)
+    lnl_error(L, NULL, "index on axis %d is a bool array; A:pack(M) gives the "
+              "elements where M is true, A:take(m:nonzero(), %d) the places "
+              "along the axis", idx - 1, idx - 1);
+  lnl_error(L, NULL, "index on axis %d is a numlu array; A:take(idx, %d) "
+            "gives the places idx along the axis", idx - 1, idx - 1);
+}
+
 /* The strict index rule (#17): one argument per axis */
 static void checkCount(lua_State *L, const nl_Array *a) {
   int given = lua_gettop(L) - 1;
   if (given == a->ndim)
     return;
+  if (given == 1 && lnl_testArray(L, 2) != NULL)
+    lnl_error(L, NULL, "A(...) takes no array; A:pack(M) gives the elements "
+              "where M is true, A:take(idx) those at the indices idx");
   lnl_error(L, NULL, "shape %s needs %d %s, one per axis, got %d%s",
             lnl_pushShape(L, a->ndim, nl_arrayShape(a)), (int)a->ndim,
             a->ndim == 1 ? "index or slice" : "indices or slices", given,
@@ -282,6 +297,8 @@ static int sliceOf(lua_State *L) {
       checkWhole(L, a, idx, k, &r);
       break;
     default:
+      if (lnl_testArray(L, idx) != NULL)
+        notHere(L, idx);
       lnl_error(L, NULL, "index on axis %d is %s; use an integer, a slice "
                 "{a, b} or {a, b, s}, or \":\"", k + 1,
                 lnl_pushWhatIs(L, idx));

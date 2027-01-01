@@ -16,11 +16,13 @@ comparisons and `where`, the reductions `sum`, `prod`, `mean`, `var`,
 `std`, `min`, `max`, `minloc`, `maxloc`, `all`, `any` and `count`, which can
 leave out NaN or masked elements, the cumulative functions `cumsum` and
 `cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
-`searchsorted`), `diff`, arrays shared between lanes, and the C API. Still
-to come: the operators `+ - * /` on arrays, linear algebra, random numbers,
-statistics, file formats and FFT. The manual describes numlu as it is
-designed, so some examples use functions that do not exist yet; the
-reference (the modules in the index) lists only what exists today. The file
+`searchsorted`), `diff`, selecting by indices and masks (`take`, `put`,
+`pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared
+between lanes, and the C API. Still to come: the operators `+ - * /` on
+arrays, linear algebra, random numbers, statistics, file formats and FFT.
+The manual describes numlu as it is designed, so some examples use functions
+that do not exist yet; the reference (the modules in the index) lists only
+what exists today. The file
 [PLAN.md](https://github.com/OneLuaPro/numlu/blob/main/PLAN.md) shows the
 state task by task.
 

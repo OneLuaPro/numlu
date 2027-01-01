@@ -7,7 +7,9 @@
 -- API catalog section 2, design sections 5 to 9, #16, #61, #107, #151,
 -- #164, #179, #217, #222, #241, #242, #261). A[k] = v, the same writing
 -- rule, is in linear_spec.lua; the emergency collection inside assign in
--- process/hooks_spec.lua; received and read-only arrays in
+-- process/hooks_spec.lua; {mask = M} of assign and fill (task sel-index,
+-- #73, #149, #196, #284) is here and, against NumPy's results, in
+-- select_spec.lua; received and read-only arrays in
 -- process/received_spec.lua; the kernels themselves are checked in
 -- test/c/test_core_kernel.c, the overlap test in test_core_iter.c.
 
@@ -321,10 +323,6 @@ describe("V:fill(x)", function()
       argError(1, "value expected", function() A:fill() end)
       argError(2, "options table expected, got number",
                function() A:fill(1, 2) end)
-      -- never silently every element
-      usage("A:fill: takes no options yet; {mask = M} comes with a later "
-               .. "version",
-            function() A:fill(0, {mask = numlu.full(2, 2, true)}) end)
       usage("A:fill: the value is a numlu array; A:assign(B) writes the "
                .. "elements of an array", function() A:fill(A) end)
       argError(1, "numlu.array expected, got a plain table; use "
@@ -492,9 +490,6 @@ describe("V:assign(B)", function()
                function() A:assign("x") end)
       argError(2, "options table expected, got numlu.array",
                function() A:assign(B, B) end)
-      usage("A:assign: takes no options yet; {mask = M} comes with a later "
-               .. "version", function()
-                  A:assign(B, {mask = numlu.full(2, true)}) end)
       assert.same({1.0, 1.0}, list(A))
    end)
 end)
@@ -571,6 +566,147 @@ describe("V:assign(B) from the same memory (#241)", function()
          assert.same(expected, list(A), "round " .. round)
       end
       assert.is_true(copies > 50 and copies < 350, "copies: " .. copies)
+   end)
+end)
+
+describe("the option {mask = M} of assign and fill (#73, #284)", function()
+   -- every third element, from the second one
+   local function third(...)
+      local M = numlu.zeros(..., {dtype = "bool"})
+      for k = 2, #M, 3 do
+         M[k] = true
+      end
+      return M
+   end
+
+   it("writes where the mask is true and nowhere else", function()
+      local A = numlu.zeros(2, 3)
+      assert.equals(0, select("#", A:fill(7, {mask = third({2, 3})})))
+      assert.same({0.0, 7.0, 0.0, 0.0, 7.0, 0.0}, list(A))
+      assert.equals(0, select("#", A:assign(numlu.ones(2, 3),
+                                            {mask = A:eq(0)})))
+      assert.same({1.0, 7.0, 1.0, 1.0, 7.0, 1.0}, list(A))
+      A:fill(0, {mask = A:lt(0)})
+      A:fill(0, {})
+      assert.same({0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, list(A))
+      -- through a view
+      A(2, ":"):fill(5, {mask = numlu.array({true, false, true})})
+      assert.same({0.0, 5.0, 0.0, 0.0, 0.0, 5.0}, list(A))
+      local E = numlu.zeros(0, 3)
+      E:fill(1, {mask = E:eq(0)})
+      E:assign(E, {mask = E:eq(0)})
+   end)
+
+   it("converts like assign without it, for every pair of dtypes", function()
+      local M = third(50)
+      local wrong = {}
+      for _, to in ipairs(dtypes) do
+         for _, from in ipairs(dtypes) do
+            local B = numlu.ones(50, {dtype = from})
+            local A = numlu.zeros(50, {dtype = to})
+            local W = numlu.zeros(50, {dtype = to})
+            local ok, msg = pcall(W.assign, W, B)
+            local ok2, msg2 = pcall(A.assign, A, B, {mask = M})
+            if ok ~= ok2 or not ok and msg ~= msg2 then
+               wrong[#wrong + 1] = from .. " -> " .. to .. ": " .. msg2
+            end
+            for k = 1, 50 do
+               local want = W[k]                 -- 1, or 0 after an error
+               if k % 3 ~= 2 then
+                  want = numlu.zeros(1, {dtype = to})[1]
+               end
+               if A[k] ~= want then
+                  wrong[#wrong + 1] = from .. " -> " .. to .. ": " .. k
+               end
+            end
+         end
+      end
+      assert.same({}, wrong)
+   end)
+
+   it("writes long arrays to the last element", function()
+      local A, B = numlu.zeros(1000, 7), numlu.seq(1, 7000):reshape(1000, 7)
+      local M = third({1000, 7})
+      A:assign(B, {mask = M})
+      assert.array_equal(numlu.where(M, B, 0):astype("float64"), A)
+      A:fill(-1, {mask = M})
+      assert.array_equal(numlu.where(M, -1.0, 0.0), A)
+   end)
+
+   it("stretches the source, never the mask (#149)", function()
+      local A = numlu.zeros(2, 3)
+      A:assign(numlu.array{{1, 2, 3}}, {mask = third({2, 3})})
+      assert.same({0.0, 1.0, 0.0, 0.0, 3.0, 0.0}, list(A))
+      for _, shape in ipairs{{1, 3}, {2, 1}, {3, 2}, {6}, {2, 3, 1}} do
+         for name, f in pairs{fill = function(o) A:fill(1, o) end,
+                              assign = function(o) A:assign(A, o) end} do
+            usage(("A:%s: option 'mask' has shape %s, the array has shape "
+                      .. "2x3; they must be the same")
+                     :format(name, table.concat(shape, "x")),
+                  function() f({mask = numlu.full(shape, true)}) end)
+         end
+      end
+      assert.same({0.0, 1.0, 0.0, 0.0, 3.0, 0.0}, list(A))
+   end)
+
+   it("is a bool array, and the only option", function()
+      local A = numlu.zeros(3)
+      local M = A:eq(0)
+      for name, f in pairs{fill = function(o) A:fill(1, o) end,
+                           assign = function(o)
+                              A:assign(numlu.ones(3), o)
+                           end} do
+         local fn = "A:" .. name .. ": "
+         usage(fn .. "option 'mask' has dtype float64, it must be bool; "
+                  .. "M:ne(0) gives a bool array",
+               function() f({mask = A}) end)
+         assert.matches(fn .. "option 'mask'", errorOf(f, {mask = true}), 1,
+                        true)
+         assert.matches(fn .. "unknown option 'where'",
+                        errorOf(f, {where = M}), 1, true)
+         local F = M:copy()
+         F:free()
+         usage(fn .. "option 'mask' is an array that " .. released,
+               function() f({mask = F}) end)
+      end
+      usage("A:fill: the array is read-only; A:copy() gives one that can be "
+               .. "written", function()
+                  A:readonly():fill(1, {mask = M}) end)
+      -- a value that does not fit is an error also where M is false
+      usage("A:fill: the value is 1.5, which has no integer representation "
+               .. "for int64", function()
+                  numlu.zeros(3, {dtype = "int64"})
+                     :fill(1.5, {mask = numlu.zeros(3, {dtype = "bool"})})
+               end)
+      assert.same({0.0, 0.0, 0.0}, list(A))
+   end)
+
+   it("may share memory with the target (#99, #138)", function()
+      -- the mask is the target, or is moved by one element
+      local M = numlu.array{true, false, true, true, false}
+      M:fill(false, {mask = M})
+      assert.same({false, false, false, false, false}, list(M))
+      local b = {true, false, true, true, false, true, false, false}
+      M = numlu.array(b)
+      M({2, 8}):fill(false, {mask = M({1, 7})})
+      assert.same({true, false, true, false, false, true, false, false},
+                  list(M))
+      M = numlu.array(b)
+      M({1, 7}):assign(numlu.zeros(7, {dtype = "bool"}),
+                       {mask = M({2, 8})})
+      assert.same({true, false, false, true, false, true, false, false},
+                  list(M))
+      -- source and mask both
+      M = numlu.array(b)
+      M({2, 8}):assign(M({1, 7}), {mask = M:flip(1)({1, 7})})
+      -- reversed: f f t f t t f
+      assert.same({true, false, true, true, false, false, true, false},
+                  list(M))
+      -- the source alone
+      local v = counted(6)
+      v({2, 6}):assign(v({1, 5}), {mask = numlu.array{true, true, false,
+                                                      true, true}})
+      assert.same({1.0, 1.0, 2.0, 4.0, 4.0, 5.0}, list(v))
    end)
 end)
 

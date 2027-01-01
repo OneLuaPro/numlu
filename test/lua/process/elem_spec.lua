@@ -8,11 +8,13 @@
 -- #20, #61, #151, #271): the rules that they share; what is particular to a
 -- function is in arith_spec.lua, own_spec.lua, vml_spec.lua, vmlz_spec.lua
 -- and mask_spec.lua. The last blocks hold memory errors and references of
--- the reductions (reduce_spec.lua, task red-sum) and of sorting and
--- searching (sort_spec.lua, task sel-sort). Runs against the test copy of
--- the module, which counts references and makes allocations fail, in a
--- process of its own. The expected dtypes are the rows of the API catalog,
--- section 21, the expected values what Lua and lcomplex compute.
+-- the reductions (reduce_spec.lua, task red-sum), of sorting and searching
+-- (sort_spec.lua, task sel-sort) and of take, put, pack, nonzero and the
+-- masks of assign and fill (select_spec.lua, write_spec.lua, task
+-- sel-index). Runs against the test copy of the module, which counts
+-- references and makes allocations fail, in a process of its own. The
+-- expected dtypes are the rows of the API catalog, section 21, the expected
+-- values what Lua and lcomplex compute.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -825,4 +827,197 @@ describe("the memory of sorting and searching", function()
                   f, X)
          end
       end)
+end)
+
+describe("the memory of take, put, pack, nonzero and masks", function()
+   local take, put, pack = numlu.take, numlu.put, numlu.pack
+   local nonzero = numlu.nonzero
+   local refs = numlu.__testrefs
+   local INT, BOOL = {dtype = "int64"}, {dtype = "bool"}
+   local function garbage(fn) setmetatable({}, {__gc = fn}) end
+   after_each(function()
+      failAlloc(0)
+      collectgarbage()
+   end)
+
+   -- allocation number n of the call and the one after the emergency
+   -- collection fail
+   local function without(n, text, f, ...)
+      collectgarbage()
+      garbage(function() failAlloc(1) end)
+      failAlloc(n)
+      usage(text, f, ...)
+      failAlloc(0)
+   end
+
+   it("missing is an error, and nothing is written", function()
+      local A = numlu.linspace(1, 9, 3000):reshape(30, 100)
+      local x = numlu.array({3, 1, 2, 4}, INT)
+      local m = numlu.array{true, false, true, true}
+      local C, c, d = A:copy(), x:copy(), m:copy()
+      local M = A:gt(3)
+      local x1, x2 = x({1, 3}), x({2, 4})
+      local m1, m2 = m({1, 3}), m({2, 4})
+      collectgarbage()
+      local base = numlu.memstats()
+      without(1, "numlu.take: not enough memory for an array of shape 2 of "
+                 .. "int64", take, A, {1, 2})            -- the indices
+      without(2, "numlu.take: not enough memory for an array of shape 30x2 "
+                 .. "of float64", take, A, {1, 2}, 2)
+      without(1, "numlu.take: not enough memory for an array of shape 4x100 "
+                 .. "of float64", take, A, x, 1)
+      without(1, "numlu.pack: not enough memory for an array of shape "
+                 .. M:count() .. " of float64", pack, A, M)
+      for n = 1, 2 do
+         without(n, "numlu.nonzero: not enough memory for an array of shape "
+                    .. M:count() .. " of int64", nonzero, M)
+      end
+      without(1, "numlu.put: not enough memory for an array of shape 2 of "
+                 .. "int64", put, A, {1, 2}, 5)
+      local copies = "numlu.put: not enough memory for a copy of the indices "
+         .. "or the values, which share memory with the array"
+      without(1, copies, put, x, x1, 1)
+      without(2, copies, put, x, {1, 2, 3, 4}, x)
+      without(1, copies, put, x, x1, x2)
+      without(2, copies, put, x, x1, x2)
+      local shares = ", which shares memory with the "
+      without(1, "A:fill: not enough memory for a copy of the mask" .. shares
+                 .. "array", m1.fill, m1, false, {mask = m2})
+      without(1, "A:assign: not enough memory for a copy of the source or "
+                 .. "the mask" .. shares .. "target (shape 3 of bool)",
+              m1.assign, m1, numlu.zeros(3, BOOL), {mask = m2})
+      without(1, "A:assign: not enough memory for a copy of the source or "
+                 .. "the mask" .. shares .. "target (shape 3 of int64)",
+              x1.assign, x1, x2, {mask = numlu.array{true, true, true}})
+      assert.array_equal(C, A)
+      assert.array_equal(c, x)
+      assert.array_equal(d, m)
+      collectgarbage()
+      assert.same({1, 3, 3}, {refs(A), refs(x), refs(m)})
+      local after = numlu.memstats()
+      assert.equals(base.live_bytes, after.live_bytes)
+      assert.equals(base.live_buffers, after.live_buffers)
+   end)
+
+   it("is given back, and the references too", function()
+      local A = numlu.linspace(1, 9, 3000):reshape(30, 100)
+      local idx = numlu.array({3, 1, 2, 30}, INT)
+      local M = A:gt(3)
+      collectgarbage()
+      local base = numlu.memstats()
+      for _, R in ipairs{take(A, {1, 2}), take(A, idx), take(A, idx, 1),
+                         take(A, {1, 2}, 2), pack(A, M), nonzero(M),
+                         select(2, nonzero(A))} do
+         assert.equals(1, refs(R))
+         R:free()
+      end
+      put(A, idx, 3)
+      put(A, {4, 5, 6, 7}, idx)
+      put(A, {4, 5}, A({1, 2}, 1))
+      put(idx, idx({1, 2}), 4)
+      A:fill(1, {mask = M})
+      A:assign(A, {mask = M})
+      A(":", {1, 99}):assign(A(":", {2, 100}), {mask = M(":", {2, 100})})
+      M:fill(false, {mask = M})
+      -- errors after the arrays were held
+      usage("numlu.take: idx[2] is 0: indices count from 1", take, A, {1, 0})
+      usage("numlu.put: idx[2] is 0: indices count from 1", put, A, {1, 0},
+            1)
+      collectgarbage()
+      assert.same({1, 1, 1}, {refs(A), refs(idx), refs(M)})
+      local after = numlu.memstats()
+      assert.equals(base.live_bytes, after.live_bytes)
+      assert.equals(base.live_buffers, after.live_buffers)
+   end)
+
+   it("is not needed without a copy", function()
+      local A, C = numlu.ones(30, 100), numlu.zeros(30, 100)
+      local idx, M = numlu.array({3, 1}, INT), A:eq(1)
+      local two = numlu.array{5, 6}
+      collectgarbage()
+      failAlloc(1)
+      put(A, idx, 4)
+      put(A, idx, two)
+      C:fill(7, {mask = M})
+      C:assign(A, {mask = M})
+      failAlloc(0)
+      assert.equals(6.0, C[1])
+      assert.equals(5.0, C[3])
+   end)
+
+   it("stays valid when a finalizer releases the arrays of the call",
+      function()
+         -- for the copy of the indices
+         local x = numlu.array({3, 1, 2, 4}, INT)
+         local V, idx = x({1, 4}), x({1, 2})
+         garbage(function() free(V) free(idx) end)
+         failAlloc(1)
+         put(V, idx, 9)
+         assert.is_false(free(V))
+         assert.same({9, 1, 9, 4}, x:totable())
+         assert.equals(1, refs(x))
+         -- for the copy of the mask
+         local m = numlu.array{true, false, true, true}
+         local m1, m2 = m({1, 3}), m({2, 4})
+         garbage(function() free(m1) free(m2) end)
+         failAlloc(1)
+         m1:fill(false, {mask = m2})
+         assert.same({true, false, false, true}, m:totable())
+         assert.equals(1, refs(m))
+         -- for the result: the arrays are checked again
+         for name, f in pairs{take = take, pack = pack, nonzero = nonzero} do
+            local X = numlu.ones(4, BOOL)
+            local other = name == "take" and numlu.ones(2, INT)
+               or name == "pack" and X or nil
+            garbage(function() free(X) end)
+            failAlloc(1)
+            usage(("numlu.%s: argument #1 is an array that has been released "
+                      .. "(A:free(), <close> or its finalizer)"):format(name),
+                  f, X, other)
+         end
+      end)
+
+   it("holds as many elements as were counted when a finalizer changes the "
+         .. "mask", function()
+      for _, later in ipairs{0, 1, 5, 6} do      -- 3 are true when counted
+         local A = numlu.linspace(1, 6, 6)
+         local m = numlu.array{true, false, false, true, false, true}
+         local function change()
+            for k = 1, 6 do
+               m[k] = k <= later
+            end
+         end
+         local want = {0.0, 0.0, 0.0}
+         for k = 1, math.min(3, later) do
+            want[k] = k + 0.0
+         end
+         garbage(change)
+         failAlloc(1)
+         assert.same(want, A:pack(m):totable())
+         m:assign(numlu.array{true, false, false, true, false, true})
+         garbage(change)
+         failAlloc(1)
+         for k = 1, 3 do
+            want[k] = math.tointeger(want[k])
+         end
+         assert.same(want, m:nonzero():totable())
+      end
+   end)
+
+   it("keeps the indices checked when a finalizer changes them", function()
+      -- while take makes its result
+      local A = numlu.linspace(1, 6, 6)
+      local idx = numlu.array({1, 2, 3}, INT)
+      garbage(function() idx[3] = 7 end)
+      failAlloc(1)
+      usage("numlu.take: idx[3] is 7: the array has 6 elements", take, A,
+            idx)
+      -- while put copies the values
+      idx[3] = 3
+      garbage(function() idx[2] = 0 end)
+      failAlloc(1)
+      usage("numlu.put: idx[2] is 0: indices count from 1", put, A, idx,
+            A({2, 4}))
+      assert.array_equal(numlu.linspace(1, 6, 6), A)
+   end)
 end)

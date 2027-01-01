@@ -212,6 +212,11 @@ numlu_c_test(test_core_reduce SOURCES test_core_reduce.c
 numlu_c_test(test_core_sort SOURCES test_core_sort.c
   LIBS numlu::layer_core numlu::core)
 
+# Selection by indices and masks (sel-index): random layouts of every array
+# against the definition, wrong indices, shared memory, failed allocations
+numlu_c_test(test_core_select SOURCES test_core_select.c
+  LIBS numlu::layer_core numlu::core)
+
 # The core as a whole in a module built like numlu.so (test-linux-core):
 # its one NL_EXPORT function walks the core, nothing of the core or of the
 # portability layer is visible; on Linux -z nodelete keeps it loaded, and

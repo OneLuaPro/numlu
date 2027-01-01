@@ -185,8 +185,18 @@ describe("the strict index rule (#17)", function()
             function() return A(1, nil) end)
       usage("index on axis 1 is a Boolean" .. tail,
             function() return A(true, 1) end)
-      usage("index on axis 1 is a numlu array" .. tail,
-            function() return x(x) end)
+      -- an index array or a mask (#73)
+      usage("index on axis 1 is a numlu array; A:take(idx, 1) gives the "
+               .. "places idx along the axis", function() return x(x) end)
+      usage("index on axis 2 is a numlu array; A:take(idx, 2) gives the "
+               .. "places idx along the axis",
+            function() return A(1, x) end)
+      usage("index on axis 1 is a bool array; A:pack(M) gives the elements "
+               .. "where M is true, A:take(m:nonzero(), 1) the places along "
+               .. "the axis", function() return x(x:gt(10)) end)
+      usage("A(...) takes no array; A:pack(M) gives the elements where M is "
+               .. "true, A:take(idx) those at the indices idx",
+            function() return A(A:gt(2)) end)
       usage("index on axis 1 is a complex value" .. tail,
             function() return x(cmplx(1, 0)) end)
       usage("index on axis 1 is a function" .. tail,

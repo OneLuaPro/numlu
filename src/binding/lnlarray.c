@@ -250,19 +250,47 @@ void lnl_checkWritable(lua_State *L, const char *fname, const nl_Array *a) {
 }
 
 void lnl_checkSameKind(lua_State *L, const char *fname, const nl_Array *a,
-                       const nl_Array *b) {
+                       const nl_Array *b, const char *name) {
   const nl_DType *to = nl_dtype(a->dtype), *from = nl_dtype(b->dtype);
   int storage;
   if (nl_dtypeSameKind(from->code, to->code))
     return;
   if (from->kind == NL_KIND_COMPLEX && to->kind != NL_KIND_COMPLEX)
-    lnl_error(L, fname, "dtype %s does not go into %s; use B:real() or "
-              "B:abs()", from->name, to->name); /* astype refuses it too */
+    lnl_error(L, fname, "dtype %s does not go into %s; use %s:real() or "
+              "%s:abs()", from->name, to->name, name, name); /* astype
+                                                   refuses it too */
   storage = from->cls == NL_CLASS_STORAGE || to->cls == NL_CLASS_STORAGE;
-  lnl_error(L, fname, "dtype %s does not go into %s%s; convert B with "
-            "B:astype(\"%s\")", from->name, to->name,
+  lnl_error(L, fname, "dtype %s does not go into %s%s; convert %s with "
+            "%s:astype(\"%s\")", from->name, to->name,
             storage ? ": a storage type meets only its own dtype" : "",
-            to->name);
+            name, name, to->name);
+}
+
+/* ---- Masks ---------------------------------------------------------------- */
+
+void lnl_checkMask(lua_State *L, const char *fname, const char *what,
+                   const nl_Array *mask, const nl_Array *a) {
+  if (mask->dtype != NL_BOOL)
+    lnl_error(L, fname, "%s has dtype %s, it must be bool; M:ne(0) gives a "
+              "bool array", what, nl_dtype(mask->dtype)->name);
+  if (mask->ndim != a->ndim
+      || memcmp(nl_arrayShape(mask), nl_arrayShape(a),
+                (size_t)a->ndim * sizeof(int64_t)) != 0)
+    lnl_error(L, fname, "%s has shape %s, the array has shape %s; they must "
+              "be the same", what,
+              lnl_pushShape(L, mask->ndim, nl_arrayShape(mask)),
+              lnl_pushShape(L, a->ndim, nl_arrayShape(a)));
+}
+
+int lnl_optionMask(lua_State *L, const char *fname, int opts,
+                   const nl_Array *a) {
+  const nl_Array *mask;
+  lnl_pushOption(L, opts, "mask");
+  mask = lnl_testArray(L, -1);
+  if (mask == NULL || mask->buffer == NULL)
+    lnl_error(L, fname, "option 'mask' is an array that " LNL_RELEASED);
+  lnl_checkMask(L, fname, "option 'mask'", mask, a);
+  return lua_gettop(L);
 }
 
 void lnl_checkStretch(lua_State *L, const char *fname, const nl_Array *a,
@@ -843,6 +871,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   luaL_setfuncs(L, lnl_elemFuncs, 0);
   luaL_setfuncs(L, lnl_reduceFuncs, 0);
   luaL_setfuncs(L, lnl_sortFuncs, 0);
+  luaL_setfuncs(L, lnl_indexFuncs, 0);
   lua_pop(L, 1);
 }
 
@@ -909,6 +938,9 @@ length is `max(0, (b - a + s) // s)` as in Fortran; a range of length 0 is
 empty, and every element of another range must lie in `1 … n`. So
 `{k + 1, n}` with `k = n` is empty. Nothing counts from the end: write
 `{a, #x}` for a 1-D array and `{a, A:size(k)}` for axis `k`.
+
+Lists of indices and masks are not taken here: `A:take(idx, k)` and
+`A:pack(M)` give a copy of the chosen elements.
 NumPy: `a[i - 1, j - 1]`, `a[i - 1, :]`, `a[lo - 1:hi, :]` (the stop is
 exclusive, bounds are cut to the axis, negative ones count from the end,
 and `a[i]` is a row) · Fortran: `A(i, j)`, `A(i, :)`, `A(lo:hi, :)`
@@ -1020,17 +1052,27 @@ same number of axes; an axis of length 1 is stretched, the target never.
 `B` may share memory with the target: the result is that of reading all
 of `B` first (numlu then works through a temporary copy).
 
+With `{mask = M}` only the elements are written at which `M`, a bool array
+of exactly the shape of the target, is true: after
+`A:assign(B, {mask = A:isnan()})` the values of `B` stand in the place of
+the NaN. `B` still has the shape of the target or is stretched to it; to
+write a list of values one after the other into the chosen places, take
+`A:put(M:ravel():nonzero(), values)`.
+
 The dtype of `B` is that of the target or of a lower kind (bool, integer,
 float, complex): int64 goes into float64, float64 not into int64. A
 storage type (int8 to uint32, float32, complex64) meets only its own
 dtype. Convert with `B:astype(…)` otherwise. One value for all elements is
 `fill`.
 NumPy: `a[1:5, :] = b` (it casts float to int silently and aligns
-missing axes) · Fortran: `A(2:5, :) = B`
+missing axes), `np.copyto(a, b, where=m)` · Fortran: `A(2:5, :) = B`,
+`where (M) A = B`
 @function array:assign
 @param B the source, an array (`numlu.array`)
+@tparam[opt] table opts `mask`, a bool array of the shape of the target
 @raise an `error()` for shapes that do not match, a dtype that does not go
-into the target and a read-only target; the target is then unchanged
+into the target, a mask of another dtype or shape and a read-only target;
+the target is then unchanged
 @usage local A = numlu.zeros(3, 4)
 A(2, ":"):assign(numlu.array{1, 2, 3, 4})        -- row 2
 A(":", {3, 4}):assign(numlu.array{{7}, {8}, {9}}) -- columns 3 and 4
@@ -1043,15 +1085,23 @@ Written for views, which share the memory of their array:
 `A({2, 5}, ":"):fill(0)` sets the rows 2 to 5 of `A` to 0. The value is
 converted once, by the rule of `A[k] = v`; an error leaves the array as it
 was. The elements of an array are written with `assign`.
-NumPy: `a[1:5, :] = 0`, `a.fill(0)` · Fortran: `A(2:5, :) = 0`
+
+With `{mask = M}` only the elements are written at which `M`, a bool array
+of exactly the shape of the target, is true: `A:fill(0, {mask = A:lt(0)})`
+sets the negative elements to 0.
+NumPy: `a[1:5, :] = 0`, `a.fill(0)`, `a[m] = 0` · Fortran: `A(2:5, :) = 0`,
+`where (M) A = 0`
 @function array:fill
 @param x a number, a Boolean (only into a bool array, which takes nothing
 else) or an lcomplex value (only into a complex array)
-@raise an `error()` for a value the dtype cannot hold and a read-only
-array
+@tparam[opt] table opts `mask`, a bool array of the shape of the target
+@raise an `error()` for a value the dtype cannot hold, a mask of another
+dtype or shape and a read-only array
 @usage local A = numlu.ones(3, 3)
 A(":", 2):fill(0)       -- column 2
 print(A(1, 1), A(1, 2)) --> 1.0  0.0
+A:fill(9, {mask = A:eq(0)})
+print(A(1, 1), A(1, 2)) --> 1.0  9.0
 */
 
 /***

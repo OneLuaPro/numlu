@@ -28,8 +28,8 @@
 ** free, size, the writing methods assign, fill and set (lnlwrite.c), and
 ** those that are functions of numlu too: allclose, equal, isclose, the
 ** functions of views (lnlviews.c), adjoint, astype, copy, iscontiguous,
-** isfortran, ravel, totable, tril and triu (lnlcopy.c), from later tasks
-** the others),
+** isfortran, ravel, totable, tril and triu (lnlcopy.c), take, put, pack and
+** nonzero (lnlselect.c), from later tasks the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
 ** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone,
 ** __len (#A, the number of elements) and __tostring (print(A),
@@ -207,11 +207,11 @@ void lnl_checkBroadcast(lua_State *L, const char *fname, int n,
    float64 does not go into int64; convert B with B:astype("int64")",
    "... dtype int16 does not go into float64: a storage type meets only
    its own dtype; convert B with ..." or "... dtype complex128 does not go
-   into float64; use B:real() or B:abs()"; after it the entry of
-   nl_kernConvert from b to a exists and refuses no element (borrows a, the
-   target, and b, the source). */
+   into float64; use B:real() or B:abs()", with name for the source; after
+   it the entry of nl_kernConvert from b to a exists and refuses no element
+   (borrows a, the target, and b, the source). */
 void lnl_checkSameKind(lua_State *L, const char *fname, const nl_Array *a,
-                       const nl_Array *b);
+                       const nl_Array *b, const char *name);
 
 /* The shape of a source that is stretched over a target (design section
    9; the target itself is never stretched): the same ndim, and on every
@@ -220,6 +220,22 @@ void lnl_checkSameKind(lua_State *L, const char *fname, const nl_Array *a,
    lnl_checkBroadcast (borrows a, the target, and b, the source). */
 void lnl_checkStretch(lua_State *L, const char *fname, const nl_Array *a,
                       const nl_Array *b);
+
+/* A mask for the elements of a: a bool array of exactly the shape of a,
+   without stretching (design section 8, #149). Raises "numlu.<name>:
+   <what> has dtype int64, it must be bool; M:ne(0) gives a bool array" or
+   "... <what> has shape 3, the array has shape 3x4; they must be the same"
+   (borrows mask and a). */
+void lnl_checkMask(lua_State *L, const char *fname, const char *what,
+                   const nl_Array *mask, const nl_Array *a);
+
+/* Pushes the mask of the option mask in the options table at argument opts,
+   which lnl_checkOptions has checked (LNL_OPT_ARRAY), and returns its
+   place on the stack, which lnl_callHold takes as an argument. Raises
+   "numlu.<name>: option 'mask' ..." for a released array and by
+   lnl_checkMask. lnl_callHold charges a received array (borrows a). */
+int lnl_optionMask(lua_State *L, const char *fname, int opts,
+                   const nl_Array *a);
 
 /* If a must not be written, raises "the array is read-only; A:copy()
    gives one that can be written", with fname ("A:set: ") in front if it

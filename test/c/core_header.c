@@ -19,6 +19,7 @@
 #include "nlkernel.h"
 #include "nlmath.h"
 #include "nlreduce.h"
+#include "nlselect.h"
 #include "nlsort.h"
 #include "nlstatus.h"
 
