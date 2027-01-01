@@ -1,6 +1,6 @@
 # The cost of fresh memory
 
-Results of `memory.c` (run target `bench-memory`), task `mem-reuse`, design #287. The question behind it: should numlu keep the memory of released arrays for the next array instead of giving it back to the C library? `bench.md` had shown that on Windows an expression with temporary arrays takes nine times as long as with `{out}`.
+Results of `memory.c` (run target `bench-memory`), tasks `mem-reuse` and `mem-keep`, design #287 and #288. The question behind it: should numlu keep the memory of released arrays for the next array instead of giving it back to the C library? `bench.md` had shown that on Windows an expression with temporary arrays takes nine times as long as with `{out}`. The answer was yes, and since `mem-keep` numlu does. The tables up to "What the times say" were measured before that, with a prototype of the store inside the program; what numlu's own store reaches is in the last section.
 
 ## How to measure
 
@@ -14,8 +14,8 @@ It takes about half a minute and 300 MB of memory, calls neither Lua nor MKL, an
 
 The columns and rows compare these sources of memory:
 
-- **fresh**: `nl_alloc` and `nl_free`, what numlu does today (`_aligned_malloc` on Windows, `aligned_alloc` on Linux).
-- **kept**: released blocks wait in lists by size for the next request and go back to the C library only above a limit. This is a prototype inside the program; numlu has nothing of it.
+- **fresh**: `nl_alloc` and `nl_free` without kept blocks, what numlu did before `mem-keep` (`_aligned_malloc` on Windows, `aligned_alloc` on Linux).
+- **kept**: released blocks wait in lists by size for the next request and go back to the C library only above a limit. The program now measures numlu's own store; in the tables from before `mem-keep` it was a prototype inside the program.
 - **patient heap** (Windows only): a heap of its own that keeps up to 256 MB of free memory before it gives any back; its two thresholds are named below.
 - **{out}**: no new memory at all, the lower limit.
 
@@ -173,4 +173,92 @@ Found in documentation and reports before the measurement; what of it applies he
 
 So it gains as much as kept blocks, except with blocks of 64 MB. Built with icx it crashed at the start of the program with its default initialization, with and without `/Qax`; it ran with `MI_WIN_INIT_USE_FLS`, which its source marks as deprecated.
 
-**Decision.** numlu will keep released blocks up to 64 MB itself (task `mem-keep`, design #287). In loops with large arrays `{out}` remains the fastest way.
+**Decision.** numlu keeps released blocks up to 64 MB itself (task `mem-keep`, design #287). In loops with large arrays `{out}` remains the fastest way.
+
+## With numlu's own store
+
+Since `mem-keep` (design #288) `nl_free` keeps released blocks, up to 64 MB in the process (`numlu.config{keep_bytes = …}`). Table 1 measures `nl_alloc` without the store and is left out here.
+
+### Linux test stand
+
+2027-01-01, virtual machine, Intel Xeon 2.80 GHz, gcc 13.3; the times change by up to 50 % from run to run, the page faults do not.
+
+**3. (a + b) * c - a / 2** (µs, in brackets the page faults)
+
+| memory | 1000 elements | 10000 elements | 100000 elements | 1000000 elements |
+|---|---|---|---|---|
+| fresh, garbage of 64 MB | 13.28 (2.9) | 143.79 (31.4) | 1487.31 (216.2) | 15719.42 (2015.7) |
+| fresh, garbage of 4 MB | 2.12 (0.0) | 20.33 (0.0) | 369.58 (0.0) | 14046.78 (1501.0) |
+| fresh, released at once | 1.69 (0.0) | 16.63 (0.0) | 309.92 (0.0) | 13778.90 (1501.0) |
+| kept up to 64 MB, garbage of 64 MB (numlu) | 5.37 (0.0) | 41.22 (0.0) | 539.96 (0.0) | 10460.49 (500.3) |
+| kept up to 256 MB, garbage of 64 MB | 5.53 (0.0) | 40.75 (0.0) | 601.84 (0.0) | 8161.53 (0.0) |
+| kept up to 16 MB, garbage of 64 MB | 10.04 (0.0) | 172.18 (23.5) | 1959.33 (162.0) | 22446.06 (1510.7) |
+| kept up to 64 MB, garbage of 4 MB | 2.33 (0.0) | 25.85 (0.0) | 606.26 (0.0) | 11931.89 (0.0) |
+| kept up to 64 MB, released at once | 1.55 (0.0) | 16.60 (0.0) | 349.68 (0.0) | 11503.76 (0.0) |
+| {out} | 1.11 (0.0) | 22.07 (0.0) | 276.03 (0.0) | 9455.26 (0.0) |
+
+**4. A + B in several threads at once, the results released at once** (µs per call of a thread)
+
+| elements | memory | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| 1000 | fresh | 0.37 | 0.52 | 0.71 |
+| 1000 | kept | 0.32 | 0.59 | 1.21 |
+| 10000 | fresh | 3.93 | 4.88 | 7.16 |
+| 10000 | kept | 3.81 | 5.31 | 5.86 |
+| 1000000 | fresh | 2159.35 | 2039.29 | 2267.41 |
+| 1000000 | kept | 2165.74 | 2072.92 | 2451.69 |
+
+- Without the store 31 of the 80 pages of the expression with 10,000 elements were fresh, with it none, as with the prototype.
+- With 10⁶ elements a quarter of the page faults is left with the limit of 64 MB: a round of garbage is 12 arrays of 8 MB here, of which 8 fit into the store. In numlu, where the collector can come after every array, it is about one array in eight. With 256 MB none is left.
+- Blocks of 64 MB with the 64 bytes that `nl_alloc` adds for an array no longer fit into the limit; a loop over such arrays gains only with a higher one.
+- Four threads that do nothing but allocate blocks of 8 KB, add and release take longer with the store than without it, because glibc has a store for each thread. A thread does not wait for another one there, but takes a fresh block.
+
+### Windows
+
+2027-01-01, the same machine as above, icx 2026.1.1, one run.
+
+**2. A + B, the result released at once** (µs, in brackets the page faults)
+
+| block | fresh | kept | patient heap | {out} |
+|---|---|---|---|---|
+| 1 KB | 0.10 (0.0) | 0.10 (0.0) | 0.08 (0.0) | 0.01 |
+| 4 KB | 0.16 (0.0) | 0.11 (0.0) | 0.13 (0.0) | 0.05 |
+| 16 KB | 0.60 (0.0) | 0.49 (0.0) | 0.57 (0.0) | 0.41 |
+| 32 KB | 1.10 (0.0) | 0.90 (0.0) | 1.08 (0.0) | 0.86 |
+| 80 KB | 2.72 (0.0) | 2.48 (0.0) | 2.98 (0.0) | 2.44 |
+| 256 KB | 12.29 (0.0) | 12.31 (0.0) | 13.54 (0.0) | 12.29 |
+| 512 KB | 26.16 (0.0) | 24.88 (0.0) | 25.94 (0.0) | 24.30 |
+| 1 MB | 333.79 (257.0) | 50.09 (0.0) | 321.76 (257.0) | 49.12 |
+| 8 MB | 3203.73 (2053.0) | 1118.54 (0.0) | 3227.67 (2053.0) | 1164.13 |
+| 64 MB | 26889.35 (16417.0) | 31989.55 (16417.0) | 29299.55 (16417.0) | 13169.20 |
+
+**3. (a + b) * c - a / 2** (µs, in brackets the page faults)
+
+| memory | 1000 elements | 10000 elements | 100000 elements | 1000000 elements |
+|---|---|---|---|---|
+| fresh, garbage of 64 MB | 19.88 (8.1) | 180.32 (80.0) | 1796.38 (762.0) | 12538.43 (7860.4) |
+| fresh, garbage of 4 MB | 3.18 (1.2) | 20.48 (13.4) | 171.72 (2.1) | 12502.88 (7862.1) |
+| fresh, released at once | 1.08 (0.0) | 14.45 (0.1) | 151.19 (0.2) | 12704.53 (7860.4) |
+| kept up to 64 MB, garbage of 64 MB (numlu) | 2.70 (0.0) | 32.28 (0.0) | 402.18 (18.7) | 8445.60 (2620.5) |
+| kept up to 256 MB, garbage of 64 MB | 2.90 (0.0) | 31.89 (0.0) | 359.44 (0.0) | 5326.70 (0.0) |
+| kept up to 16 MB, garbage of 64 MB | 11.76 (4.3) | 137.90 (50.7) | 1423.38 (541.9) | 13131.48 (6549.3) |
+| kept up to 64 MB, garbage of 4 MB | 1.13 (0.0) | 13.57 (0.0) | 165.77 (0.0) | 4894.69 (0.0) |
+| kept up to 64 MB, released at once | 0.96 (0.0) | 12.69 (0.0) | 147.28 (0.0) | 5258.17 (0.0) |
+| {out} | 0.58 (0.0) | 9.34 (0.0) | 126.63 (0.0) | 3904.54 (0.0) |
+
+**4. A + B in several threads at once, the results released at once** (µs per call of a thread)
+
+| elements | memory | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| 1000 | fresh | 0.25 | 0.35 | 0.58 |
+| 1000 | kept | 0.17 | 0.49 | 1.05 |
+| 10000 | fresh | 3.45 | 3.79 | 4.38 |
+| 10000 | kept | 2.79 | 3.01 | 3.32 |
+| 1000000 | fresh | 3096.33 | 4239.69 | 5795.40 |
+| 1000000 | kept | 1101.34 | 1482.09 | 2540.89 |
+
+- The store reaches what the prototype had promised: the expression with 10,000 elements takes 32 µs in the place of 180, without a page fault. numlu itself needs 39 µs for it (`bench.md`), even less than the 50 µs expected above.
+- With 10⁶ elements a third of the page faults is left with the limit of 64 MB, and the time falls from 12.5 to 8.4 ms; with 256 MB none is left and it takes 5.3 ms. Programs with many arrays of this size gain with a higher limit.
+- With the limit of 16 MB most of the gain is lost, as with the prototype.
+- Blocks of 64 MB do not fit into the limit here either, see above; the row shows that the store gains nothing for them by default.
+- With 1000 elements (8 KB) the store helps one thread and costs several: four threads that do nothing but allocate, add and release take 1.05 µs per call in the place of 0.58. From 10,000 elements on the store is faster with every number of threads. When such small arrays become garbage, as in most scripts, fresh ones are far slower (20 µs against 2.7 for the expression in one thread), so they stay in the store; with several threads this was not measured.

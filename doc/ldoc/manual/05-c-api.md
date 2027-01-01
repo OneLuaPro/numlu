@@ -272,7 +272,8 @@ threshold like the memory of numlu's own arrays (see `numlu.gcoptions`), and
 `numlu.memstats` shows them as `foreign_bytes`. If an allocation of the
 module fails nevertheless, or a device has only a few buffers, `lowMemory(L)`
 runs a full collection, also while the script has stopped the collector, so
-that arrays nobody uses any more give their memory back. It returns 0 if Lua
+that arrays nobody uses any more give their memory back, and returns the
+memory to the system that numlu keeps for its next arrays. It returns 0 if Lua
 refuses the collection, inside a finalizer; pointers from `info` must be
 fetched again afterwards.
 

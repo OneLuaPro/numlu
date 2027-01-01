@@ -9,8 +9,8 @@
 ** test_port.c - tests of the portability layer (port-header): checked
 ** arithmetic, the 128-bit product, NL_PI, the floating-point pragma,
 ** atomics, nl_alloc with accounting, low-memory callback and test switch,
-** the once function, the thread-exit hook, entropy and the memory of the
-** process (test only). Pinning and
+** the store of released blocks (mem-keep), the once function, the
+** thread-exit hook, entropy and the memory of the process (test only). Pinning and
 ** NL_EXPORT are tested in test_port_pin.c, the #error on fast-math by
 ** the compile tests in CMakeLists.txt.
 */
@@ -432,6 +432,333 @@ static void testAllocThreads(void) {
   NL_CHECK_I64(s1.peakBuffers, >=, s0.liveBuffers + 64);
 }
 
+/* ---- The store of released blocks (mem-keep, #288) --------------------- */
+
+#define MB ((int64_t)1024 * 1024)
+
+/* Under these sanitizers numlu keeps nothing by default */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define KEEPS_NONE
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define KEEPS_NONE
+#endif
+#endif
+
+static int64_t keptBytes(void) {
+  nl_MemStats s;
+  nl_memStats(&s);
+  return s.keptBytes;
+}
+
+static int64_t keptBuffers(void) {
+  nl_MemStats s;
+  nl_memStats(&s);
+  return s.keptBuffers;
+}
+
+/* An empty store with this limit */
+static void keepReset(int64_t limit) {
+  nl_setKeepLimit(0);
+  nl_setKeepLimit(limit);
+}
+
+/* Allocates and releases a block; returns its address, only to compare */
+static uintptr_t passBy(size_t size) {
+  void *p = nl_alloc(size, NULL);
+  uintptr_t at = (uintptr_t)p;
+  NL_CHECK(p != NULL);
+  nl_free(p, size);
+  return at;
+}
+
+static void testKeepReuse(void) {
+  uintptr_t at;
+  void *p, *q, *big[3];
+  int64_t old = nl_keepLimit();
+  int i;
+#if defined(KEEPS_NONE)
+  NL_CHECK_I64(old, ==, 0);
+#else
+  NL_CHECK_I64(old, ==, 64 * MB);
+#endif
+  NL_CHECK_I64(NL_KEEP_BYTES, ==, 64 * MB);
+  keepReset(MB);
+  NL_CHECK_I64(nl_keepLimit(), ==, MB);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  NL_CHECK_I64(keptBytes(), ==, 0);
+
+  /* 80000 bytes of data and the record in front: a block for 81920 */
+  at = passBy(80064);
+  NL_CHECK_I64(keptBuffers(), ==, 1);
+  NL_CHECK_I64(keptBytes(), ==, 81920 + 64);
+  p = nl_alloc(80064, NULL);
+  NL_CHECK((uintptr_t)p == at);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  NL_CHECK_I64(keptBytes(), ==, 0);
+  q = nl_alloc(80064, NULL);      /* the block is in use */
+  NL_CHECK((uintptr_t)q != at);
+  nl_free(q, 80064);
+  nl_free(p, 80064);
+  NL_CHECK_I64(keptBuffers(), ==, 2);
+  p = nl_alloc(80064, NULL);      /* the last one released comes first */
+  NL_CHECK((uintptr_t)p == at);
+  nl_free(p, 80064);
+
+  /* other sizes of the class get it too, whole; the next class does not */
+  p = nl_alloc(81920 + 64, NULL);
+  NL_CHECK((uintptr_t)p == at);
+  if (p != NULL)
+    memset(p, 0x5A, 81920 + 64);
+  nl_free(p, 81920 + 64);
+  p = nl_alloc(77824 + 65, NULL);
+  NL_CHECK((uintptr_t)p == at);
+  nl_free(p, 77824 + 65);
+  p = nl_alloc(81920 + 65, NULL);
+  q = nl_alloc(77824 + 64, NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 2);
+  nl_free(p, 81920 + 65);
+  nl_free(q, 77824 + 64);
+  NL_CHECK_I64(keptBuffers(), ==, 4);
+
+  /* limits of what is kept: 1 KB of data, and the limit of the store */
+  keepReset(MB);
+  passBy(0);
+  passBy(1);
+  passBy(1024);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  passBy(1024 + 1);               /* 1024 bytes after the record */
+  NL_CHECK_I64(keptBytes(), ==, 1024 + 64);
+  passBy((size_t)MB + 64);
+  NL_CHECK_I64(keptBytes(), ==, 1024 + 64);
+  keepReset(MB + 64);
+  passBy((size_t)MB + 64);        /* a power of two is not rounded up */
+  NL_CHECK_I64(keptBytes(), ==, MB + 64);
+
+  /* blocks above 64 MB: exactly their size */
+  keepReset(1024 * MB);
+  at = passBy((size_t)(64 * MB) + 64);
+  passBy((size_t)(70 * MB));
+  passBy((size_t)(71 * MB));
+  NL_CHECK_I64(keptBytes(), ==, 205 * MB + 64);
+  p = nl_alloc((size_t)(70 * MB) - 64, NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 3);
+  nl_free(p, (size_t)(70 * MB) - 64);
+  p = nl_alloc((size_t)(70 * MB), NULL);
+  NL_CHECK_I64(keptBytes(), ==, 205 * MB);
+  q = nl_alloc((size_t)(64 * MB) + 64, NULL);
+  NL_CHECK((uintptr_t)q == at);
+  nl_free(p, (size_t)(70 * MB));
+  nl_free(q, (size_t)(64 * MB) + 64);
+
+  /* their common list stays whole when one is taken from the middle */
+  keepReset(1024 * MB);
+  for (i = 70; i <= 72; i++)
+    passBy((size_t)(i * MB));
+  big[1] = nl_alloc((size_t)(71 * MB), NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 2);
+  big[0] = nl_alloc((size_t)(70 * MB), NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 1);
+  big[2] = nl_alloc((size_t)(72 * MB), NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  for (i = 70; i <= 72; i++)
+    nl_free(big[i - 70], (size_t)(i * MB));
+
+  /* switched off: everything goes back, nothing is kept */
+  nl_setKeepLimit(0);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  NL_CHECK_I64(keptBytes(), ==, 0);
+  passBy(80064);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  nl_setKeepLimit(-5);
+  NL_CHECK_I64(nl_keepLimit(), ==, 0);
+  NL_CHECK(!nl_keepEmpty());
+  nl_setKeepLimit(INT64_MAX);
+  passBy(80064);
+  NL_CHECK_I64(keptBuffers(), ==, 1);
+  NL_CHECK(nl_keepEmpty());
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  NL_CHECK_I64(nl_keepLimit(), ==, INT64_MAX);
+  keepReset(old);
+}
+
+/* What goes back to the system, and when */
+static void testKeepRelease(void) {
+  static const size_t A = 65536 + 64, B = 131072 + 64, C = 262144 + 64;
+  int64_t all = (int64_t)(A + B + C), old = nl_keepLimit();
+  nl_LowMemory lm;
+  void *p;
+  int i;
+
+  /* more than the limit: the block released first goes first */
+  keepReset(all);
+  passBy(A);
+  passBy(B);
+  passBy(C);
+  NL_CHECK_I64(keptBytes(), ==, all);
+  passBy(1024 + 64);
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)(B + C) + 1024 + 64);
+  passBy(B);                      /* used again: now younger than C */
+  nl_setKeepLimit((int64_t)(B + C));
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)B + 1024 + 64);
+  nl_setKeepLimit((int64_t)B);
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)B);
+
+  /* unused while 4 times the limit was released after it */
+  keepReset(all);
+  passBy(A);
+  for (i = 0; (i + 1) * (int64_t)B <= 4 * all; i++)
+    passBy(B);
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)(A + B));
+  passBy(B);
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)B);
+  /* a block in use again and again stays */
+  for (i = 0; i < 100; i++) {
+    passBy(A);
+    passBy(B);
+  }
+  NL_CHECK_I64(keptBytes(), ==, (int64_t)(A + B));
+  /* blocks above the limit count as well */
+  for (i = 0; i < 5; i++)
+    passBy((size_t)all + 64);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+
+  /* before an allocation fails; the callback runs after that */
+  passBy(A);
+  NL_CHECK(nl_alloc((size_t)1 << 62, NULL) == NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+  lm.fn = lowMemory;
+  lm.ud = &lowCalls;
+  lowCalls = 0;
+  lowRearm = 0;
+  passBy(A);
+  lowCache = nl_alloc(1000, NULL);
+  NL_CHECK(nl_alloc((size_t)1 << 62, &lm) == NULL);
+  NL_CHECK_I64(lowCalls, ==, 1);
+  NL_CHECK_I64(keptBuffers(), ==, 0);
+#if defined(NL_TEST_HOOKS)
+  /* the test switch fails an attempt that a kept block would serve */
+  passBy(A);
+  nl_testFailAlloc(1);
+  NL_CHECK(nl_alloc(A, NULL) == NULL);
+  NL_CHECK_I64(keptBuffers(), ==, 1);
+#endif
+  p = nl_alloc(A, NULL);
+  NL_CHECK(p != NULL);
+  nl_free(p, A);
+  keepReset(old);
+}
+
+/* Random sizes, limits and orders: blocks never overlap, each has all its
+   bytes, and the counters stay exact */
+#define NRANDOM 64
+
+static void testKeepRandom(void) {
+  static const int64_t limits[] = {0, 5000, 100000, MB, 64 * MB};
+  unsigned char *p[NRANDOM];
+  size_t size[NRANDOM];
+  nl_MemStats s0, s1;
+  int64_t live = 0, old = nl_keepLimit(), limit = MB;
+  int i, k, bad = 0, reused = 0;
+  memset(p, 0, sizeof p);
+  nl_memStats(&s0);
+  keepReset(limit);
+  for (i = 0; i < 20000; i++) {
+    k = (int)(rnd() % NRANDOM);
+    if (p[k] != NULL) {
+      size_t n = nl_allocSize(size[k]), j;
+      for (j = 0; j < n; j += j < 128 || j + 130 > n ? 1 : 61)
+        bad += p[k][j] != (unsigned char)(k + 1);
+      nl_free(p[k], size[k]);
+      p[k] = NULL;
+      live -= (int64_t)n;
+    }
+    else {
+      int64_t before = keptBuffers();
+      /* all magnitudes up to 128 KB; often around a power of two */
+      size[k] = (size_t)(rnd() >> (47 + rnd() % 17));
+      if (rnd() % 4 == 0)
+        size[k] = ((size_t)1 << (rnd() % 18)) + (size_t)(rnd() % 131);
+      p[k] = nl_alloc(size[k], NULL);
+      NL_CHECK(p[k] != NULL);
+      if (p[k] == NULL)
+        break;
+      memset(p[k], k + 1, nl_allocSize(size[k]));
+      live += (int64_t)nl_allocSize(size[k]);
+      reused += keptBuffers() < before;
+    }
+    if (rnd() % 1000 == 0) {
+      limit = limits[rnd() % 5];
+      nl_setKeepLimit(limit);
+    }
+    nl_memStats(&s1);
+    bad += s1.keptBytes > limit || s1.keptBytes < 1088 * s1.keptBuffers
+      || (s1.keptBuffers == 0) != (s1.keptBytes == 0)
+      || s1.liveBytes - s0.liveBytes != live;
+  }
+  NL_CHECK_I64(bad, ==, 0);
+  NL_CHECK_I64(reused, >, 300);
+  for (k = 0; k < NRANDOM; k++)
+    nl_free(p[k], size[k]);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+  keepReset(old);
+}
+
+/* Several threads share the store; thread 0 changes the limit and empties
+   it meanwhile. Each thread finds its own numbers in its blocks. */
+static nl_AtomicI64 keepBad;
+
+static void keepMany(void *arg) {
+  static const size_t sizes[] = {1100, 9000, 70000, 200000};
+  int id = *(const int *)arg, round, i;
+  for (round = 0; round < 500; round++) {
+    int64_t *p[8];
+    for (i = 0; i < 8; i++) {
+      size_t n = sizes[(round + i) % 4] / 8;
+      p[i] = (int64_t *)nl_alloc(n * 8, NULL);
+      p[i][0] = p[i][n - 1] = id * 1000 + i;
+    }
+    for (i = 0; i < 8; i++) {
+      size_t n = sizes[(round + i) % 4] / 8;
+      if (p[i][0] != id * 1000 + i || p[i][n - 1] != id * 1000 + i)
+        nl_atomicFetchAdd(&keepBad, 1);
+      nl_free(p[i], n * 8);
+    }
+    if (id == 0 && round % 50 == 0)
+      nl_setKeepLimit(round % 100 == 0 ? MB : 300000);
+    if (id == 0 && round % 70 == 0)
+      (void)nl_keepEmpty();
+  }
+}
+
+static void testKeepThreads(void) {
+  nl_MemStats s0, s1;
+  nlt_Thread t[8];
+  int ids[8], i, started = 0;
+  int64_t old = nl_keepLimit();
+  nl_memStats(&s0);
+  keepReset(MB);
+  for (i = 0; i < 8; i++) {
+    ids[i] = i;
+    started += nlt_threadStart(&t[i], keepMany, &ids[i]);
+  }
+  for (i = 0; i < started; i++)
+    nlt_threadJoin(t[i]);
+  NL_CHECK_I64(started, ==, 8);
+  NL_CHECK_I64(nl_atomicLoad(&keepBad), ==, 0);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.liveBytes, ==, s0.liveBytes);
+  NL_CHECK_I64(s1.liveBuffers, ==, s0.liveBuffers);
+  NL_CHECK_I64(s1.keptBytes, <=, nl_keepLimit());
+  nl_setKeepLimit(0);
+  nl_memStats(&s1);
+  NL_CHECK_I64(s1.keptBytes, ==, 0);
+  NL_CHECK_I64(s1.keptBuffers, ==, 0);
+  nl_setKeepLimit(old);
+}
+
 /* ---- Once function ---------------------------------------------------- */
 
 #define ONCE_THREADS 16
@@ -624,6 +951,10 @@ int main(void) {
   NL_RUN(testAlloc);
   NL_RUN(testFailSwitch);
   NL_RUN(testAllocThreads);
+  NL_RUN(testKeepReuse);
+  NL_RUN(testKeepRelease);
+  NL_RUN(testKeepRandom);
+  NL_RUN(testKeepThreads);
   NL_RUN(testOnce);
   NL_RUN(testThreadHook);
   NL_RUN(testEntropy);

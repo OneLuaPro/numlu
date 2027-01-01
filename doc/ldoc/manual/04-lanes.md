@@ -133,7 +133,10 @@ script has nothing to do for it.
 
 - **A new lane starts with the default settings**: `numlu.printoptions` and
   `numlu.gcoptions` belong to each Lua state, so set them again in the lane
-  if it needs other values.
+  if it needs other values. `numlu.config` is different: its settings apply
+  to the whole process. The memory of released arrays that numlu keeps for
+  the next ones (`keep_bytes`) serves all lanes together; with several lanes
+  that use large temporary arrays at the same time, a higher limit pays.
 - **A Linda call restarts a stopped collector.** lanes stops the collector
   during every Linda operation and restarts it afterwards. A lane that calls
   `collectgarbage("stop")` for a time-critical loop has to stop it again

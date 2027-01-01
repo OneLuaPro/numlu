@@ -122,6 +122,26 @@ describe("numlu in lanes", function()
                   numlu.gcoptions())
    end)
 
+   it("has one numlu.config and one store for all lanes (mem-keep, #288)",
+      function()
+         local old = numlu.config{keep_bytes = 0}
+         finally(function() numlu.config(old) end)
+         numlu.config{keep_bytes = 1000000}
+         local gen = lanes.gen("*", {required = {"numlu"}}, laneFunction([[
+            return function()
+               local nl = require "numlu"
+               nl.ones(10000):free()
+               return nl.config{keep_bytes = 2000000}.keep_bytes,
+                  nl.memstats().kept_buffers
+            end]]))
+         assert.same({n = 3, true, 1000000, 1}, table.pack(gen():join()))
+         assert.same({keep_bytes = 2000000}, numlu.config())
+         -- the block of the lane serves the main state
+         local A <close> = numlu.zeros(10000)
+         assert.equals(0, numlu.memstats().kept_buffers)
+         assert.equals(0, A:count())
+      end)
+
    it("gives a new lane the default printoptions (api-print, #265)",
       function()
          local old = numlu.printoptions{precision = 1, linewidth = 7}

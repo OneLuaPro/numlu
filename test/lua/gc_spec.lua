@@ -5,8 +5,9 @@
 
 -- gc_spec.lua - memory: A:free(), <close>, numlu's own byte accounting
 -- with the threshold GC, numlu.gcoptions and numlu.memstats (task
--- bind-gc; design section 6, API catalog sections 2 and 3, #54, #55,
--- #138, #192, #200, #212, #253). The emergency collection and the paths
+-- bind-gc), the store of released blocks and numlu.config (mem-keep;
+-- design section 6, API catalog sections 2 and 3, #54, #55,
+-- #138, #192, #200, #212, #253, #288). The emergency collection and the paths
 -- of "not enough memory" need the test switch of nl_alloc and are in
 -- process/hooks_spec.lua; the end of a lane in process/lanes_spec.lua.
 -- Every test restores the settings, the collector and its mode.
@@ -159,8 +160,9 @@ describe("numlu.memstats (#54, #108, #239)", function()
          assert.is_true(v >= 0, k)
       end
       table.sort(names)
-      assert.equals("foreign_buffers foreign_bytes gc_trigger live_buffers "
-                       .. "live_bytes peak_buffers peak_bytes since_gc",
+      assert.equals("foreign_buffers foreign_bytes gc_trigger kept_buffers "
+                       .. "kept_bytes live_buffers live_bytes peak_buffers "
+                       .. "peak_bytes since_gc",
                     table.concat(names, " "))
       assert.is_true(m.peak_bytes >= m.live_bytes)
       assert.is_true(m.peak_buffers >= m.live_buffers)
@@ -192,6 +194,108 @@ describe("numlu.memstats (#54, #108, #239)", function()
             function() return numlu.memstats{reset = 1} end)
       argError("options table expected, got boolean",
                function() return numlu.memstats(true) end)
+   end)
+end)
+
+describe("numlu.config and the kept blocks (#287, #288)", function()
+   -- the sanitizer builds start with 0 (see nlport.c)
+   local sanitize = os.getenv("NUMLU_TEST_SANITIZE") or ""
+   local default = (sanitize:find("address") or sanitize:find("thread"))
+      and 0 or 64 * MB
+   local old
+
+   -- the process keeps nothing yet, and up to 1 MB from here on
+   before_each(function()
+      old = numlu.config{keep_bytes = 0}
+      numlu.config{keep_bytes = MB}
+   end)
+   after_each(function()
+      numlu.config{keep_bytes = 0}
+      numlu.config(old)
+   end)
+
+   local function kept()
+      local m = numlu.memstats()
+      return m.kept_bytes, m.kept_buffers
+   end
+
+   it("returns the settings before the call", function()
+      assert.same({keep_bytes = default}, old)
+      assert.same({keep_bytes = MB}, numlu.config())
+      assert.same({keep_bytes = MB}, numlu.config({}))
+      assert.same({keep_bytes = MB}, numlu.config{keep_bytes = 2000.0})
+      assert.equals("integer", math.type(numlu.config().keep_bytes))
+      assert.same({keep_bytes = 2000},
+                  numlu.config{keep_bytes = math.maxinteger})
+      assert.same({keep_bytes = math.maxinteger}, numlu.config(nil))
+   end)
+
+   it("checks its options", function()
+      usage("numlu.config: option 'keep_bytes' must be >= 0, got -1",
+            function() return numlu.config{keep_bytes = -1} end)
+      usage("numlu.config: option 'keep_bytes' must be an integer, got 0.5",
+            function() return numlu.config{keep_bytes = 0.5} end)
+      usage("numlu.config: unknown option 'keep' (allowed: keep_bytes)",
+            function() return numlu.config{keep = 1} end)
+      argError("options table expected, got number",
+               function() return numlu.config(0) end)
+      assert.same({keep_bytes = MB}, numlu.config())
+   end)
+
+   it("a released array leaves its memory to the next one", function()
+      local live = numlu.memstats().live_bytes
+      numlu.ones(10000):free()
+      -- 80000 bytes, rounded up to a sixteenth of 64 KB, and the record
+      assert.same({81920 + 64, 1}, {kept()})
+      assert.equals(live, numlu.memstats().live_bytes)
+      local A <close> = numlu.zeros(100, 100)
+      assert.same({0, 0}, {kept()})
+      assert.equals(live + block(80000), numlu.memstats().live_bytes)
+      assert.equals(0.0, A:sum())           -- cleared
+      numlu.zeros(100):free()               -- small ones are not kept
+      assert.same({0, 0}, {kept()})
+   end)
+
+   it("so does one that the collector takes", function()
+      collectgarbage()
+      numlu.config{keep_bytes = 0}
+      numlu.config{keep_bytes = MB}
+      for _ = 1, 5 do
+         numlu.ones(1000)
+      end
+      collectgarbage()
+      assert.equals(5, (select(2, kept())))
+   end)
+
+   it("0 gives everything back and keeps nothing", function()
+      numlu.ones(10000):free()
+      assert.equals(1, (select(2, kept())))
+      numlu.config{keep_bytes = 0}
+      assert.same({0, 0}, {kept()})
+      numlu.ones(10000):free()
+      assert.same({0, 0}, {kept()})
+   end)
+
+   it("stays below the limit", function()
+      for n = 1000, 30000, 1000 do
+         numlu.ones(n):free()
+         assert.is_true(kept() <= MB)
+      end
+      assert.is_true(kept() > MB // 2)
+      numlu.ones(200000):free()             -- larger than the limit
+      assert.is_true(kept() <= MB)
+   end)
+
+   it("results do not depend on what was in the memory", function()
+      local x <close> = numlu.seq(1, 5000)
+      local want <close> = (x * 2 + 1):cumsum()
+      for _ = 1, 50 do
+         numlu.full({5000}, numlu.nan):free()
+         local got <close> = (x * 2 + 1):cumsum()
+         assert.is_true(numlu.equal(want, got))
+         local z <close> = numlu.zeros(5000)
+         assert.equals(0, z:count())
+      end
    end)
 end)
 

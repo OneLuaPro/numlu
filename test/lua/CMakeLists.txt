@@ -37,6 +37,9 @@ set(NUMLU_BUSTED_TIMEOUT 120)
 if("thread" IN_LIST NUMLU_SANITIZE)
   set(NUMLU_BUSTED_TIMEOUT 600)
 endif()
+# The specs that depend on the sanitizers (gc_spec.lua, lanes_long_spec.lua)
+# get their list with commas, because ENVIRONMENT is a list
+list(JOIN NUMLU_SANITIZE "," NUMLU_SANITIZE_COMMAS)
 function(numlu_busted_test name spec cmod lmod)
   add_test(NAME ${name}
     COMMAND ${NUMLU_BUSTED_COMMAND} --output=plainTerminal --no-recursive
@@ -46,6 +49,7 @@ function(numlu_busted_test name spec cmod lmod)
   set(env "NUMLU_TEST_CMOD=${cmod}" "NUMLU_TEST_LMOD=${lmod}"
     "NUMLU_TEST_VERSION=numlu ${PROJECT_VERSION}"
     "NUMLU_TEST_BACKEND=MKL ${NUMLU_MKL_MAJOR_UPDATE}"
+    "NUMLU_TEST_SANITIZE=${NUMLU_SANITIZE_COMMAS}"
     ${NUMLU_LUA_TEST_ENV})
   set_tests_properties(${name} PROPERTIES LABELS lua
     TIMEOUT ${NUMLU_BUSTED_TIMEOUT} SKIP_RETURN_CODE 77
@@ -197,15 +201,11 @@ if(NOT "thread" IN_LIST NUMLU_SANITIZE)
   # the test copy, whose numlu.__testprocess reads the memory of the
   # process; label "long" (ctest -LE long leaves it out). Under ASan the
   # spec only prints the memory of the process and leaves out the test
-  # that leaks on purpose, so it gets the list of sanitizers, with commas,
-  # because ENVIRONMENT is a list.
+  # that leaks on purpose.
   numlu_busted_test(test_busted_lanes_long "${proc}/lanes_long_spec.lua"
     "$<TARGET_FILE_DIR:test_numlu_hooks>" ${lmod})
-  list(JOIN NUMLU_SANITIZE "," sanitizers)
   set_tests_properties(test_busted_lanes_long PROPERTIES LABELS "lua;long"
     TIMEOUT 900)
-  set_property(TEST test_busted_lanes_long APPEND PROPERTY ENVIRONMENT
-    "NUMLU_TEST_SANITIZE=${sanitizers}")
 endif()
 
 # luacheck over the Lua files of the repository (G29, design #164,

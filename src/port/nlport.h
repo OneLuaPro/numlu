@@ -208,8 +208,26 @@ static inline void nl_umul128(uint64_t a, uint64_t b, uint64_t *hi,
 ** mkl_malloc or free. Every block is aligned to NL_ALIGN bytes and its
 ** size is rounded up to a multiple of NL_ALIGN (as C11 requires for
 ** aligned_alloc); size 0 gives a valid block of NL_ALIGN bytes. The
-** process-wide counters (numlu.memstats) count the rounded bytes. */
+** process-wide counters (numlu.memstats) count the rounded bytes.
+**
+** nl_free keeps released blocks for the next nl_alloc of their size, in
+** one store for all threads of the process (#287, #288): fresh memory from
+** the system costs a page fault for every 4 KB. Blocks for less than 1 KB
+** of data are not kept. So that a block also serves sizes near its own, one
+** of up to 64 MB is up to 1/16 larger than asked for; the live counters do
+** not show this. A kept block goes back to the system
+** - when the store holds more than the limit: the one released longest ago
+**   goes first, whatever its size;
+** - when 4 times the limit has been released after it and nobody has asked
+**   for it;
+** - when an allocation fails: all of them, before the low-memory callback
+**   and again after it. */
 #define NL_ALIGN 64
+
+/* The limit of the store in bytes at the start of the process
+   (numlu.config{keep_bytes = ...}); 0 under AddressSanitizer and
+   ThreadSanitizer, so that they still find the use of a released block */
+#define NL_KEEP_BYTES ((int64_t)64 * 1024 * 1024)
 
 /* The "low memory" callback: the binding sets fn to a function that runs
    an emergency collection of its Lua state ud. nl_alloc calls it once, in
@@ -225,25 +243,41 @@ typedef struct nl_LowMemory {
    (no block can be that large) */
 size_t nl_allocSize(size_t size);
 
-/* A block of at least size bytes, aligned to NL_ALIGN, or NULL. On
-   failure it calls lowMemory->fn once (if lowMemory and fn are not NULL)
-   and tries again; a size that nl_allocSize refuses fails at once. The
-   caller owns the block and frees it with nl_free(p, size). */
+/* A block of at least size bytes, aligned to NL_ALIGN, or NULL; its
+   content is undefined. On failure it calls lowMemory->fn once (if
+   lowMemory and fn are not NULL) and tries again; a size that
+   nl_allocSize refuses fails at once. The caller owns the block and frees
+   it with nl_free(p, size). */
 void *nl_alloc(size_t size, const nl_LowMemory *lowMemory);
 
 /* Frees a block from nl_alloc; size is the size passed to nl_alloc.
    Takes over p; NULL does nothing. */
 void nl_free(void *p, size_t size);
 
+/* The limit of the store of released blocks in bytes. nl_setKeepLimit
+   gives back at once what is above the new limit; 0 (also for a negative
+   limit) switches the store off. Both for the whole process, from any
+   thread. */
+int64_t nl_keepLimit(void);
+void nl_setKeepLimit(int64_t limit);
+
+/* Gives all kept blocks back to the system; the limit stays. Returns 1 if
+   there were any. nl_alloc does this before it fails; a caller needs it
+   only when an allocation outside nl_alloc has failed. */
+int nl_keepEmpty(void);
+
 /* Counters of the blocks from nl_alloc in the whole process (all lanes
    and states): live bytes and blocks now, and their highest values since
    the start or the last nl_memResetPeaks. Foreign buffers are not
-   counted here. */
+   counted here. The kept blocks are no longer live; keptBytes is their
+   true size. */
 typedef struct nl_MemStats {
   int64_t liveBytes;
   int64_t liveBuffers;
   int64_t peakBytes;
   int64_t peakBuffers;
+  int64_t keptBytes;
+  int64_t keptBuffers;
 } nl_MemStats;
 
 void nl_memStats(nl_MemStats *stats);
@@ -253,8 +287,9 @@ void nl_memResetPeaks(void);
 
 #if defined(NL_TEST_HOOKS)
 /* Test-only switch, compiled only with NUMLU_BUILD_TESTS (design #199):
-   the n-th allocation attempt from now on, counted over all threads,
-   fails once (n = 1: the next one); n = 0 switches it off. The retry
+   the n-th allocation attempt from now on, counted over all threads and
+   also if a kept block would serve it, fails once (n = 1: the next one);
+   n = 0 switches it off. The retry
    after the low-memory callback is an attempt of its own, so a callback
    that calls nl_testFailAlloc(1) makes the whole nl_alloc fail. */
 void nl_testFailAlloc(int64_t n);

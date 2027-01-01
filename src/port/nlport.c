@@ -6,7 +6,8 @@
 */
 
 /*
-** nlport.c - the portability layer: allocation, once function,
+** nlport.c - the portability layer: allocation with the store of
+** released blocks, once function,
 ** thread-exit hook, entropy and, in a build with tests, the memory of
 ** the process (see nlport.h). Pinning is in nlpin.c, the one file that
 ** needs _GNU_SOURCE on Linux.
@@ -61,14 +62,18 @@ static int failThisAttempt(void) {
 #endif
 
 static void *rawAlloc(size_t bytes) {
-#if defined(NL_TEST_HOOKS)
-  if (failThisAttempt())
-    return NULL;
-#endif
 #if defined(_WIN32)
   return _aligned_malloc(bytes, NL_ALIGN);
 #else
   return aligned_alloc(NL_ALIGN, bytes);
+#endif
+}
+
+static void rawFree(void *p) {
+#if defined(_WIN32)
+  _aligned_free(p);
+#else
+  free(p);
 #endif
 }
 
@@ -87,15 +92,266 @@ size_t nl_allocSize(size_t size) {
   return (size + (NL_ALIGN - 1)) & ~(size_t)(NL_ALIGN - 1);
 }
 
+/* ---- The store of released blocks (design section 6, #288) -------------- */
+
+/* A released block that waits for the next nl_alloc; this record lies in
+   the block itself */
+typedef struct Kept {
+  struct Kept *next, *prev;       /* the blocks of its class, the last
+                                     released one first */
+  struct Kept *newer, *older;     /* all blocks by their time of release */
+  size_t bytes;                   /* its size, keepSize of every size it
+                                     serves */
+  int64_t since;                  /* keepClock at its release */
+} Kept;
+_Static_assert(sizeof(Kept) <= NL_ALIGN,
+               "the record of a kept block must fit in the smallest block");
+
+/* Sixteen classes per power of two, counted without the NL_ALIGN bytes in
+   front of the data of an array (nlbuffer.c), so that an array of 2^k
+   bytes is not rounded up. Blocks above 2^CLASS_MAX + NL_ALIGN bytes have
+   their exact size and share the last list, which is searched. Blocks below
+   2^CLASS_MIN + NL_ALIGN bytes are never kept: the heap of the system
+   serves them as fast, and lanes that make many small arrays would wait
+   for each other at the lock (measured, #288). */
+#define CLASS_BITS 4
+#define CLASS_MIN 10              /* 1 KB */
+#define CLASS_MAX 26              /* 64 MB */
+#define NCLASSES (((CLASS_MAX - CLASS_MIN + 1) << CLASS_BITS) + 1)
+#define NO_CLASS (-1)
+
+/* A kept block goes back to the system once KEEP_UNUSED times the limit
+   has been released after it (nlport.h) */
+#define KEEP_UNUSED 4
+
+/* Under AddressSanitizer and ThreadSanitizer nothing is kept by default:
+   they find the use of a released block only if it goes back to them */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define KEEP_DEFAULT 0
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define KEEP_DEFAULT 0
+#endif
+#endif
+#if !defined(KEEP_DEFAULT)
+#define KEEP_DEFAULT NL_KEEP_BYTES
+#endif
+
+/* Everything here is read and written only under the lock, except
+   keepLimit, which is also read without it. With the limit 0 the store is
+   empty. */
+static Kept *keptClass[NCLASSES];
+static Kept *newestKept, *oldestKept;
+static int64_t keptBytes, keptBuffers;
+static int64_t keepClock;         /* the bytes released so far; 2^63 are
+                                     never reached */
+static nl_AtomicI64 keepLimit = KEEP_DEFAULT;
+
+/* For a block below this size a thread does not wait for another one that
+   is in the store; it goes to the system instead (with four lanes that made
+   arrays of 8 KB, waiting took longer than fresh memory, #288) */
+#define KEEP_WAIT ((size_t)64 * 1024)
+
+#if defined(_WIN32)
+static SRWLOCK keepMutex = SRWLOCK_INIT;
+static void keepLock(void) { AcquireSRWLockExclusive(&keepMutex); }
+static int keepTryLock(void) {
+  return TryAcquireSRWLockExclusive(&keepMutex) != 0;
+}
+static void keepUnlock(void) { ReleaseSRWLockExclusive(&keepMutex); }
+#else
+static pthread_mutex_t keepMutex = PTHREAD_MUTEX_INITIALIZER;
+static void keepLock(void) { pthread_mutex_lock(&keepMutex); }
+static int keepTryLock(void) {
+  return pthread_mutex_trylock(&keepMutex) == 0;
+}
+static void keepUnlock(void) { pthread_mutex_unlock(&keepMutex); }
+#endif
+
+/* The lock for a block of this size: 1, or 0 if it is not worth waiting */
+static int keepLockFor(size_t bytes) {
+  if (bytes < KEEP_WAIT)
+    return keepTryLock();
+  keepLock();
+  return 1;
+}
+
+/* The size of the block that serves a request of bytes = nl_allocSize(size),
+   and its class or NO_CLASS. It depends on bytes alone, never on the limit,
+   because nl_free computes the size of a block again from the size it is
+   given. */
+static size_t keepSize(size_t bytes, int *class) {
+  size_t data = bytes - NL_ALIGN, unit;
+  int e = CLASS_MIN;
+  if (data < (size_t)1 << CLASS_MIN) {
+    *class = NO_CLASS;
+    return bytes;
+  }
+  if (data > (size_t)1 << CLASS_MAX) {
+    *class = NCLASSES - 1;
+    return bytes;
+  }
+  while (data >> (e + 1) != 0)    /* 2^e <= data < 2^(e + 1) */
+    e++;
+  unit = (size_t)1 << (e - CLASS_BITS);
+  data = (data + unit - 1) & ~(unit - 1);
+  /* data == 2^(e + 1) after rounding up gives the first class of e + 1 */
+  *class = ((e - CLASS_MIN) << CLASS_BITS) + (int)(data / unit)
+    - (1 << CLASS_BITS);
+  return data + NL_ALIGN;
+}
+
+/* Takes a block out of the store; under the lock */
+static void unlinkKept(Kept *k, int class) {
+  if (k->prev != NULL)
+    k->prev->next = k->next;
+  else
+    keptClass[class] = k->next;
+  if (k->next != NULL)
+    k->next->prev = k->prev;
+  if (k->newer != NULL)
+    k->newer->older = k->older;
+  else
+    newestKept = k->older;
+  if (k->older != NULL)
+    k->older->newer = k->newer;
+  else
+    oldestKept = k->newer;
+  keptBytes -= (int64_t)k->bytes;
+  keptBuffers--;
+}
+
+/* Takes out the oldest blocks while the store holds more than limit bytes
+   or the oldest one has not been used for a long time; under the lock.
+   Returns them as a list through next, for freeList after the lock. */
+static Kept *trimKept(int64_t limit) {
+  int64_t unused = limit > INT64_MAX / KEEP_UNUSED ? INT64_MAX
+    : limit * KEEP_UNUSED;
+  Kept *list = NULL, *k;
+  while ((k = oldestKept) != NULL
+         && (keptBytes > limit || keepClock - k->since > unused)) {
+    int class;
+    (void)keepSize(k->bytes, &class);
+    unlinkKept(k, class);
+    k->next = list;
+    list = k;
+  }
+  return list;
+}
+
+static void freeList(Kept *k) {
+  while (k != NULL) {
+    Kept *next = k->next;
+    rawFree(k);
+    k = next;
+  }
+}
+
+/* A kept block of this size, or NULL */
+static void *takeKept(size_t bytes, int class) {
+  Kept *k;
+  if (class == NO_CLASS || nl_atomicLoad(&keepLimit) == 0
+      || !keepLockFor(bytes))
+    return NULL;
+  k = keptClass[class];
+  while (k != NULL && k->bytes != bytes)  /* only in the last list */
+    k = k->next;
+  if (k != NULL)
+    unlinkKept(k, class);
+  keepUnlock();
+  return k;
+}
+
+/* Keeps a released block or gives it back to the system */
+static void putKept(void *p, size_t bytes, int class) {
+  int64_t size = (int64_t)bytes, limit;
+  Kept *k = (Kept *)p, *list;
+  if (class == NO_CLASS || nl_atomicLoad(&keepLimit) == 0
+      || !keepLockFor(bytes)) {
+    rawFree(p);
+    return;
+  }
+  limit = nl_atomicLoad(&keepLimit);
+  keepClock += size;
+  if (size <= limit) {
+    k->bytes = bytes;
+    k->since = keepClock;
+    k->prev = NULL;
+    k->next = keptClass[class];
+    if (k->next != NULL)
+      k->next->prev = k;
+    keptClass[class] = k;
+    k->newer = NULL;
+    k->older = newestKept;
+    if (k->older != NULL)
+      k->older->newer = k;
+    else
+      oldestKept = k;
+    newestKept = k;
+    keptBytes += size;
+    keptBuffers++;
+    p = NULL;
+  }
+  list = trimKept(limit);
+  keepUnlock();
+  if (p != NULL)
+    rawFree(p);
+  freeList(list);
+}
+
+int64_t nl_keepLimit(void) {
+  return nl_atomicLoad(&keepLimit);
+}
+
+void nl_setKeepLimit(int64_t limit) {
+  Kept *list;
+  if (limit < 0)
+    limit = 0;
+  keepLock();
+  nl_atomicStore(&keepLimit, limit);
+  list = trimKept(limit);
+  keepUnlock();
+  freeList(list);
+}
+
+int nl_keepEmpty(void) {
+  Kept *list;
+  int empty;
+  keepLock();
+  list = trimKept(0);
+  keepUnlock();
+  empty = list == NULL;
+  freeList(list);
+  return !empty;
+}
+
+/* One attempt of nl_alloc: a kept block, a new one, and a new one again
+   after the kept blocks have gone back to the system */
+static void *attempt(size_t bytes, int class) {
+  void *p;
+#if defined(NL_TEST_HOOKS)
+  if (failThisAttempt())
+    return NULL;
+#endif
+  p = takeKept(bytes, class);
+  if (p == NULL)
+    p = rawAlloc(bytes);
+  if (p == NULL && nl_keepEmpty())
+    p = rawAlloc(bytes);
+  return p;
+}
+
 void *nl_alloc(size_t size, const nl_LowMemory *lowMemory) {
-  size_t bytes = nl_allocSize(size);
+  size_t bytes = nl_allocSize(size), block;
+  int class;
   void *p;
   if (bytes == 0)
     return NULL;
-  p = rawAlloc(bytes);
+  block = keepSize(bytes, &class);
+  p = attempt(block, class);
   if (p == NULL && lowMemory != NULL && lowMemory->fn != NULL) {
     lowMemory->fn(lowMemory->ud);
-    p = rawAlloc(bytes);
+    p = attempt(block, class);
   }
   if (p != NULL) {
     /* bytes <= PTRDIFF_MAX, see NL_ALLOC_MAX */
@@ -108,14 +364,13 @@ void *nl_alloc(size_t size, const nl_LowMemory *lowMemory) {
 }
 
 void nl_free(void *p, size_t size) {
+  size_t bytes = nl_allocSize(size), block;
+  int class;
   if (p == NULL)
     return;
-#if defined(_WIN32)
-  _aligned_free(p);
-#else
-  free(p);
-#endif
-  nl_atomicFetchAdd(&liveBytes, -(int64_t)nl_allocSize(size));
+  block = keepSize(bytes, &class);
+  putKept(p, block, class);
+  nl_atomicFetchAdd(&liveBytes, -(int64_t)bytes);
   nl_atomicFetchAdd(&liveBuffers, -1);
 }
 
@@ -124,6 +379,10 @@ void nl_memStats(nl_MemStats *stats) {
   stats->liveBuffers = nl_atomicLoad(&liveBuffers);
   stats->peakBytes = nl_atomicLoad(&peakBytes);
   stats->peakBuffers = nl_atomicLoad(&peakBuffers);
+  keepLock();
+  stats->keptBytes = keptBytes;
+  stats->keptBuffers = keptBuffers;
+  keepUnlock();
 }
 
 void nl_memResetPeaks(void) {

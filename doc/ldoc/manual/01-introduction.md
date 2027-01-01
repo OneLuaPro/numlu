@@ -197,6 +197,16 @@ a finalizer may find an array it holds already released; see
 @{04-lanes.md|numlu and lanes} for both and for arrays shared between
 lanes.
 
+The memory of released arrays stays with numlu for the next arrays of about
+the same size, up to 64 MB in the whole process, because memory that comes
+fresh from the system is slow, above all on Windows. So a program may show
+up to 64 MB more than its arrays need; `numlu.memstats().kept_bytes` tells
+how much it is. `numlu.config{keep_bytes = 0}` gives it back and keeps
+nothing from then on. An array of 64 MB or more is not kept by default: a
+loop over such arrays becomes faster with a higher limit, for example
+`numlu.config{keep_bytes = 2^29}` for 512 MB, or without new arrays at all,
+with `{out = A}`.
+
 ## Errors
 
 Wrong usage raises an error with a message that names the function, the

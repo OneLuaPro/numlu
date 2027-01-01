@@ -7,9 +7,9 @@
 
 /*
 ** lnlcall.c - the frame of a binding function, the threshold GC, the
-** low-memory callback, the charge of received arrays, numlu.gcoptions
-** and numlu.memstats (tasks bind-gc, bind-lanes and capi-foreign; see
-** lnlcall.h)
+** low-memory callback, the charge of received arrays, numlu.config,
+** numlu.gcoptions and numlu.memstats (tasks bind-gc, bind-lanes,
+** capi-foreign and mem-keep; see lnlcall.h)
 */
 
 /***
@@ -95,7 +95,9 @@ static int collect(lua_State *L, lnl_GcState *gs) {
 
 int lnl_callCollect(lua_State *L) {
   lnl_GcState *gs = gcState(L);
-  return gs != NULL ? collect(L, gs) : lua_gc(L, LUA_GCCOLLECT) == 0;
+  int ran = gs != NULL ? collect(L, gs) : lua_gc(L, LUA_GCCOLLECT) == 0;
+  (void)nl_keepEmpty();         /* the caller's allocator gets the memory */
+  return ran;
 }
 
 /* The low-memory callback of nl_alloc (design section 6): the emergency
@@ -181,7 +183,7 @@ void lnl_callDrop(lnl_Call *call) {
   call->held = NULL;
 }
 
-/* ---- gcoptions, memstats ------------------------------------------------ */
+/* ---- config, gcoptions, memstats ---------------------------------------- */
 
 /***
 Memory.
@@ -212,15 +214,55 @@ static const lnl_Option gcOpts[] = {
   {NULL, 0, NULL}
 };
 
-/* An integer option >= 0, or the old value */
-static int64_t bytesOption(lua_State *L, const lnl_OptValue *v,
-                           const char *name, int64_t old) {
+/* An integer option >= 0 of the function fname, or the old value */
+static int64_t bytesOption(lua_State *L, const char *fname,
+                           const lnl_OptValue *v, const char *name,
+                           int64_t old) {
   if (v->type == 0)
     return old;
   if (v->i < 0)
-    lnl_error(L, "numlu.gcoptions", "option '%s' must be >= 0, got %I",
-              name, (LUAI_UACINT)v->i);
+    lnl_error(L, fname, "option '%s' must be >= 0, got %I", name,
+              (LUAI_UACINT)v->i);
   return (int64_t)v->i;
+}
+
+static const lnl_Option configOpts[] = {
+  {"keep_bytes", LNL_OPT_INTEGER, NULL},
+  {NULL, 0, NULL}
+};
+
+/***
+Sets or queries what applies to the whole process, all lanes included.
+numlu keeps the memory of released arrays for the next arrays of about the
+same size instead of giving it back to the system: memory that comes fresh
+from the system has to be mapped and cleared page by page, which on Windows
+takes longer than adding two arrays. `keep_bytes` is the most it keeps. It
+gives kept memory back when the limit is exceeded (what was released first
+goes first), when nobody has used it while numlu released 4 times the
+limit, and before an allocation fails. `numlu.config{keep_bytes = 0}` gives
+everything back at once and keeps nothing from then on. An array needs 64
+bytes more than its data and is rounded up by at most 1/16, so an array of
+64 MB or more is not kept by default; a loop over such arrays gains from a
+higher limit, or from `{out = A}`. `numlu.memstats()` shows what is kept.
+NumPy: – (keeps only small blocks) · Fortran: –
+@function config
+@tparam[opt] table opts `keep_bytes` (an integer ≥ 0, default 64 MB
+= 67108864); without the table it only queries
+@treturn table the settings before the call: `{keep_bytes}`
+@raise an `error()` for an unknown option and a negative value
+@usage local old = numlu.config{keep_bytes = 512 * 2^20}
+-- ... a loop over arrays of 100 MB
+numlu.config(old)
+*/
+static int l_config(lua_State *L) {
+  static const char fname[] = "numlu.config";
+  int64_t old = nl_keepLimit();
+  lnl_OptValue v[1];
+  if (lnl_checkOptions(L, 1, fname, configOpts, v) > 0)
+    nl_setKeepLimit(bytesOption(L, fname, &v[0], "keep_bytes", old));
+  lua_createtable(L, 0, 1);
+  setInteger(L, "keep_bytes", old);
+  return 1;
 }
 
 /***
@@ -252,20 +294,20 @@ that is not finite
 numlu.gcoptions(old)
 */
 static int l_gcoptions(lua_State *L) {
+  static const char fname[] = "numlu.gcoptions";
   lnl_GcState *gs = needState(L), old = *gs;
   lnl_OptValue v[3];
   int64_t threshold, cap;
   double factor = gs->factor;
-  if (lnl_checkOptions(L, 1, "numlu.gcoptions", gcOpts, v) > 0) {
-    threshold = bytesOption(L, &v[0], "threshold", gs->threshold);
+  if (lnl_checkOptions(L, 1, fname, gcOpts, v) > 0) {
+    threshold = bytesOption(L, fname, &v[0], "threshold", gs->threshold);
     if (v[1].type != 0) {
       factor = (double)v[1].n;
       if (!(isfinite(factor) && factor >= 0.0))
-        return lnl_error(L, "numlu.gcoptions", "option 'factor' must be "
-                         "finite and >= 0, got %s",
-                         lnl_pushNumber(L, factor));
+        return lnl_error(L, fname, "option 'factor' must be finite and "
+                         ">= 0, got %s", lnl_pushNumber(L, factor));
     }
-    cap = bytesOption(L, &v[2], "cap", gs->cap);
+    cap = bytesOption(L, fname, &v[2], "cap", gs->cap);
     gs->threshold = threshold;
     gs->factor = factor;
     gs->cap = cap;
@@ -287,7 +329,9 @@ of every array with a record of 64 bytes, rounded up to 64 bytes, the
 work memory of a running function and the handles with which other modules
 hold arrays), `foreign_*` the memory of other modules that arrays use
 without a copy (C API). Both are 0 once every array and every handle is
-gone, which is what a leak test checks. `since_gc` and
+gone, which is what a leak test checks. `kept_*` is memory of released
+arrays that numlu keeps for the next ones, also of the whole process
+(`numlu.config`). `since_gc` and
 `gc_trigger` belong to the calling Lua state: the bytes counted since
 numlu's last full collection, and the amount above which the next
 function of numlu collects (`numlu.gcoptions`). With `{reset = true}` the
@@ -297,8 +341,8 @@ NumPy: – (`tracemalloc` counts NumPy's memory) · Fortran: –
 @function memstats
 @tparam[opt] table opts `{reset = true}` resets the peak values
 @treturn table the fields `live_bytes`, `live_buffers`, `peak_bytes`,
-`peak_buffers`, `foreign_bytes`, `foreign_buffers`, `since_gc` and
-`gc_trigger`, all integers
+`peak_buffers`, `kept_bytes`, `kept_buffers`, `foreign_bytes`,
+`foreign_buffers`, `since_gc` and `gc_trigger`, all integers
 @usage local before = numlu.memstats().live_bytes
 do local A <close> = numlu.zeros(1000) end
 assert(numlu.memstats().live_bytes == before)
@@ -311,11 +355,13 @@ static int l_memstats(lua_State *L) {
   lnl_checkOptions(L, 1, "numlu.memstats", memOpts, v);
   nl_memStats(&m);
   nl_bufferForeignStats(&f);
-  lua_createtable(L, 0, 8);
+  lua_createtable(L, 0, 10);
   setInteger(L, "live_bytes", m.liveBytes);
   setInteger(L, "live_buffers", m.liveBuffers);
   setInteger(L, "peak_bytes", m.peakBytes);
   setInteger(L, "peak_buffers", m.peakBuffers);
+  setInteger(L, "kept_bytes", m.keptBytes);
+  setInteger(L, "kept_buffers", m.keptBuffers);
   setInteger(L, "foreign_bytes", f.liveBytes);
   setInteger(L, "foreign_buffers", f.liveBuffers);
   setInteger(L, "since_gc", gs->since);
@@ -399,6 +445,7 @@ static int l_testfailalloc(lua_State *L) {
 #endif
 
 const luaL_Reg lnl_callFuncs[] = {
+  {"config", l_config},
   {"gcoptions", l_gcoptions},
   {"memstats", l_memstats},
 #if defined(LNL_TEST_HOOKS)

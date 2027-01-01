@@ -8,10 +8,10 @@
 /*
 ** lnlcall.h - the frame of a binding function: numlu's own byte
 ** accounting with the threshold GC, the low-memory callback, the operands
-** of the core call; numlu.gcoptions and numlu.memstats (task bind-gc;
-** design section 6, #54, #55, #101, #107, #138, #164, #192, #196, #199,
-** #200, #201, #202, #203, #205, #212, #253, #254, #267; G31, G48, G49,
-** G52, G83, G84)
+** of the core call; numlu.config, numlu.gcoptions and numlu.memstats
+** (tasks bind-gc and mem-keep; design section 6, #54, #55, #101, #107,
+** #138, #164, #192, #196, #199, #200, #201, #202, #203, #205, #212, #253,
+** #254, #267, #288; G31, G48, G49, G52, G83, G84)
 **
 ** Every binding function that creates an array or holds operands runs in
 ** an lnl_Call on its C stack, in this order (design section 6, rules (1)
@@ -129,7 +129,8 @@ void lnl_callArguments(lua_State *L);
 
 /* The emergency collection of the state outside a call: a full
    collection, also while the collector is stopped, which resets the
-   counter as the threshold GC does. Returns 1, or 0 if Lua refused it
+   counter as the threshold GC does; then the kept blocks go back to the
+   system (nl_keepEmpty). Returns 1, or 0 if Lua refused it
    (inside a finalizer). Never raises (entry lowMemory of the C API,
    #108). */
 int lnl_callCollect(lua_State *L);
@@ -155,7 +156,7 @@ void lnl_callHold(lnl_Call *call, int n, const int *args,
    held. Never raises. */
 void lnl_callDrop(lnl_Call *call);
 
-/* The functions gcoptions and memstats (and, in the test copy of the
+/* The functions config, gcoptions and memstats (and, in the test copy of the
    module built with LNL_TEST_HOOKS, __testfailalloc, __testinternal,
    __testprocess, __testrefs and __testuse), ended by {NULL, NULL};
    luaopen_numlu puts them into the core table */

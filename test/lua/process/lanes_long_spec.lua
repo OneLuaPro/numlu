@@ -96,9 +96,13 @@ local function gen(code, ...)
    return lanes.gen("*", {required = {"numlu"}}, laneFunction(code, ...))
 end
 
+-- Gives the kept blocks back to the system too (numlu.config, #288), which
+-- the private memory of the process would show
 local function collect()
    collectgarbage()
    collectgarbage()
+   local old = numlu.config{keep_bytes = 0}
+   numlu.config(old)
 end
 
 local function counters()

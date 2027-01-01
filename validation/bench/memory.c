@@ -6,12 +6,12 @@
 */
 
 /*
-** memory.c - what fresh memory costs (task mem-reuse; design section 6,
-** #212, #286, #287). No test: it measures how long blocks from nl_alloc take
-** to get, to write for the first time and to release, counts the page
-** faults of the process, and compares them with blocks that are kept for the
-** next array. memory.md holds the results. numlu itself keeps no blocks;
-** the store of kept blocks below is a prototype of this program.
+** memory.c - what fresh memory costs (tasks mem-reuse and mem-keep; design
+** section 6, #212, #286, #287, #288). No test: it measures how long blocks
+** from nl_alloc take to get, to write for the first time and to release
+** when nl_free keeps none (nl_setKeepLimit(0)), counts the page faults of
+** the process, and compares them with the blocks that nl_free keeps for the
+** next array. memory.md holds the results.
 **
 ** Usage: bench_memory        (run target bench-memory)
 ** Takes about half a minute and 300 MB of memory. Prints four Markdown
@@ -103,94 +103,25 @@ static void *failIfNull(void *p) {
   return p;
 }
 
-/* fresh: nl_alloc and nl_free, what numlu does today */
-static void *freshGet(size_t size) {
+/* fresh and kept: nl_alloc and nl_free. Which of them it is, the limit of
+   the store tells (keepReset); two sources, so that the tables can name
+   them. */
+static void *numluGet(size_t size) {
   return failIfNull(nl_alloc(size, NULL));
 }
 
-static const Source FRESH = {freshGet, nl_free};
+static const Source FRESH = {numluGet, nl_free};
+static const Source KEPT = {numluGet, nl_free};
 
-/* kept: released blocks wait in lists for the next request of their size
-   class, up to keepLimit bytes in all; what does not fit goes back through
-   nl_free. Eight classes per power of two, so a block is at most an eighth
-   larger than asked for. One lock for all threads. The prototype never
-   gives back a block that nobody asks for again; numlu would have to. */
-typedef struct Kept {
-  struct Kept *next;
-} Kept;
-
-static Kept *keepList[64 * 8];
-static size_t keepBytes, keepLimit;
-#if defined(_WIN32)
-static SRWLOCK keepMutex = SRWLOCK_INIT;
-#define keepLock() AcquireSRWLockExclusive(&keepMutex)
-#define keepUnlock() ReleaseSRWLockExclusive(&keepMutex)
-#else
-static pthread_mutex_t keepMutex = PTHREAD_MUTEX_INITIALIZER;
-#define keepLock() pthread_mutex_lock(&keepMutex)
-#define keepUnlock() pthread_mutex_unlock(&keepMutex)
-#endif
-
-/* The class of a size; *bytes is the size of all its blocks */
-static int sizeClass(size_t size, size_t *bytes) {
-  size_t b = nl_allocSize(size), unit;
-  int e = 6;                    /* 2^e <= b < 2^(e + 1); b >= 64 */
-  while (b >> (e + 1) != 0)
-    e++;
-  unit = (size_t)1 << (e - 3);
-  b = (b + unit - 1) / unit * unit;
-  *bytes = b;
-  if (b >> (e + 1) != 0) {      /* rounded up to the next power of two */
-    e++;
-    unit *= 2;
-  }
-  return e * 8 + (int)(b / unit - 8);
+/* Empties the store and sets its limit, 0 for fresh blocks */
+static void keepReset(int64_t limit) {
+  nl_setKeepLimit(0);
+  nl_setKeepLimit(limit);
 }
 
-static void *keptGet(size_t size) {
-  size_t bytes;
-  int c = sizeClass(size, &bytes);
-  Kept *k;
-  keepLock();
-  k = keepList[c];
-  if (k != NULL) {
-    keepList[c] = k->next;
-    keepBytes -= bytes;
-  }
-  keepUnlock();
-  return k != NULL ? (void *)k : freshGet(bytes);
-}
-
-static void keptPut(void *p, size_t size) {
-  size_t bytes;
-  int c = sizeClass(size, &bytes), keep;
-  keepLock();
-  keep = keepBytes + bytes <= keepLimit;
-  if (keep) {
-    Kept *k = (Kept *)p;
-    k->next = keepList[c];
-    keepList[c] = k;
-    keepBytes += bytes;
-  }
-  keepUnlock();
-  if (!keep)
-    nl_free(p, bytes);
-}
-
-static const Source KEPT = {keptGet, keptPut};
-
-/* Empties the store and sets its limit */
-static void keepReset(size_t limit) {
-  int c;
-  for (c = 0; c < COUNT(keepList); c++)
-    while (keepList[c] != NULL) {
-      Kept *k = keepList[c];
-      size_t unit = (size_t)1 << (c / 8 - 3);
-      keepList[c] = k->next;
-      nl_free(k, (size_t)(c % 8 + 8) * unit);
-    }
-  keepBytes = 0;
-  keepLimit = limit;
+/* The limit that gives a source its blocks */
+static int64_t limitOf(const Source *source) {
+  return source == &KEPT ? NL_KEEP_BYTES : 0;
 }
 
 /* patient heap (Windows only): a heap of its own whose two thresholds for
@@ -359,7 +290,7 @@ static void tableSteps(const size_t *sizes, int nsizes) {
       for (k = 0; k < count; k++) {
         double *p;
         t[0] = now();
-        p = (double *)freshGet(size);
+        p = (double *)numluGet(size);
         t[1] = now();
         fill(n, 1.5, p);
         t[2] = now();
@@ -428,12 +359,12 @@ static void tableSum(const Source *const *sources, const char *const *names,
       Cost cost;
       sum.source = sources[k];
       sum.out = NULL;
-      keepReset(64 * MB);
+      keepReset(limitOf(sources[k]));
       cost = measure(runSum, &sum, 1);
       printf("| %.2f (%.1f) ", cost.time * 1e6, cost.faults);
     }
     sum.source = NULL;
-    sum.out = (double *)freshGet(sizes[s]);
+    sum.out = (double *)numluGet(sizes[s]);
     printf("| %.2f |\n", measure(runSum, &sum, 1).time * 1e6);
     nl_free(sum.out, sizes[s]);
     fflush(stdout);
@@ -497,15 +428,20 @@ static void tableExpr(const size_t *elements, int ncols) {
   static const struct {
     const char *name;
     const Source *source;
-    size_t wait, limit;
+    size_t wait;
+    int64_t limit;
   } ROWS[] = {
-    {"fresh, garbage of 64 MB (numlu today)", &FRESH, 64 * MB, 0},
+    {"fresh, garbage of 64 MB", &FRESH, 64 * MB, 0},
     {"fresh, garbage of 4 MB", &FRESH, 4 * MB, 0},
     {"fresh, released at once", &FRESH, 0, 0},
-    {"all kept, garbage of 64 MB", &KEPT, 64 * MB, 256 * MB},
-    {"kept up to 16 MB, garbage of 64 MB", &KEPT, 64 * MB, 16 * MB},
-    {"all kept, garbage of 4 MB", &KEPT, 4 * MB, 256 * MB},
-    {"all kept, released at once", &KEPT, 0, 256 * MB},
+    {"kept up to 64 MB, garbage of 64 MB (numlu)", &KEPT, 64 * MB,
+     NL_KEEP_BYTES},
+    {"kept up to 256 MB, garbage of 64 MB", &KEPT, 64 * MB,
+     4 * NL_KEEP_BYTES},
+    {"kept up to 16 MB, garbage of 64 MB", &KEPT, 64 * MB,
+     NL_KEEP_BYTES / 4},
+    {"kept up to 64 MB, garbage of 4 MB", &KEPT, 4 * MB, NL_KEEP_BYTES},
+    {"kept up to 64 MB, released at once", &KEPT, 0, NL_KEEP_BYTES},
     {"{out}", NULL, 0, 0},
   };
   int r, k;
@@ -531,8 +467,8 @@ static void tableExpr(const size_t *elements, int ncols) {
       e.n = n;
       e.wait = ROWS[r].wait;
       if (e.source == NULL) {
-        e.out[0] = (double *)freshGet(size);
-        e.out[1] = (double *)freshGet(size);
+        e.out[0] = (double *)numluGet(size);
+        e.out[1] = (double *)numluGet(size);
       }
       cycle = e.wait / (4 * (size + 128)) + 1; /* calls until collect */
       e.garbage = (void **)failIfNull(malloc(4 * cycle * sizeof(void *)));
@@ -618,7 +554,7 @@ static void tableThreads(const size_t *elements, int nsizes) {
         t.sum.source = SOURCES[k];
         t.sum.n = elements[s];
         t.nthreads = THREADS[i];
-        keepReset(64 * MB);
+        keepReset(limitOf(SOURCES[k]));
         printf("| %.2f ", measure(runTeam, &t, 1).time * 1e6);
         fflush(stdout);
       }
@@ -635,7 +571,7 @@ int main(void) {
     8 * MB, 64 * MB
   };
   static const size_t ELEMENTS[] = {1000, 10000, 100000, 1000000};
-  static const size_t THREAD_ELEMENTS[] = {10000, 1000000};
+  static const size_t THREAD_ELEMENTS[] = {1000, 10000, 1000000};
   const Source *sources[3] = {&FRESH, &KEPT, NULL};
   const char *names[3] = {"fresh", "kept", "patient heap"};
   int nsources = 2;
@@ -652,9 +588,10 @@ int main(void) {
     printf("RtlCreateHeap failed: no column \"patient heap\"\n");
 #endif
   printf("Page size: %zu bytes\n", pageSize());
-  a = (double *)freshGet(n * sizeof(double));
-  b = (double *)freshGet(n * sizeof(double));
-  c = (double *)freshGet(n * sizeof(double));
+  keepReset(0);
+  a = (double *)numluGet(n * sizeof(double));
+  b = (double *)numluGet(n * sizeof(double));
+  c = (double *)numluGet(n * sizeof(double));
   for (i = 0; i < n; i++) {
     a[i] = (double)(i % 1000) * 0.001;
     b[i] = (double)(i % 777) * 0.002;

@@ -20,7 +20,7 @@ python validation/bench/bench.py numlu.txt
 
 - The data are the same: the fractional parts of the multiples of the golden ratio, computed by the same formula on both sides, all matrices in column order. `bench.py` compares a number from every result with that of numlu and stops if one differs by more than rounding.
 - Every time is that of one call, the best of five rounds; a round repeats the call for 50 ms, so the resolution of the clock does not matter.
-- Results are released with `free()` after each call, so the next one can get memory that was used before (on Windows that seems not to hold for large arrays, see below). The rows "temporaries" leave that to the garbage collector, as most scripts do.
+- Results are released with `free()` after each call, so the next one can get memory that was used before (on Windows with large arrays only since `mem-keep`, see below). The rows "temporaries" leave that to the garbage collector, as most scripts do.
 - Both libraries use one thread. The rows with lanes give the time until the last lane has read all elements; Python uses threads there, which share its global lock.
 - Compare the times of one table only. On the virtual machine of the test stand they change by up to 40 % from run to run, so a ratio between 0.7 and 1.4 says nothing.
 
@@ -75,62 +75,74 @@ python validation/bench/bench.py numlu.txt
 
 ## Windows
 
-2027-01-01, Intel64 Family 6 Model 158 Stepping 10, icx, MKL 2026.1, Lua 5.5. There is no Python on this machine, so the table has numlu's times only; they are not compared with those above. The median is that of the five rounds, divided by the best one. All 42 numbers from the results are those of Linux.
+2027-01-01, Intel64 Family 6 Model 158 Stepping 10, icx, MKL 2026.1, Lua 5.5, numlu with kept blocks (task `mem-keep`, design #288). There is no Python on this machine, so the table has numlu's times only; they are not compared with those above. The median is that of the five rounds, divided by the best one. All 42 numbers from the results are those of Linux.
 
 | operation | elements | time | ns/element | median |
 |---|---|---|---|---|
-| read A[k] | 100000 | 12.333 ms | 123.326 | 1.02 |
-| read A(i, j) | 100000 | 14.283 ms | 142.831 | 1.02 |
-| write A[k] = v | 100000 | 11.031 ms | 110.306 | 1.02 |
-| read A[k] in one lane | 100000 | 11.075 ms | 110.749 | 1.02 |
-| read A[k] in each of two lanes | 100000 | 11.343 ms | 113.432 | 1.11 |
-| a + b, 10 elements | 10 | 1.680 µs | 167.999 | 1.04 |
-| A + B | 1000000 | 3.396 ms | 3.396 | 1.04 |
-| temporaries: (a + b) * c - a / 2, 10000 elements | 10000 | 227.349 µs | 22.735 | 1.07 |
-| the same with {out = r}, 10000 elements | 10000 | 25.734 µs | 2.573 | 1.09 |
-| temporaries: (A + B) * C - A / 2 | 1000000 | 13.810 ms | 13.810 | 1.11 |
-| temporaries: the same beside 200000 Lua tables | 1000000 | 19.140 ms | 19.140 | 1.06 |
-| the same with {out = R} | 1000000 | 4.322 ms | 4.322 | 1.02 |
-| exp(A) | 1000000 | 2.465 ms | 2.465 | 1.07 |
-| std(A) | 1000000 | 885.891 µs | 0.886 | 1.11 |
-| x:pack(x:gt(0.5)) | 1000000 | 2.912 ms | 2.912 | 1.05 |
-| sort(x) | 1000000 | 35.840 ms | 35.840 | 1.01 |
-| sort(k), int16 | 1000000 | 30.353 ms | 30.353 | 1.03 |
-| slice A(":", j) | 1 | 0.820 µs | 819.775 | 1.04 |
-| sum of each A(":", j) in a loop | 1000000 | 1.673 ms | 1.673 | 1.02 |
-| copy of every second element | 500000 | 1.759 ms | 3.519 | 1.05 |
-| block assigned to a block | 250000 | 115.847 µs | 0.463 | 1.03 |
-| sum(A), 1000 x 100 | 100000 | 30.451 µs | 0.305 | 1.01 |
-| sum(A, 1), 1000 x 100 | 100000 | 23.994 µs | 0.240 | 1.01 |
-| sum(A, 2), 1000 x 100 | 100000 | 22.025 µs | 0.220 | 1.04 |
-| sum(A), 1000 x 1000 | 1000000 | 398.134 µs | 0.398 | 1.05 |
-| sum(A, 1), 1000 x 1000 | 1000000 | 366.101 µs | 0.366 | 1.05 |
-| sum(A, 2), 1000 x 1000 | 1000000 | 402.588 µs | 0.403 | 1.03 |
-| sum(A), 1000 x 2500 | 2500000 | 1.878 ms | 0.751 | 1.01 |
-| sum(A, 1), 1000 x 2500 | 2500000 | 1.583 ms | 0.633 | 1.01 |
-| sum(A, 2), 1000 x 2500 | 2500000 | 2.794 ms | 1.118 | 1.01 |
-| sum(A), 1000 x 10000 | 10000000 | 9.010 ms | 0.901 | 1.01 |
-| sum(A, 1), 1000 x 10000 | 10000000 | 8.289 ms | 0.829 | 1.02 |
-| sum(A, 2), 1000 x 10000 | 10000000 | 18.463 ms | 1.846 | 1.07 |
-| sum(A), 128 x 78125 | 10000000 | 9.134 ms | 0.913 | 1.01 |
-| sum(A, 1), 128 x 78125 | 10000000 | 7.028 ms | 0.703 | 1.01 |
-| sum(A, 2), 128 x 78125 | 10000000 | 6.786 ms | 0.679 | 1.03 |
-| sum(A), 256 x 39062 | 9999872 | 9.102 ms | 0.910 | 1.02 |
-| sum(A, 1), 256 x 39062 | 9999872 | 8.008 ms | 0.801 | 1.03 |
-| sum(A, 2), 256 x 39062 | 9999872 | 13.455 ms | 1.346 | 1.01 |
-| sum(A), 10000 x 1000 | 10000000 | 9.095 ms | 0.909 | 1.00 |
-| sum(A, 1), 10000 x 1000 | 10000000 | 8.442 ms | 0.844 | 1.02 |
-| sum(A, 2), 10000 x 1000 | 10000000 | 8.290 ms | 0.829 | 1.01 |
+| read A[k] | 100000 | 11.684 ms | 116.836 | 1.00 |
+| read A(i, j) | 100000 | 14.789 ms | 147.893 | 1.01 |
+| write A[k] = v | 100000 | 10.863 ms | 108.633 | 1.06 |
+| read A[k] in one lane | 100000 | 10.560 ms | 105.596 | 1.01 |
+| read A[k] in each of two lanes | 100000 | 10.466 ms | 104.656 | 1.05 |
+| a + b, 10 elements | 10 | 1.548 µs | 154.783 | 1.04 |
+| A + B | 1000000 | 1.095 ms | 1.095 | 1.05 |
+| temporaries: (a + b) * c - a / 2, 10000 elements | 10000 | 38.658 µs | 3.866 | 1.00 |
+| the same with {out = r}, 10000 elements | 10000 | 23.785 µs | 2.378 | 1.03 |
+| temporaries: (A + B) * C - A / 2 | 1000000 | 6.214 ms | 6.214 | 1.06 |
+| temporaries: the same beside 200000 Lua tables | 1000000 | 10.057 ms | 10.057 | 1.35 |
+| the same with {out = R} | 1000000 | 4.381 ms | 4.381 | 1.01 |
+| exp(A) | 1000000 | 1.220 ms | 1.220 | 1.03 |
+| std(A) | 1000000 | 852.863 µs | 0.853 | 1.02 |
+| x:pack(x:gt(0.5)) | 1000000 | 1.598 ms | 1.598 | 1.07 |
+| sort(x) | 1000000 | 32.113 ms | 32.113 | 1.02 |
+| sort(k), int16 | 1000000 | 29.103 ms | 29.103 | 1.01 |
+| slice A(":", j) | 1 | 0.783 µs | 783.152 | 1.01 |
+| sum of each A(":", j) in a loop | 1000000 | 1.543 ms | 1.543 | 1.05 |
+| copy of every second element | 500000 | 712.852 µs | 1.426 | 1.04 |
+| block assigned to a block | 250000 | 117.422 µs | 0.470 | 1.20 |
+| sum(A), 1000 x 100 | 100000 | 30.828 µs | 0.308 | 1.01 |
+| sum(A, 1), 1000 x 100 | 100000 | 24.341 µs | 0.243 | 1.05 |
+| sum(A, 2), 1000 x 100 | 100000 | 21.985 µs | 0.220 | 1.09 |
+| sum(A), 1000 x 1000 | 1000000 | 473.935 µs | 0.474 | 1.09 |
+| sum(A, 1), 1000 x 1000 | 1000000 | 381.455 µs | 0.381 | 1.21 |
+| sum(A, 2), 1000 x 1000 | 1000000 | 457.393 µs | 0.457 | 1.05 |
+| sum(A), 1000 x 2500 | 2500000 | 1.877 ms | 0.751 | 1.01 |
+| sum(A, 1), 1000 x 2500 | 2500000 | 1.575 ms | 0.630 | 1.05 |
+| sum(A, 2), 1000 x 2500 | 2500000 | 2.718 ms | 1.087 | 1.02 |
+| sum(A), 1000 x 10000 | 10000000 | 9.339 ms | 0.934 | 1.00 |
+| sum(A, 1), 1000 x 10000 | 10000000 | 8.307 ms | 0.831 | 1.03 |
+| sum(A, 2), 1000 x 10000 | 10000000 | 18.052 ms | 1.805 | 1.11 |
+| sum(A), 128 x 78125 | 10000000 | 9.024 ms | 0.902 | 1.01 |
+| sum(A, 1), 128 x 78125 | 10000000 | 7.275 ms | 0.728 | 1.02 |
+| sum(A, 2), 128 x 78125 | 10000000 | 7.221 ms | 0.722 | 1.00 |
+| sum(A), 256 x 39062 | 9999872 | 9.077 ms | 0.908 | 1.01 |
+| sum(A, 1), 256 x 39062 | 9999872 | 8.411 ms | 0.841 | 1.02 |
+| sum(A, 2), 256 x 39062 | 9999872 | 14.144 ms | 1.414 | 1.02 |
+| sum(A), 10000 x 1000 | 10000000 | 9.207 ms | 0.921 | 1.01 |
+| sum(A, 1), 10000 x 1000 | 10000000 | 8.509 ms | 0.851 | 1.01 |
+| sum(A, 2), 10000 x 1000 | 10000000 | 8.856 ms | 0.886 | 1.01 |
 
 ## What the times say
 
-**Single elements.** One `A[k]` costs 60 to 80 ns on the test stand, about two thirds of NumPy's time, and 110 to 140 ns on the Windows machine. On both, two lanes read the same array at nearly the speed of one: the access takes no reference to the buffer (design #164), so the lanes do not wait for each other.
+**Single elements.** One `A[k]` costs 60 to 80 ns on the test stand, about two thirds of NumPy's time, and 105 to 150 ns on the Windows machine. On both, two lanes read the same array at nearly the speed of one: the access takes no reference to the buffer (design #164), so the lanes do not wait for each other.
 
 **Whole arrays.** On the test stand, with 10⁶ elements numlu is as fast as NumPy or faster, except for sorting. A call costs about 1 µs, twice as much as in NumPy, which counts only for arrays of a few hundred elements or fewer.
 
 **Short-lived arrays.** The expression `(a + b) * c - a / 2` with 10,000 elements takes twice NumPy's time, with `{out = r}` it takes a third of that. NumPy gives the memory of a temporary array back at once and uses it again while it is still in the cache. In numlu it waits for the next garbage collection, which comes after 64 MB, so nearly every result goes to memory that is no longer in the cache. Measured once with other settings of `numlu.gcoptions` and a small Lua heap: 8.3 ns per element with the default threshold of 64 MB, 4.1 ns with 4 MB. A lower threshold costs more collections, which are expensive beside many Lua values (the row with 200,000 tables), so the default is a compromise (design #212).
 
-On Windows the difference is far larger: 227 µs with temporary arrays and 26 µs with `{out = r}`, nine times as long. With 10⁶ elements `A + B` alone takes 3.4 ms, although its result is released with `free()`, while four such operations with `{out = R}` take 4.3 ms. This fits memory that goes back to the system when it is released and has to be mapped and cleared again page by page for the next array. That is a conclusion from these times; what fresh memory costs by itself, and what keeping released blocks for the next array would gain, was measured by `bench-memory` (`memory.md`): with kept blocks the expression would take about 50 µs.
+On Windows the difference was far larger before numlu kept released blocks: 227 µs with temporary arrays and 26 µs with `{out = r}`, nine times as long. The cause is memory that goes back to the system when it is released and has to be mapped and cleared again page by page for the next array (`bench-memory`, `memory.md`, design #287). Since the task `mem-keep` numlu keeps released blocks up to 64 MB (design #288). The rows that changed by more than a quarter, on the same machine and day; all others changed by less than 20 %:
+
+| operation | before | with kept blocks | factor |
+|---|---|---|---|
+| A + B, 10⁶ elements | 3.40 ms | 1.10 ms | 3.1 |
+| temporaries: (a + b) * c - a / 2, 10000 elements | 227 µs | 38.7 µs | 5.9 |
+| temporaries: (A + B) * C - A / 2, 10⁶ elements | 13.8 ms | 6.2 ms | 2.2 |
+| temporaries: the same beside 200000 Lua tables | 19.1 ms | 10.1 ms | 1.9 |
+| exp(A), 10⁶ elements | 2.47 ms | 1.22 ms | 2.0 |
+| x:pack(x:gt(0.5)), 10⁶ elements | 2.91 ms | 1.60 ms | 1.8 |
+| copy of every second element, 500000 elements | 1.76 ms | 0.71 ms | 2.5 |
+
+The expression with temporary arrays now takes 1.6 times as long as with `{out = r}` with 10,000 elements and 1.4 times with 10⁶. On the test stand kept blocks change little, because glibc keeps them as well: the expression with 10,000 elements still takes about 50 µs, with 10⁶ elements 8.6 to 11.8 ms in the place of 11.9 (six runs in turn with both versions on the same day). The table of the test stand above is from before `mem-keep`.
 
 **Sorting.** NumPy's default sort is not stable and uses AVX-512 instructions here, and it has a radix sort for int16. numlu's merge sort is stable and takes 5 to 9 times as long (design #283). A counting or radix sort for the dtypes of 8 and 16 bits remains a possible gain.
 

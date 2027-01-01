@@ -451,6 +451,15 @@ describe("lowMemory", function()
       collectgarbage("restart")
    end)
 
+   it("gives the kept blocks back to the system (#288)", function()
+      local before = numlu.config{keep_bytes = 1 << 20}
+      numlu.ones(10000):free()
+      assert.is_true(numlu.memstats().kept_buffers >= 1)
+      assert.equals(1, own.lowmem())
+      assert.equals(0, numlu.memstats().kept_buffers)
+      assert.same({keep_bytes = 1 << 20}, numlu.config(before))
+   end)
+
    it("keeps a module below its own limit", function()
       numlu.gcoptions{threshold = 1 << 40, cap = 1 << 40}
       collectgarbage("stop")
