@@ -279,8 +279,12 @@ extern const nl_IterRunFn nl_kernZero[NL_NDTYPES];
 #define NL_RED_MAXLOC 11
 #define NL_NREDUCE  12
 
-/* The most sequences of one call */
-#define NL_RED_STRIP 128
+/* The most sequences of one call. A pairwise sum has up to 64 KB of partial
+   sums for them, which should fit into the second cache beside the rows. */
+#define NL_RED_STRIP 1024
+
+/* Up to so many sequences its partial sums fit into the first cache */
+#define NL_RED_NEAR 128
 
 /* Reduces m sequences of n elements each (n >= 1, 1 <= m <=
    NL_RED_STRIP): element i of sequence j is at p + i * sn + j * sm, and

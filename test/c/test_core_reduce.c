@@ -742,6 +742,52 @@ static void testLengths(void) {
         }
 }
 
+/* More sequences than one strip holds, along an axis that is read row by
+   row. Arrays of more than 1 MB are reduced in strips of up to 1024
+   sequences, smaller ones in strips of 128, and both in narrower ones where
+   the accumulators of a long axis need the room: the halves of the largest
+   array do not fit beside 1000 sequences. Its reference takes long, so
+   only one sum and the variance go over it, and in one layout. */
+static void testStrips(void) {
+  static const struct {
+    int dtype;
+    int64_t m, n;                 /* n along the axis that is reduced */
+  } arrays[] = {
+    {NL_FLOAT64, 1023, 130}, {NL_FLOAT64, 1024, 257},
+    {NL_FLOAT64, 1025, 129}, {NL_FLOAT64, 2049, 72},
+    {NL_FLOAT64, 20001, 7}, {NL_FLOAT64, 129, 1100},
+    {NL_COMPLEX128, 1025, 65}, {NL_COMPLEX128, 1000, 4200},
+    {NL_INT64, 1027, 130}, {NL_BOOL, 3001, 353}, {NL_INT8, 2050, 513},
+    {NL_FLOAT32, 1031, 260}, {NL_COMPLEX64, 1100, 130},
+    {NL_FLOAT64, 127, 1000}, {NL_FLOAT64, 128, 300}, {NL_FLOAT64, 129, 300},
+    {NL_FLOAT64, 259, 300}, {NL_COMPLEX128, 130, 65},
+    {NL_COMPLEX128, 17, 3800}, {NL_INT16, 300, 70}
+  };
+  size_t i;
+  int fn, plain;
+  for (i = 0; i < sizeof arrays / sizeof arrays[0]; i++)
+    for (plain = 0; plain < 2; plain++) {
+      const int t = arrays[i].dtype;
+      int64_t shape[2];
+      const int large = arrays[i].n > 4000;
+      Made a;
+      if (large && !plain)
+        continue;
+      shape[0] = arrays[i].m;
+      shape[1] = arrays[i].n;
+      if (!make(&a, t, 2, shape, plain))
+        abort();
+      for (fn = 0; fn < NL_NREDUCE; fn++)
+        if (nl_kernReduce[fn][t].run != NULL
+            && (!large || fn == NL_RED_SUM || fn == NL_RED_VAR)) {
+          if (fn == 0 || whatFor(fn) != whatFor(fn - 1))
+            fillRandom(a.a, whatFor(fn));
+          checkAxis(&a, fn, 1, nl_kernReduce[fn][t].result, 0, plain);
+        }
+      drop(&a);
+    }
+}
+
 static void testLong(void) {
   static const int64_t shapes[2][2] = {{100003, 1}, {20011, 2}};
   int t, k, fn;
@@ -1746,6 +1792,7 @@ int main(void) {
   NL_RUN(testTable);
   NL_RUN(testRandom);
   NL_RUN(testLengths);
+  NL_RUN(testStrips);
   NL_RUN(testLong);
   NL_RUN(testDecided);
   NL_RUN(testPlaces);

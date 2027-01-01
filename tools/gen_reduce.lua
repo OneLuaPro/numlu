@@ -206,6 +206,42 @@ local function selectLanes(name, e, d, op, load, src, add)
    add("    }")
 end
 
+-- The sums of the lanes of a pairwise sum, added in pairs; ref(k) is the C
+-- expression of lane k
+local function addLanes(pw, ind, target, ref, add)
+   local names, half = {}, pw.lanes // 2
+   for k = 0, pw.lanes - 1 do
+      names[k + 1] = ref(k)
+   end
+   add("%s%s = %s", ind, target,
+       pw.join[1]:format(table.unpack(names, 1, half)))
+   add("%s%s%s;", ind, (" "):rep(4),
+       pw.join[2]:format(table.unpack(names, half + 1)))
+end
+
+-- The end of a function: the pairwise sums of at most most sequences, row
+-- by row; the means are the last argument c of Set and Add. The sums of a
+-- lane stand right behind those of the one before, so that few sequences
+-- need few lines of the cache.
+local function pairwiseRows(name, pw, T, most, c, add)
+   local L = pw.lanes
+   add("  {")
+   add("    %s b[%d * %s];", T, L, most)
+   add("    int64_t j;")
+   add("    for (i = 0; i < %d; i++)", L)
+   add("      %sSet(b + i * m, m, p + i * sn, sm%s);", name, c)
+   add("    for (; i < whole; i++)")
+   add("      %sAdd(b + i %% %d * m, m, p + i * sn, sm%s);", name, L, c)
+   add("    for (j = 0; j < m; j++)")
+   addLanes(pw, "      ", "r[j]", function(k)
+      return k == 0 and "b[j]" or k == 1 and "b[m + j]"
+         or ("b[%d * m + j]"):format(k)
+   end, add)
+   add("    for (; i < n; i++)")
+   add("      %sAdd(r, m, p + i * sn, sm%s);", name, c)
+   add("  }")
+end
+
 -- One kernel: name, e (the declaration), d (the dtype of the elements), f
 -- (its form) and rep (the representation it computes in)
 local function reduceKernel(name, e, d, f, rep, api, out)
@@ -287,17 +323,37 @@ local function reduceKernel(name, e, d, f, rep, api, out)
       add("")
    end
 
+   -- the means as the last argument of Set and Add: those of the m
+   -- sequences, or the one of a single sequence for each of its lanes
+   local ofAll, ofOne = "", ""
+   if C then
+      ofAll, ofOne = ", c", ", of"
+   end
+   if pw then
+      -- never inlined: a compiler that guards the stack touches every page
+      -- of the large buffer in each call, and the sum of a short sequence
+      -- would pay for it
+      local head = first:gsub("void", "NL_NOINLINE void", 1) .. "Wide("
+      local ind = (" "):rep(#head)
+      add("/* kernels.lua:%d: %s %s, more than NL_RED_NEAR sequences */",
+          e.line, e.name, d.name)
+      add("%sint64_t n, int64_t m, %s *r,", head, T)
+      add("%sconst char *p, int64_t sn,", ind)
+      add("%sint64_t sm%s) {", ind, C and ", const " .. C .. " *c" or "")
+      add("  const int64_t whole = n - n %% %d;", pw.lanes)
+      add("  int64_t i;")
+      pairwiseRows(name, pw, T, "NL_RED_STRIP", ofAll, add)
+      add("}")
+      add("")
+   end
+
    add("/* kernels.lua:%d: %s %s */", e.line, e.name, d.name)
    add("%s(int first, int64_t n, int64_t m, void *acc,", first)
    add("%sconst char *p, int64_t sn, int64_t sm,", (" "):rep(#first + 1))
    add("%sconst void *mean) {", (" "):rep(#first + 1))
    add("  %s *r = (%s *)acc;", T, T)
-   -- the means as the last argument of Set and Add: those of the m
-   -- sequences, or the one of a single sequence for each of its lanes
-   local ofAll, ofOne = "", ""
    if C then
       add("  const %s *c = (const %s *)mean;", C, C)
-      ofAll, ofOne = ", c", ", of"
    end
    if not pw then
       local lanes = e.select and d.kind == "float"
@@ -325,20 +381,8 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    end
 
    local L = pw.lanes
-   -- the lanes added in pairs; ref(k) is lane k
-   local function join(ind, target, ref)
-      local names = {}
-      for k = 0, L - 1 do
-         names[k + 1] = ref(k)
-      end
-      local half = L // 2
-      add("%s%s = %s", ind, target,
-          pw.join[1]:format(table.unpack(names, 1, half)))
-      add("%s%s%s;", ind, (" "):rep(4),
-          pw.join[2]:format(table.unpack(names, half + 1)))
-   end
    add("  const int64_t whole = n - n %% %d;", L)
-   add("  int64_t i, j;")
+   add("  int64_t i;")
    add("  (void)first;                                  /* always 1 */")
    if not C then
       add("  (void)mean;")
@@ -359,23 +403,19 @@ local function reduceKernel(name, e, d, f, rep, api, out)
    add("    %sSet(b, %d, p, sn%s);", name, L, ofOne)
    add("    for (i = %d; i < whole; i += %d)", L, L)
    add("      %sAdd(b, %d, p + i * sn, sn%s);", name, L, ofOne)
-   join("    ", "a", function(k) return ("b[%d]"):format(k) end)
+   addLanes(pw, "    ", "a", function(k) return ("b[%d]"):format(k) end, add)
    add("    for (i = whole; i < n; i++) {")
    load("      ", "*(" .. src .. ")(p + i * sn)", "0")
    add("      a = %s;", op)
    add("    }")
    add("    r[0] = a;")
-   add("  } else {")
-   add("    %s b[%d][NL_RED_STRIP];", T, L)
-   add("    for (i = 0; i < %d; i++)", L)
-   add("      %sSet(b[i], m, p + i * sn, sm%s);", name, ofAll)
-   add("    for (; i < whole; i++)")
-   add("      %sAdd(b[i %% %d], m, p + i * sn, sm%s);", name, L, ofAll)
-   add("    for (j = 0; j < m; j++)")
-   join("      ", "r[j]", function(k) return ("b[%d][j]"):format(k) end)
-   add("    for (; i < n; i++)")
-   add("      %sAdd(r, m, p + i * sn, sm%s);", name, ofAll)
+   add("    return;")
    add("  }")
+   add("  if (m > NL_RED_NEAR) {")
+   add("    %sWide(n, m, r, p, sn, sm%s);", name, ofAll)
+   add("    return;")
+   add("  }")
+   pairwiseRows(name, pw, T, "NL_RED_NEAR", ofAll, add)
    add("}")
    add("")
 end

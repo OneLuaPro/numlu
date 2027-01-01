@@ -324,7 +324,8 @@ end
 -- Sums of matrices of several shapes, in column order as all arrays. The
 -- pairs of shapes show what the sum along the rows, sum(2), depends on:
 -- the size of the array against that of the caches, and the length of a
--- column against the strips of 128 rows that numlu takes at once (#277).
+-- column against the strips of rows that numlu takes at once: up to 1024,
+-- up to 128 in an array of at most 1 MB (#277, #289).
 -- ------------------------------------------------------------------
 
 for _, shape in ipairs{{1000, 100}, {1000, 1000}, {1000, 2500},

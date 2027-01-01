@@ -50,6 +50,19 @@
 #define LOCATE 1024
 #define LOCATE_ROWS 32
 
+/* An array of up to so many bytes stays in the cache: along an axis it is
+   reduced in strips of NL_RED_NEAR sequences, whose accumulators are in the
+   first cache. Every strip of a larger array reads from the memory again,
+   with a jump from row to row, so there the strips are as wide as the
+   kernels take them. */
+#define NEAR_BYTES (1024 * 1024)
+
+/* The bytes on the stack for the accumulators of a strip. WORK_FAR is enough
+   for NL_RED_STRIP sequences of a million float64 elements; the strips of
+   longer ones, and of many complex arrays, are narrower. */
+#define WORK_NEAR (16 * 1024)
+#define WORK_FAR (128 * 1024)
+
 /* So many sequences at once the walk that leaves elements out brings
    together from rows, each in a piece of GATHER elements: the pieces stay
    in the first cache */
@@ -947,28 +960,37 @@ int nl_reduceAll(const nl_Array *a, int fn, const nl_ReduceOpts *opts,
 
 /* ---- Along one axis ------------------------------------------------------ */
 
+/* How often a pairwise sum of n elements is halved, at most */
+static int64_t levelsOf(const nl_ReduceKern *k, int64_t n) {
+  int64_t levels = 0;
+  for (; k->leaf != 0 && n > k->leaf; n -= leftHalf(k, n))
+    levels++;
+  return levels;
+}
+
 /* The pairwise sums of m sequences of n elements: element i of sequence j
-   is at p + i * sn + j * sm */
+   is at p + i * sn + j * sm. work has room for m accumulators on each of
+   levelsOf(k, n) levels: those of the right halves. */
 static void sumStrip(const nl_ReduceKern *k, int64_t n, int64_t m,
                      void *acc, const char *p, int64_t sn, int64_t sm,
-                     const void *mean) {
+                     const void *mean, char *work) {
   if (n <= k->leaf) {
     k->run(1, n, m, acc, p, sn, sm, mean);
   } else {
     const int64_t left = leftHalf(k, n);
-    Acc right[NL_RED_STRIP];
-    sumStrip(k, left, m, acc, p, sn, sm, mean);
-    sumStrip(k, n - left, m, right, p + left * sn, sn, sm, mean);
-    addHalves(k, m, acc, right);
+    char *rest = work + m * sizeOf(k->result);
+    sumStrip(k, left, m, acc, p, sn, sm, mean, rest);
+    sumStrip(k, n - left, m, work, p + left * sn, sn, sm, mean, rest);
+    addHalves(k, m, acc, work);
   }
 }
 
 /* The values of m sequences */
 static void reduceStrip(const nl_ReduceKern *k, int64_t n, int64_t m,
                         void *acc, const char *p, int64_t sn, int64_t sm,
-                        const void *mean) {
+                        const void *mean, char *work) {
   if (k->leaf != 0)
-    sumStrip(k, n, m, acc, p, sn, sm, mean);
+    sumStrip(k, n, m, acc, p, sn, sm, mean, work);
   else
     k->run(1, n, m, acc, p, sn, sm, NULL);
 }
@@ -978,41 +1000,40 @@ static void reduceStrip(const nl_ReduceKern *k, int64_t n, int64_t m,
 static void reduceStrips(const nl_ReduceKern *k, int rows, int64_t n,
                          int64_t m, void *acc, const char *p, int64_t sn,
                          int64_t sm, const nl_ReduceKern *first,
-                         const void *mean) {
+                         const void *mean, char *work) {
   const int64_t size = sizeOf(k->result);
   const int64_t step = mean != NULL ? sizeOf(first->result) : 0;
   int64_t j;
   if (rows) {
-    reduceStrip(k, n, m, acc, p, sn, sm, mean);
+    reduceStrip(k, n, m, acc, p, sn, sm, mean, work);
     return;
   }
   for (j = 0; j < m; j++)
     reduceStrip(k, n, 1, (char *)acc + j * size, p + j * sm, sn, 0,
-                mean != NULL ? (const char *)mean + j * step : NULL);
+                mean != NULL ? (const char *)mean + j * step : NULL, work);
 }
 
 /* The places at[j] from 1 on of the elements that the kernel k of minloc or
-   maxloc selects in m sequences of elements of the dtype */
+   maxloc selects in m sequences of elements of the dtype; acc and before
+   have room for m elements each */
 static void locateStrip(const nl_ReduceKern *k, int dtype, int64_t n,
                         int64_t m, int64_t *at, const char *p, int64_t sn,
-                        int64_t sm) {
+                        int64_t sm, char *acc, char *before) {
   const int64_t size = sizeOf(dtype);
   const int64_t most = m == 1 ? LOCATE : LOCATE_ROWS;
-  Acc acc[NL_RED_STRIP], before[NL_RED_STRIP];
   int64_t i, j, len;
   for (i = 0; i < n; i += len) {
     len = n - i < most ? n - i : most;
     k->run(i == 0, len, m, acc, p + i * sn, sn, sm, NULL);
     for (j = 0; j < m; j++)
-      if (i == 0 || memcmp((const char *)acc + j * size,
-                           (const char *)before + j * size,
+      if (i == 0 || memcmp(acc + j * size, before + j * size,
                            (size_t)size) != 0)
         at[j] = i;
     memcpy(before, acc, (size_t)(m * size));
   }
   for (j = 0; j < m; j++) {
     len = n - at[j] < most ? n - at[j] : most;
-    at[j] += findValue(dtype, (const char *)acc + j * size,
+    at[j] += findValue(dtype, acc + j * size,
                        p + at[j] * sn + j * sm, len, sn) + 1;
   }
 }
@@ -1091,56 +1112,104 @@ static int nextPlace(Kept *g) {
   return 0;
 }
 
+/* The width of the strips for count sequences of n elements: at most most,
+   and so that the room in bytes is enough for what each sequence needs; all
+   strips but the last one are equally wide, so that no strip goes over the
+   whole array for only a few sequences. first: the kernel of the mean or
+   NULL; *each gets the bytes of one accumulator. */
+static int64_t stripOf(const nl_ReduceKern *k, const nl_ReduceKern *first,
+                       int64_t n, int64_t count, int64_t most, int64_t room,
+                       int64_t *each) {
+  int64_t size = sizeOf(k->result), levels = levelsOf(k, n), strips;
+  if (first != NULL) {
+    if (size < sizeOf(first->result))
+      size = sizeOf(first->result);
+    if (levels < levelsOf(first, n))
+      levels = levelsOf(first, n);
+  }
+  *each = size;
+  room /= (3 + levels) * size;
+  if (most > room)
+    most = room - room % 8;
+  strips = (count + most - 1) / most;
+  count = (count + strips - 1) / strips;
+  return count + (8 - count % 8) % 8;           /* not above most, which 8
+                                                   divides too */
+}
+
 /* Reduces a into out, which share no memory: the first axis that stays in
-   strips of NL_RED_STRIP sequences, the others one index after the other.
+   strips of at most most sequences, the others one index after the other.
    Where the reduced axis is not the one with the smallest stride, a strip
    goes to the kernel as a whole, which reads it row by row in the order of
-   the memory. */
+   the memory. work has room bytes, and for each sequence of a strip three
+   accumulators (the value; the mean, or for minloc and maxloc the element
+   and the one before) and those of sumStrip. */
 static void walkAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
-                     const nl_ReduceKern *k, int fn, int64_t ddof) {
+                     const nl_ReduceKern *k, int fn, int64_t ddof,
+                     int64_t most, char *work, int64_t room) {
   const nl_ReduceKern *first = meanOf(fn, a->dtype);
   const nl_IterRunFn store = nl_kernConvert[k->result][out->dtype];
   const int64_t n = nl_arrayShape(a)[axis], sn = nl_arrayStrides(a)[axis];
   const int64_t size = sizeOf(k->result);
-  int64_t j, m;
+  int64_t j, m, strip, each;
   Kept g;
   int rows;
   keptAxes(&g, out, a, NULL, axis);
   rows = absI64(g.sa[0]) < absI64(sn) || n < SHORT_AXIS;
+  strip = stripOf(k, first, n, g.n[0], most, room, &each);
   do {
     for (j = 0; j < g.n[0]; j += m) {
+      const char *q = nl_arrayData(a) + g.from + j * g.sa[0];
       nl_ConvCtx none = {NULL};
-      Acc acc[NL_RED_STRIP], mean[NL_RED_STRIP];
-      char *p[2];
+      char *mean, *rest, *p[2];
       int64_t s[2];
-      m = g.n[0] - j < NL_RED_STRIP ? g.n[0] - j : NL_RED_STRIP;
+      m = g.n[0] - j < strip ? g.n[0] - j : strip;
+      mean = work + m * each;
+      rest = mean + m * each;
       if (nl_reduceLocates(fn)) {
-        const char *q = nl_arrayData(a) + g.from + j * g.sa[0];
-        const int64_t each = rows ? m : 1;
+        const int64_t some = rows ? m : 1;
         int64_t i;
-        for (i = 0; i < m; i += each)
-          locateStrip(k, a->dtype, n, each, (int64_t *)acc + i,
-                      q + i * g.sa[0], sn, g.sa[0]);
+        for (i = 0; i < m; i += some)
+          locateStrip(k, a->dtype, n, some, (int64_t *)(void *)work + i,
+                      q + i * g.sa[0], sn, g.sa[0], mean, rest);
       } else if (isEmpty(fn, n, ddof)) {
-        setEmpty(k, fn, m, acc);
+        setEmpty(k, fn, m, work);
       } else {
-        const char *q = nl_arrayData(a) + g.from + j * g.sa[0];
         if (first != NULL) {
-          reduceStrips(first, rows, n, m, mean, q, sn, g.sa[0], NULL, NULL);
+          reduceStrips(first, rows, n, m, mean, q, sn, g.sa[0], NULL, NULL,
+                       rest);
           finish(first, NL_RED_MEAN, n, m, 0, mean);
         }
-        reduceStrips(k, rows, n, m, acc, q, sn, g.sa[0], first,
-                     first != NULL ? mean : NULL);
-        finish(k, fn, n, m, ddof, acc);
+        reduceStrips(k, rows, n, m, work, q, sn, g.sa[0], first,
+                     first != NULL ? mean : NULL, rest);
+        finish(k, fn, n, m, ddof, work);
       }
       p[0] = nl_arrayData(out) + g.to + j * g.so[0];
-      p[1] = (char *)acc;
+      p[1] = work;
       s[0] = g.so[0];
       s[1] = size;
       store(&none, m, p, s);                    /* same_kind refuses no
                                                    value */
     }
   } while (nextPlace(&g));
+}
+
+/* walkAxis for an array in the cache and for a larger one. Never inlined,
+   so that only the larger one takes the larger part of the stack: a
+   compiler that guards the stack touches every page of it in each call. */
+static NL_NOINLINE void walkNear(const nl_Array *out, const nl_Array *a,
+                                 int32_t axis, const nl_ReduceKern *k,
+                                 int fn, int64_t ddof) {
+  Acc work[WORK_NEAR / sizeof(Acc)];
+  walkAxis(out, a, axis, k, fn, ddof, NL_RED_NEAR, (char *)work,
+           WORK_NEAR);
+}
+
+static NL_NOINLINE void walkFar(const nl_Array *out, const nl_Array *a,
+                                int32_t axis, const nl_ReduceKern *k,
+                                int fn, int64_t ddof) {
+  Acc work[WORK_FAR / sizeof(Acc)];
+  walkAxis(out, a, axis, k, fn, ddof, NL_RED_STRIP, (char *)work, WORK_FAR);
 }
 
 /* Whether an element of each of the m sequences of n takes part */
@@ -1278,8 +1347,10 @@ int nl_reduceAxis(const nl_Array *out, const nl_Array *a, int32_t axis,
   }
   if (pick.looks)
     walkPicked(&pick, target, a, axis, 0);
+  else if (nl_arrayCount(a) <= NEAR_BYTES / sizeOf(a->dtype))
+    walkNear(target, a, axis, k, fn, ddof);
   else
-    walkAxis(target, a, axis, k, fn, ddof);
+    walkFar(target, a, axis, k, fn, ddof);
   return target == out ? NL_OK : copyBack(out, &store.a);
 }
 

@@ -146,11 +146,37 @@ The expression with temporary arrays now takes 1.6 times as long as with `{out =
 
 **Sorting.** NumPy's default sort is not stable and uses AVX-512 instructions here, and it has a radix sort for int16. numlu's merge sort is stable and takes 5 to 9 times as long (design #283). A counting or radix sort for the dtypes of 8 and 16 bits remains a possible gain.
 
-**Sum along the rows, `A:sum(2)`.** For a matrix with many columns it takes about twice the time of `A:sum(1)` once the matrix no longer fits into the cache: on Windows between 8 and 20 MB, on the test stand from the second-level cache on. numlu reads at most 128 rows at once (design #277): the first 128 rows of all columns, then the next 128. So it jumps from column to column and passes over the matrix several times. What was measured:
+**Sum along the rows, `A:sum(2)`.** Until the task `red-strip` it took for a matrix with many columns about twice the time of `A:sum(1)` once the matrix no longer fits into the cache: on Windows between 8 and 20 MB, on the test stand from the second-level cache on. numlu read at most 128 rows at once (design #277): the first 128 rows of all columns, then the next 128. So it jumped from column to column and passed over the matrix several times. What was measured then:
 
 - With exactly 128 rows, one pass in the order of the memory, both sums take the same time, also with 80 MB. With 256 rows, two passes, the sum along the rows takes 1.7 times as long on Windows and 1.4 times on the test stand.
 - A matrix of 1000 × 100, which fits into the cache, shows nothing of it on Windows and little on the test stand. Neither does 10000 × 1000 with its 80 MB: one pass over only 1000 columns touches 1 MB, which stays in the cache until the next pass goes on beside it.
 - Larger memory pages (2 MB in the place of 4 KB, `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`) do not remove the difference on the test stand. So the size of the pages is not the main cause there; the repeated passes with their jumps are. Whether the pages add something on Windows cannot be told from these times; a pass over 1000 × 10000 touches 10,000 of them. A wider strip would help against both.
 - A trial build on the test stand with 512 rows at once took 1.9 ns per element in the place of 2.8 for 1000 × 10000 and 1.1 in the place of 2.6 for 512 × 19531; the other sums kept their times. With 2048 rows at once the sum of a whole small array took four times as long, so the number cannot simply be raised.
 
-numlu is unchanged here; a wider strip for this walk is a possible gain.
+Since `red-strip` numlu reads up to 1024 rows at once in a matrix of more than 1 MB, and still 128 in a smaller one (design #289). The same rows on the test stand before and after, both measured in turn on the same machine and day (Intel Xeon 2.10 GHz, another and faster virtual machine than that of the table above; best of three runs, ns per element):
+
+| operation | 128 rows | up to 1024 rows | factor | `A:sum(1)` after |
+|---|---|---|---|---|
+| sum(A, 2), 1000 x 100 | 0.221 | 0.175 | 1.3 | 0.164 |
+| sum(A, 2), 1000 x 1000 | 0.356 | 0.270 | 1.3 | 0.250 |
+| sum(A, 2), 1000 x 2500 | 0.406 | 0.286 | 1.4 | 0.251 |
+| sum(A, 2), 1000 x 10000 | 0.423 | 0.286 | 1.5 | 0.245 |
+| sum(A, 2), 128 x 78125 | 0.249 | 0.247 | 1.0 | 0.230 |
+| sum(A, 2), 256 x 39062 | 0.349 | 0.249 | 1.4 | 0.247 |
+| sum(A, 2), 10000 x 1000 | 0.362 | 0.312 | 1.2 | 0.290 |
+
+On the test stand the times of `sum(A)` and `sum(A, 1)` stayed within the noise. So does, in a C program that calls only the walk, the one of 1000 x 100, which keeps its strips of 128 rows; its gain above is not explained.
+
+On the Windows machine (the values before are those of the table above, ns per element; the 21 numbers from the results are those of Linux):
+
+| operation | 128 rows | up to 1024 rows | factor | `A:sum(1)` after |
+|---|---|---|---|---|
+| sum(A, 2), 1000 x 100 | 0.220 | 0.218 | 1.0 | 0.259 |
+| sum(A, 2), 1000 x 1000 | 0.457 | 0.336 | 1.4 | 0.393 |
+| sum(A, 2), 1000 x 2500 | 1.087 | 0.572 | 1.9 | 0.678 |
+| sum(A, 2), 1000 x 10000 | 1.805 | 0.782 | 2.3 | 0.872 |
+| sum(A, 2), 128 x 78125 | 0.722 | 0.728 | 1.0 | 0.711 |
+| sum(A, 2), 256 x 39062 | 1.414 | 0.738 | 1.9 | 0.890 |
+| sum(A, 2), 10000 x 1000 | 0.886 | 0.921 | 1.0 | 0.884 |
+
+There the sum along the rows now takes about as long as the one down the columns for every shape, or less. The two large tables above are from before `red-strip`.
