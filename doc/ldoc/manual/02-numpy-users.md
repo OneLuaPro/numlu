@@ -120,6 +120,9 @@ The complete rules for the dtype of a result and for NaN are in
 
 ### Linear algebra and statistics
 
+@{07-linear-algebra.md|Linear algebra} and
+@{08-errors-in-data.md|Errors in the data} show the functions with examples.
+
 - **`svd` returns `V`, not NumPy's `Vh`**: `A = U·diag(s)·Vᴴ`. Carried-over
   `U * s @ Vh` silently computes a wrong result; write
   `linalg.matmul(U * s:expand(1), V:adjoint())`.

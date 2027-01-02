@@ -230,7 +230,9 @@ local x = assert(linalg.solve(A, b))
 ```
 
 Without `assert`, a chained call such as `linalg.solve(A, b):sum()` on a
-singular matrix reports only "attempt to index a nil value".
+singular matrix reports only "attempt to index a nil value". How to react to
+such a result, and what happens to NaN in the input, is in
+@{08-errors-in-data.md|Errors in the data}.
 
 ## License
 
@@ -253,5 +255,10 @@ license and the notices of the third-party code in oneMKL.
   as `A == 0`, and the most common errors.
 - @{06-fast-loops.md|Fast loops with large arrays}: `{out = A}`, and what
   temporary arrays cost.
+- @{07-linear-algebra.md|Linear algebra}: products, systems of equations, fits
+  to measured values, eigenvalues and singular values, and how good a result
+  is.
+- @{08-errors-in-data.md|Errors in the data}: `nil` and a message, `assert`,
+  and NaN in the input of `numlu.linalg`.
 - @{21-lanes.md|numlu and lanes}: arrays shared between threads.
 - @{22-c-api.md|The C API}: numlu arrays in other C modules.

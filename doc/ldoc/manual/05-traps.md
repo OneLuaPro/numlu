@@ -125,6 +125,33 @@ local i, j = A:maxloc()
 print(A(i, j), A(A:maxloc()))   -- 5.0  5.0
 ```
 
+### `A * B` is not the matrix product
+
+`*`, `/`, `^` and `1 / A` work on each element, for matrices too. With two
+square matrices nothing looks wrong but the numbers. The matrix product is
+`A:matmul(B)`, the inverse `A:inv()`, and a power of the matrix
+`numlu.linalg.matrix_power(A, 2)`:
+
+```lua
+local R = numlu.array{{0, 1}, {1, 1}}
+print(R * R)
+-- numlu.array<float64>(2, 2)
+--   0.0  1.0
+--   1.0  1.0
+print(R:matmul(R))
+-- numlu.array<float64>(2, 2)
+--   1.0  1.0
+--   1.0  2.0
+```
+
+### `assert` does not check `numlu.lapack`
+
+The functions of `numlu.linalg` return `nil` and a message if the data have no
+result, so `assert(A:solve(b))` stops there. The routines of `numlu.lapack`
+return a number, `info`, as their last result, and `assert` lets every number
+pass: write `assert(info == 0, "singular matrix")`. See
+@{08-errors-in-data.md|Errors in the data}.
+
 ### `math` works on numbers
 
 `math.sqrt(A)` is an error, but `math.max(A)` and `math.min(A)` with a single
@@ -204,6 +231,10 @@ element</td></tr>
 <tr><td><code>numlu.sqrt(2)</code></td>
 <td>there is no array among the arguments</td>
 <td><code>math.sqrt(2)</code></td></tr>
+<tr><td><code>A:solve(b):sum()</code></td>
+<td>"attempt to index a nil value": the matrix is singular or has a NaN, and
+<code>solve</code> returned <code>nil</code> and a message</td>
+<td><code>assert(A:solve(b)):sum()</code></td></tr>
 <tr><td><code>A:sum{axis = 1}</code></td>
 <td>the axis is no option</td>
 <td><code>A:sum(1)</code></td></tr>

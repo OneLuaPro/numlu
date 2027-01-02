@@ -68,6 +68,8 @@ topics = {
    'manual/04-dtypes-nan.md',
    'manual/05-traps.md',
    'manual/06-fast-loops.md',
+   'manual/07-linear-algebra.md',
+   'manual/08-errors-in-data.md',
    'manual/21-lanes.md',
    'manual/22-c-api.md',
 }

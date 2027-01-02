@@ -230,7 +230,14 @@ one</td></tr>
 <tr><td><code>unique</code></td><td>one NaN at the end, however many there
 are</td></tr>
 <tr><td><code>searchsorted</code></td><td>larger than every number</td></tr>
+<tr><td><code>A:matmul(B)</code>, <code>norm</code></td>
+<td>NaN in every element that it contributes to</td></tr>
+<tr><td><code>A:solve(b)</code> and the other functions of
+<code>numlu.linalg</code> that solve or decompose</td>
+<td>no result, but <code>nil</code> and a message with its place</td></tr>
 </table>
+
+@{08-errors-in-data.md|Errors in the data} has more about the last line.
 
 ### Leaving NaN out
 

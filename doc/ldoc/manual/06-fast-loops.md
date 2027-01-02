@@ -247,7 +247,8 @@ print(y[1], y[2])               -- 3.0  3.0
 
 For a matrix of 500 × 500 the decomposition took 1.7 ms on Linux and each
 solution 0.03 ms. If all right-hand sides are known before, put them into the
-columns of one matrix and call `getrs` once.
+columns of one matrix and call `A:solve(B)` once; see
+@{07-linear-algebra.md|Linear algebra}.
 
 ## Collecting results
 
