@@ -131,6 +131,14 @@ The complete rules for the dtype of a result and for NaN are in
 - **`eig` and `eigh` return `w, V`**, as NumPy does. There is no `eigvals`
   and no `eigvalsh`, but the option `{vectors = false}`. `eigh` reads the
   lower triangle, with `{upper = true}` the upper (`UPLO="U"`).
+- **`norm` has the defaults of NumPy**, the 2-norm of a vector and the
+  Frobenius norm of a matrix, and `math.huge` for `np.inf`. There is no
+  `axis` and no other `ord`: the norms of the columns are
+  `(A:abs() ^ 2):sum(1):sqrt()`. Three and more axes are an error; NumPy
+  takes the norm of all elements there, `A:ravel():norm()`.
+- **`rank` has the option `tol`** of `matrix_rank`, an absolute limit, and no
+  `rtol`; `cond` knows only the 2-norm.
+- **`a.dot(b)` of matrices is `A:matmul(B)`**; `linalg.dot` takes two vectors.
 - **`numlu.blas` never copies and never converts**: `scipy.linalg.blas`
   copies an array that does not fit, and then writes into the copy;
   `numlu.blas` raises an error that says what to do. Its functions have no
@@ -387,6 +395,13 @@ matrices</td>
 <tr><td><code>a.conj().T</code></td><td><code>A:adjoint()</code></td></tr>
 <tr><td><code>np.frombuffer</code></td><td><code>numlu.io.frombytes</code></td></tr>
 <tr><td><code>np.linalg.matrix_rank</code></td><td><code>numlu.linalg.rank</code></td></tr>
+<tr><td><code>np.linalg.norm(a)</code>,
+<code>np.linalg.norm(a, np.inf)</code></td>
+<td><code>A:norm()</code>, <code>A:norm(math.huge)</code></td></tr>
+<tr><td><code>np.linalg.solve(a, b)</code>, <code>np.linalg.inv(a)</code>,
+<code>np.linalg.det(a)</code></td>
+<td><code>A:solve(b)</code>, <code>A:inv()</code>, <code>A:det()</code>, also
+as functions of <code>numlu.linalg</code></td></tr>
 <tr><td><code>np.trapezoid</code></td>
 <td><code>numlu.trapz</code> (MATLAB's name)</td></tr>
 <tr><td><code>np.arcsin</code>, <code>np.arccos</code>,
@@ -439,8 +454,8 @@ of <code>Vh</code></td></tr>
 <td><code>numlu.lapack.geqrf(A)</code>,
 <code>numlu.lapack.orgqr(A, tau)</code>,
 <code>numlu.lapack.ungqr(A, tau)</code></td></tr>
-<tr><td><code>a @ b</code></td><td><code>numlu.linalg.matmul(A, B)</code>;
-the method <code>A:matmul(B)</code> is still to come</td></tr>
+<tr><td><code>a @ b</code>, <code>a.dot(b)</code></td>
+<td><code>A:matmul(B)</code> or <code>numlu.linalg.matmul(A, B)</code></td></tr>
 <tr><td><code>np.dot</code>, <code>np.vdot</code>, <code>np.outer</code>,
 <code>np.cross</code>, <code>np.trace</code></td>
 <td><code>numlu.linalg.dot</code>, <code>vdot</code>, <code>outer</code>,

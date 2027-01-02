@@ -204,6 +204,13 @@ describe("the elements of a foreign array", function()
          end
       end
       assert.same({linalg.cholesky(A:copy())}, {linalg.cholesky(A)})
+      for _, ord in ipairs{1, 2, math.huge} do
+         assert.equals(x:copy():norm(ord), x:norm(ord))
+         assert.equals(A:copy():norm(ord), A:norm(ord, over))
+      end
+      assert.equals(A:copy():norm(), A:norm())
+      assert.equals(linalg.cond(A:copy()), linalg.cond(A, over))
+      assert.equals(linalg.rank(A:copy()), linalg.rank(A, over))
       -- trace converts only the diagonal: a copy of 2^58 elements would fail
       local opts = {dtype = 7, shape = {1}, strides = {8}}      -- int64
       local one = own.make(opts)[1]

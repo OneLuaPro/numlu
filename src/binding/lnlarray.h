@@ -9,10 +9,11 @@
 ** lnlarray.h - the Lua userdata of the arrays, their element access and
 ** fields, views, the checks of two operands, and Lua values as elements
 ** (tasks api-create, bind-gc, bind-lanes, api-index, api-linear,
-** api-compare, api-write, api-join, api-print and ops-map; design sections
-** 5 to 9, #17, #64, #92, #98, #164, #192, #196, #200, #202, #205, #217,
-** #222, #252, #253, #254, #258, #259, #260, #261, #264, #265, #285; G82,
-** G83, G84, G88, G89, G90, G91, G94, G95, G115)
+** api-compare, api-write, api-join, api-print, ops-map and linalg-norms;
+** design sections 5 to 9, #17, #64, #92, #98, #164, #192, #196, #200,
+** #202, #205, #217, #222, #252, #253, #254, #258, #259, #260, #261, #264,
+** #265, #285, #301; G82, G83, G84, G88, G89, G90, G91, G94, G95, G115,
+** G131)
 **
 ** An array is a full userdata of exactly NL_ARRAY_SIZE(ndim) bytes that
 ** holds its nl_Array header (nlarray.h), without user values, with the
@@ -29,7 +30,8 @@
 ** those that are functions of numlu too: allclose, equal, isclose, the
 ** functions of views (lnlviews.c), adjoint, astype, copy, iscontiguous,
 ** isfortran, ravel, totable, tril and triu (lnlcopy.c), take, put, pack and
-** nonzero (lnlselect.c), from later tasks the others),
+** nonzero (lnlselect.c), det, inv, matmul, norm, solve and trace of
+** numlu.linalg (lnllinalg.c), from later tasks the others),
 ** __newindex (A[k] = v; every other assignment is an error), __pairs (k
 ** and A[k] in column order), __call (A(...), lnlindex.h), __lanesclone,
 ** __len (#A, the number of elements), __tostring (print(A), lnlprint.c)

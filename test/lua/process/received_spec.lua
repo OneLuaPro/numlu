@@ -275,6 +275,9 @@ describe("the charge of a received array", function()
                    charge(1000) + 2 * charge(1)},
                   {charged("nl.linalg.lstsq(nl.ones(1000, 1), B)",
                            "nl.linalg.lstsq(nl.ones(1000, 1), B)")})
+      -- norm makes no array, also as a method
+      assert.same({charge(1000), 0},
+                  {charged("B:norm(1)", "nl.linalg.norm(B)", "int64")})
    end)
 
    it("is charged as the operand and as {out} of an elementwise function",

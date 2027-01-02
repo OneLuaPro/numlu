@@ -14,8 +14,9 @@
 -- sel-index), references of numlu.blas (blas_spec.lua, task
 -- blas-routines), both of numlu.lapack (lapack_spec.lua, tasks
 -- lapack-solve, lapack-eig and lapack-svd-qr) and of numlu.linalg
--- (linalg_spec.lua, solve_spec.lua, factor_spec.lua and eigen_spec.lua,
--- tasks linalg-products, linalg-solve, linalg-factor and linalg-eig-svd).
+-- (linalg_spec.lua, solve_spec.lua, factor_spec.lua, eigen_spec.lua and
+-- norm_spec.lua, tasks linalg-products, linalg-solve, linalg-factor,
+-- linalg-eig-svd and linalg-norms).
 -- Runs against the test copy of the module, which counts references and
 -- makes allocations fail, in a process of its own. The expected dtypes are
 -- the rows of the API catalog, section 21, the expected values what Lua and
@@ -1302,6 +1303,21 @@ describe("numlu.linalg", function()
               {"eigh", {f3, z33, work}, C, OVER},
               {"eigh", {f3, work, work}, A, {vectors = false}},
               {"eigh", {f3, work}, C, {vectors = false, overwrite = true}},
+              -- norm: a copy of what LAPACK cannot read, and the workspace
+              -- of the largest sum of a row; on the singular values these,
+              -- the copy and the workspace
+              {"norm", {}, x}, {"norm", {}, A, 1}, {"norm", {}, c, 1},
+              {"norm", {work}, x:flip()}, {"norm", {work}, i, math.huge},
+              {"norm", {work}, A:transpose()},
+              {"norm", {}, A({1, 2}, ":"), 1}, {"norm", {work}, A({1, 2}, ":")},
+              {"norm", {work}, C, math.huge, OVER},
+              {"norm", {work, work}, E, math.huge},
+              {"norm", {}, numlu.zeros(0, 3), 2},
+              {"norm", {work, work, work}, A, 2},
+              {"norm", {work, work}, C, 2, OVER},
+              {"cond", {work, work, work}, E}, {"cond", {work, work}, A, OVER},
+              {"rank", {work, work, work}, C(":", {1, 2})},
+              {"rank", {work, work}, A, {overwrite = true, tol = 2}},
               -- with errors in the data, before the last workspace
               {"solve", {f33, work, work}, O, A},
               {"solve", {f3, work, work}, N, x},
@@ -1319,7 +1335,10 @@ describe("numlu.linalg", function()
                {check_finite = false}},
               {"eig", {z3, z33, work, work, work}, N},
               {"eigh", {f3, f33}, N},
-              {"eigh", {f3, work}, N, {vectors = false}}}
+              {"eigh", {f3, work}, N, {vectors = false}},
+              {"norm", {}, N}, {"norm", {work, work}, N, 2},
+              {"cond", {work, work}, N}, {"rank", {work, work}, N},
+              {"cond", {work, work, work}, N, {check_finite = false}}}
    end
 
    it("gives its references and its copies back", function()

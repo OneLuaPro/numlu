@@ -9,11 +9,12 @@
 ** lnllinalg.c - the submodule numlu.linalg: the products matmul, dot, vdot,
 ** outer, cross and trace (task linalg-products), solve, lstsq, inv, pinv,
 ** det and matrix_power (task linalg-solve), lu, qr and cholesky (task
-** linalg-factor), svd, eig and eigh (task linalg-eig-svd; design sections
-** 4, 5, 10 and 13, #22, #28, #29, #30, #58, #60, #68, #93, #94, #104, #110,
-** #115, #123, #141, #149, #157, #164, #223, #234, #291, #296, #297, #298,
-** #299, #300; G59, G121, G126, G127, G128, G129, G130).
-** The other functions come with their tasks (PLAN.md, phase 3).
+** linalg-factor), svd, eig and eigh (task linalg-eig-svd), norm, cond and rank
+** (task linalg-norms; design sections 4, 5, 10 and 13, #22, #28, #29, #30,
+** #58, #60, #68, #93, #94, #104, #110, #115, #116, #123, #141, #149, #157,
+** #164, #223, #234, #291, #296, #297, #298, #299, #300, #301; G59, G121,
+** G126, G127, G128, G129, G130, G131). Six of them are methods of the
+** arrays too (lnl_linalgMethods).
 **
 ** Every function runs in this order: the checks, the new arrays, then the
 ** computation on held arguments. For the products that is run(), which
@@ -27,10 +28,10 @@
 numlu.linalg: convenient linear algebra.
 
 Loaded with `require "numlu"` (field `numlu.linalg`) or
-`require "numlu.linalg"`; both give the same table. Working today are the
-products, `solve`, `lstsq`, `inv`, `pinv`, `det`, `matrix_power`, `lu`, `qr`,
-`cholesky`, `svd`, `eig` and `eigh`; `norm`, `cond` and `rank` are still to
-come.
+`require "numlu.linalg"`; both give the same table.
+
+`matmul`, `solve`, `inv`, `det`, `norm` and `trace` are methods of the arrays
+as well: `A:solve(b)` is `numlu.linalg.solve(A, b)`.
 
 The functions return new arrays and leave their arguments as they are. They
 take arrays of every memory layout, views too. An array whose elements BLAS
@@ -44,8 +45,8 @@ float32, complex64) do not compute; convert with `A:astype("float64")`.
 
 **Shapes:** a matrix has two axes, a vector one. Three and more axes are an
 error: there are no stacked matrices. An empty array is no error in the
-products, because a sum over nothing is 0, but it is one in the other
-functions.
+products and in `norm`, because a sum over nothing is 0, but it is one in the
+other functions.
 
 **Errors in the data** are returned, not raised: `solve` and the others
 give `nil`, a message and LAPACK's `info`, for instance for a singular
@@ -54,8 +55,9 @@ matrix. Wrap the call in `assert` to stop there:
 
 **NaN and infinity** go through the products as IEEE 754 says: a NaN in `A`
 is in every element of the result that `A` contributes to, also where it
-meets a 0. The functions that solve or decompose, from `solve` to `eigh`,
-look for them before they compute and return `nil` and a message such as
+meets a 0; `norm` gives NaN then, but for the 2-norm of a matrix. That one,
+`cond`, `rank` and the functions that solve or decompose, from `solve` to
+`eigh`, look for them before they compute and return `nil` and a message such as
 `input contains NaN at (2, 3)`, the first place in column order;
 `{check_finite = false}` leaves that out and gives what LAPACK makes of
 them: NaN, an error or, for an infinity, even numbers that look right. Only
@@ -92,6 +94,7 @@ them: NaN, an error or, for an infinity, even numbers that look right. Only
 #define ANY    0                  /* every one */
 #define VECTOR 1                  /* be_blasTwo takes it */
 #define MATRIX 2                  /* be_matrix takes it */
+#define COLUMN 3                  /* no gaps, in column order */
 
 /* A computation: reads a[0] (and a[1]) and writes into the new array r or
    into *value. Returns NL_OK or NL_ENOMEM. */
@@ -101,6 +104,8 @@ typedef int (*Compute)(lnl_Call *call, const nl_Array *const a[],
 static int fits(const nl_Array *a, int form) {
   be_Matrix m;
   be_Vector v;
+  if (form == COLUMN)
+    return nl_arrayIsFortran(a);
   return form == ANY || (form == MATRIX ? be_matrix(a, &m, NULL)
                          : be_blasTwo(a, &v, NULL)) == NL_OK;
 }
@@ -576,9 +581,10 @@ static int l_trace(lua_State *L) {
 }
 
 /* ---- Functions on LAPACK ------------------------------------------------
-** solve, lstsq, inv, pinv, det, matrix_power, lu, qr, cholesky, svd, eig
-** and eigh: they have options, check their arguments for NaN and infinity
-** (not matrix_power with n >= 0) and return nil, a message and info where
+** solve, lstsq, inv, pinv, det, matrix_power, lu, qr, cholesky, svd, eig,
+** eigh, norm, cond and rank: they have options, check their arguments for
+** NaN and infinity (not matrix_power with n >= 0, and norm only if it needs
+** the singular values) and return nil, a message and info where
 ** the data give no result. Each one creates its results, holds the
 ** arguments and then works on matrices of its own, which LAPACK may
 ** overwrite; nothing up to lnl_callDrop raises an error (G31). failed()
@@ -593,6 +599,7 @@ typedef struct Options {
   int upper;                    /* {upper = true} of cholesky and eigh */
   int vectors;                  /* not {vectors = false} */
   double rcond;                 /* -1 if it is not given */
+  double tol;                   /* of rank, as rcond */
 } Options;
 
 static const lnl_Option rcondOptions[] = {
@@ -641,6 +648,12 @@ static const lnl_Option eighOptions[] = {
   {"vectors", LNL_OPT_BOOLEAN, NULL},
   {NULL, 0, NULL}
 };
+static const lnl_Option rankOptions[] = {
+  {"check_finite", LNL_OPT_BOOLEAN, NULL},
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {"tol", LNL_OPT_NUMBER, NULL},
+  {NULL, 0, NULL}
+};
 #define MOST_OPTIONS 4          /* in one of the lists */
 
 /* The value of the option name among those read with list, or NULL if it is
@@ -667,7 +680,7 @@ static int flag(const lnl_Option *list, const lnl_OptValue *v,
 static void readOptions(lua_State *L, int arg, const char *fname,
                         const lnl_Option *list, Options *o) {
   lnl_OptValue v[MOST_OPTIONS] = {{0}, {0}, {0}, {0}};
-  const lnl_OptValue *rcond;
+  const lnl_OptValue *rcond, *tol;
   lnl_checkOptions(L, arg, fname, list, v);
   o->unchecked = !flag(list, v, "check_finite", 1);
   o->overwrite = flag(list, v, "overwrite", 0);
@@ -679,6 +692,11 @@ static void readOptions(lua_State *L, int arg, const char *fname,
   if (rcond != NULL && !(rcond->n >= 0.0 && rcond->n < 1.0))
     lnl_error(L, fname, "option 'rcond' must be at least 0 and less than 1, "
               "got %s", lnl_pushNumber(L, rcond->n));
+  tol = given(list, v, "tol");
+  o->tol = tol != NULL ? tol->n : -1.0;
+  if (tol != NULL && !(tol->n >= 0.0))
+    lnl_error(L, fname, "option 'tol' must be at least 0, got %s",
+              lnl_pushNumber(L, tol->n));
 }
 
 /* The factor of the largest singular value for an m x n matrix: the
@@ -825,7 +843,7 @@ If the matrix is singular, so that there is no solution or no single one,
 the function returns `nil`, a message and the place of the zero. It sees
 that only if the elimination meets an exact 0. A matrix that is nearly
 singular gives a solution without a warning, whose digits may all be wrong;
-`lstsq` tells the singular values, and their ratio how many digits are lost.
+`cond(A)` tells how many digits are lost.
 
 `assert(linalg.solve(A, b))` stops the script with the message. Without it,
 `linalg.solve(A, b):sum()` on a singular matrix reports only "attempt to
@@ -1269,8 +1287,7 @@ Determinant of a square matrix.
 0 for a singular matrix, which is no error here. Because of rounding, the
 determinant of a matrix that is singular on paper is often a small number
 instead, and how small says little: `det(A * 0.1)` of a 100 × 100 matrix is
-1e-100 times `det(A)`. Whether a matrix is close to singular, its singular
-values tell.
+1e-100 times `det(A)`. Whether a matrix is close to singular, `cond` tells.
 
 The determinant of a large matrix is easily beyond the range of float64;
 the result is then infinite or 0.
@@ -1827,9 +1844,10 @@ by the singular values (not with `full` if m > n).
 in MATLAB. NumPy and LAPACK return `Vᴴ`; that is `V:adjoint()`.
 
 The singular values tell how `A` acts: the largest is the most that `A`
-stretches a vector, the number of those that are not close to 0 is the rank,
-and the largest divided by the smallest is the condition number. With
-`{vectors = false}` the function returns only them, in about half the time.
+stretches a vector (`norm(A, 2)`), the number of those that are not close to
+0 is the rank (`rank`), and the largest divided by the smallest is the
+condition number (`cond`). With `{vectors = false}` the function returns only
+them, in about half the time.
 
 Each pair of columns `U(":", j)` and `V(":", j)` is determined only up to a
 common sign, or for complex128 a common factor of magnitude 1; the function
@@ -2127,10 +2145,328 @@ static int l_eigh(lua_State *L) {
   return count > 0 ? count : o.vectors ? 2 : 1;
 }
 
+/* ---- norm, cond, rank --------------------------------------------------- */
+
+/* A number that the singular values s of a matrix of the shape n give; they
+   descend, and there is at least one */
+typedef double (*Measure)(const double *s, const int64_t *n,
+                          const Options *o);
+
+static double largest(const double *s, const int64_t *n, const Options *o) {
+  (void)n;
+  (void)o;
+  return s[0];
+}
+
+/* Infinite also for a matrix of zeros, not 0 / 0 */
+static double condition(const double *s, const int64_t *n,
+                        const Options *o) {
+  const double least = s[(n[0] < n[1] ? n[0] : n[1]) - 1];
+  (void)o;
+  return s[0] == 0.0 ? HUGE_VAL : s[0] / least;
+}
+
+/* How many are greater than the limit. NaN, which only an infinity that was
+   not looked for gives, is not. */
+static double counted(const double *s, const int64_t *n, const Options *o) {
+  const int64_t k = n[0] < n[1] ? n[0] : n[1];
+  const double tol = o->tol >= 0.0 ? o->tol : cutoff(o, n[0], n[1]) * s[0];
+  int64_t r = 0;
+  while (r < k && s[r] > tol)
+    r++;
+  return (double)r;
+}
+
+/* *r := f of the singular values of the matrix at argument 1, which was
+   checked. Returns 0, or what failed() returns if there are none. */
+static int measure(lnl_Call *call, const Options *o, int dtype, Measure f,
+                   double *r) {
+  static const int arg = 1;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  nl_ArrayStore held, copy, s;
+  nl_Array *const ops[1] = {&held.a};
+  const nl_Array *a;
+  const int64_t *n;
+  copy.a.buffer = s.a.buffer = NULL;
+  lnl_callHold(call, 1, &arg, ops);
+  n = nl_arrayShape(ops[0]);
+  e.rc = nl_arrayNew(&s.a, NL_FLOAT64, 1, n[0] < n[1] ? &n[0] : &n[1], 0,
+                     &call->lowMemory);
+  if (e.rc == NL_OK)
+    e.rc = loadMatrix(call, o, ops[0], dtype, &copy.a, &a, &e.bad);
+  if (e.rc == NL_OK)
+    e.rc = be_gesdd(BE_NOVECTORS, a, &s.a, NULL, NULL, &call->lowMemory,
+                    &e.info);
+  if (e.rc == NL_OK && e.info == 0)
+    *r = f((const double *)(const void *)nl_arrayData(&s.a), n, o);
+  drop(&copy.a);
+  drop(&s.a);
+  lnl_callDrop(call);
+  return failed(call, &e, lua_gettop(call->L), o, dtype, "gesdd", NOSVD);
+}
+
+/* The norms that lange computes, by its letter: the largest sum of a column
+   ('1') and of a row ('I'), the root of the sum of squares ('F') and the
+   largest element ('M'). For a vector, which goes to it as a column, they
+   are the 1-norm, -, the 2-norm and the maximum norm. */
+#define SPECTRAL 0              /* the 2-norm of a matrix: not by lange */
+
+/* The norm that the argument ord asks for, the second one */
+static int checkOrder(lua_State *L, const char *fname, int matrix) {
+  const char *got;
+  size_t len;
+  switch (lua_type(L, 2)) {
+  case LUA_TNUMBER: {
+    const double v = lua_tonumber(L, 2);
+    if (v == 1.0)
+      return '1';
+    if (v == 2.0)
+      return matrix ? SPECTRAL : 'F';
+    if (v == HUGE_VAL)
+      return matrix ? 'I' : 'M';
+    got = lnl_pushNumber(L, v);
+    break;
+  }
+  case LUA_TSTRING: {
+    const char *name = lua_tolstring(L, 2, &len);
+    if (matrix && len == 3 && memcmp(name, "fro", 3) == 0)
+      return 'F';
+    got = lua_pushfstring(L, "\"%s\"", lnl_pushShown(L, name, len));
+    break;
+  }
+  default:                      /* left out, or the options */
+    return 'F';
+  }
+  return lnl_error(L, fname, "ord must be %s, got %s", matrix
+                   ? "1, 2, math.huge or \"fro\" for a matrix"
+                   : "1, 2 or math.huge for a vector", got);
+}
+
+/* *r := the norm which of a vector or matrix a of any layout, by lange in
+   dtype. Returns NL_OK or NL_ENOMEM. The Frobenius norm is that of all
+   elements as one column: for a matrix lange rounds after every column, so
+   that the norm of 2 x 2 ones would not be 2 (measured with MKL 2026.1,
+   #301). */
+static int plainNorm(lnl_Call *call, const nl_Array *a, int dtype, int which,
+                     double *r) {
+  const int whole = a->ndim == 1 || which == 'F';
+  nl_ArrayStore copy, column;
+  int rc;
+  copy.a.buffer = column.a.buffer = NULL;
+  rc = prepare(call, a, dtype, whole ? COLUMN : MATRIX, &copy.a, &a);
+  if (rc == NL_OK && whole) {
+    const int64_t shape[2] = {nl_arrayCount(a), 1};
+    rc = nl_arrayView(&column.a, a->buffer, a->offset, dtype, 2, shape, NULL,
+                      0);
+    a = &column.a;
+  }
+  if (rc == NL_OK)
+    rc = be_lange(which, a, &call->lowMemory, r);
+  drop(&column.a);
+  drop(&copy.a);
+  return rc;
+}
+
+/***
+Norm of a vector or a matrix: one number for its size.
+
+For a vector `x`, `ord` is
+
+- `2`, the default: the length, √(sum of `abs(x(i))²`);
+- `1`: the sum of the `abs(x(i))`;
+- `math.huge`: the largest `abs(x(i))`.
+
+For a matrix `A` it is
+
+- `"fro"`, the default: the Frobenius norm, √(sum of `abs(A(i, j))²`);
+- `1`: the largest column sum of the `abs(A(i, j))`;
+- `math.huge`: the largest row sum of the `abs(A(i, j))`;
+- `2`: the largest singular value, the most that `A` stretches a vector.
+
+`norm(A - B)` tells how far two arrays are apart. The squares do not overflow:
+the norm of `{3e200, 4e200}` is 5e200, up to rounding. Every norm of an array
+without elements is 0. For a complex element `abs` is its magnitude, while
+`numlu.blas.asum` adds the magnitudes of its two parts.
+
+Only the 2-norm of a matrix needs the singular values. It takes much longer
+than the others, and only it looks for NaN and infinity and can return `nil`.
+The other norms of an array with a NaN are NaN.
+
+The norms of all columns of a matrix are `(A:abs() ^ 2):sum(1):sqrt()`, and an
+array with more axes has the 2-norm `A:ravel():norm()`.
+LAPACK: `dlange`, `zlange`; `dgesdd`, `zgesdd` for the 2-norm of a matrix ·
+NumPy: `np.linalg.norm(x, ord)` (`np.inf` in place of `math.huge`; it has
+more kinds of `ord` and `axis`) · Fortran: `norm2(x)` · MATLAB: `norm(A)` is
+the 2-norm, `norm(A, "fro")` the Frobenius norm
+@function norm
+@param A a vector or a matrix (`numlu.array`)
+@param[opt] ord `1`, `2` or `math.huge`, for a matrix also `"fro"`
+@tparam[opt] table opts `check_finite` and `overwrite` as in `solve`; both
+have an effect only on the 2-norm of a matrix. Without `ord` the table is the
+second argument
+@return the norm, a float; or `nil`
+@treturn string with `nil`: what is wrong with the data
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array with three or more axes, another `ord`, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+print(linalg.norm(numlu.array{3, 4}))                  --> 5.0
+local A = numlu.array{{1, -2}, {3, 4}}
+print(A:norm(1), A:norm(math.huge))                    --> 6.0  7.0
+print(("%.4f  %.4f"):format(A:norm(), A:norm(2)))      --> 5.4772  5.1167
+*/
+static int l_norm(lua_State *L) {
+  static const char fname[] = "numlu.linalg.norm";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  const nl_Array *a;
+  double r = 0.0;
+  int opts = 3, count = 0, dtype, which;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  if (lua_type(L, 2) == LUA_TTABLE) {           /* ord left out */
+    opts = 2;
+    luaL_argcheck(L, lua_isnoneornil(L, 3), 3,
+                  "nothing follows the options table");
+  } else if (!lua_isnoneornil(L, 2) && lua_type(L, 2) != LUA_TNUMBER
+             && lua_type(L, 2) != LUA_TSTRING)
+    return luaL_typeerror(L, 2, "ord or options table");
+  readOptions(L, opts, fname, bothOptions, &o);
+  if (a->ndim > 2)
+    return lnl_error(L, fname, "A has shape %s; a norm is that of a vector "
+                     "or a matrix, and A:ravel():norm() that of all elements",
+                     lnl_pushShape(L, a->ndim, nl_arrayShape(a)));
+  which = checkOrder(L, fname, a->ndim == 2);
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  if (which != SPECTRAL) {
+    Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+    nl_ArrayStore held;
+    nl_Array *const ops[1] = {&held.a};
+    lnl_callHold(&call, 1, &arg, ops);
+    e.rc = plainNorm(&call, ops[0], dtype, which, &r);
+    lnl_callDrop(&call);
+    count = failed(&call, &e, lua_gettop(L), &o, dtype, "lange", "");
+  } else if (nl_arrayCount(a) > 0)
+    count = measure(&call, &o, dtype, largest, &r);
+  if (count > 0)
+    return count;
+  lua_pushnumber(L, r);
+  return 1;
+}
+
+/***
+Condition number of a matrix in the 2-norm: its largest singular value
+divided by the smallest.
+It tells how much `solve(A, b)` can magnify a relative error in `A` or `b`.
+With a condition number of 10^k about k of the 16 digits of float64 are lost;
+from 1e16 on none is right. 1 is the best, for instance for a matrix with
+orthonormal columns; that of a singular matrix is infinite or, because of
+rounding, a number around 1e16 or more.
+
+The matrix need not be square: for m × n it has min(m, n) singular values, and
+the condition number is that of a least-squares problem. It depends on the
+units: if the columns of `A` are of very different sizes, dividing each by its
+norm often makes it much smaller.
+LAPACK: `dgesdd`, `zgesdd` · NumPy: `np.linalg.cond(a)` · MATLAB: `cond(A)`
+@function cond
+@param A a matrix (`numlu.array`)
+@tparam[opt] table opts `check_finite` and `overwrite` as in `solve`
+@return the condition number, a float of at least 1, also `math.huge`; or
+`nil`
+@treturn string with `nil`: what is wrong with the data
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array that is no matrix, one without elements, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+print(linalg.cond(numlu.array{{2, 0}, {0, -8}}))       --> 4.0
+print(linalg.cond(numlu.zeros(2, 2)))                  --> inf
+*/
+static int l_cond(lua_State *L) {
+  static const char fname[] = "numlu.linalg.cond";
+  lnl_Call call;
+  Options o;
+  const nl_Array *a;
+  double r = 0.0;
+  int count;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, bothOptions, &o);
+  checkMatrix(L, fname, a, NULL);
+  count = measure(&call, &o, computing(L, fname, a, NL_FLOAT64), condition,
+                  &r);
+  if (count > 0)
+    return count;
+  lua_pushnumber(L, r);
+  return 1;
+}
+
+/***
+Rank of a matrix: how many of its columns (or rows) do not depend on each
+other.
+It is the number of singular values greater than `tol`. In float64 a matrix
+whose columns depend on each other has small singular values in place of
+zeros, so a limit is needed. Without the option it is the largest singular
+value times max(m, n) times the machine precision (2.2e-16), which is right
+for rounding errors. For measured data it is too small: random errors with the
+standard deviation σ give singular values up to about σ (√m + √n), and `tol`
+should be larger than that.
+
+`tol` is compared with the singular values as they are, as in NumPy and
+MATLAB, while `rcond` of `lstsq` and `pinv` is a part of the largest one.
+LAPACK: `dgesdd`, `zgesdd` · NumPy: `np.linalg.matrix_rank(a, tol)` ·
+MATLAB: `rank(A, tol)` (Fortran's `rank(a)` is the number of axes, `A.ndim`)
+@function rank
+@param A a matrix (`numlu.array`)
+@tparam[opt] table opts `tol`: a number of at least 0; `check_finite` and
+`overwrite` as in `solve`
+@return the rank, an integer from 0 to min(m, n); or `nil`
+@treturn string with `nil`: what is wrong with the data
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array that is no matrix, one without elements, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+local A = numlu.array{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}
+print(linalg.rank(A), linalg.rank(numlu.eye(3)))       --> 2  3
+print(linalg.rank(A, {tol = 5}))                       --> 1
+*/
+static int l_rank(lua_State *L) {
+  static const char fname[] = "numlu.linalg.rank";
+  lnl_Call call;
+  Options o;
+  const nl_Array *a;
+  double r = 0.0;
+  int count;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, rankOptions, &o);
+  checkMatrix(L, fname, a, NULL);
+  count = measure(&call, &o, computing(L, fname, a, NL_FLOAT64), counted,
+                  &r);
+  if (count > 0)
+    return count;
+  lua_pushinteger(L, (lua_Integer)r);
+  return 1;
+}
+
 /* ---- The submodule ------------------------------------------------------ */
+
+const luaL_Reg lnl_linalgMethods[] = {
+  {"det", l_det},
+  {"inv", l_inv},
+  {"matmul", l_matmul},
+  {"norm", l_norm},
+  {"solve", l_solve},
+  {"trace", l_trace},
+  {NULL, NULL}
+};
 
 const luaL_Reg lnl_linalgFuncs[] = {
   {"cholesky", l_cholesky},
+  {"cond", l_cond},
   {"cross", l_cross},
   {"det", l_det},
   {"dot", l_dot},
@@ -2141,9 +2477,11 @@ const luaL_Reg lnl_linalgFuncs[] = {
   {"lu", l_lu},
   {"matmul", l_matmul},
   {"matrix_power", l_matrix_power},
+  {"norm", l_norm},
   {"outer", l_outer},
   {"pinv", l_pinv},
   {"qr", l_qr},
+  {"rank", l_rank},
   {"solve", l_solve},
   {"svd", l_svd},
   {"trace", l_trace},

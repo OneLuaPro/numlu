@@ -1039,10 +1039,33 @@ def eigen_files(out):
                  np.asfortranarray(r))
 
 
+def norm_files(out):
+    """Norms (task linalg-norms, norm_spec.lua) of the matrix tall of
+    solve_files, per kind: tall_norms with the largest column sum, the
+    largest row sum, the Frobenius norm, the sum and the largest of the
+    magnitudes. Computed in long double and compared with NumPy's results
+    here. The 2-norm and the condition number are in tall_s."""
+    d = os.path.join(out, "linalg")
+    for name, wide in (("float", np.longdouble), ("complex", np.clongdouble)):
+        t = np.load(os.path.join(d, name + "_tall.npy"))
+        w = t.astype(wide)
+        size = np.sqrt(w.real**2 + w.imag**2)
+        norms = np.array([np.max(np.sum(size, axis=0)),
+                          np.max(np.sum(size, axis=1)),
+                          np.sqrt(np.sum(size**2)), np.sum(size),
+                          np.max(size)]).astype(np.float64)
+        flat = t.ravel()
+        theirs = [np.linalg.norm(t, 1), np.linalg.norm(t, np.inf),
+                  np.linalg.norm(t), np.linalg.norm(flat, 1),
+                  np.linalg.norm(flat, np.inf)]
+        assert np.allclose(norms, theirs, 1e-13, 0)
+        save(os.path.join(d, name + "_tall_norms.npy"), norms)
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
           omit_files, sort_files, select_files, linalg_files,
-          solve_files, factor_files, eigen_files]
+          solve_files, factor_files, eigen_files, norm_files]
 
 
 # ----------------------------------------------------------------------

@@ -74,6 +74,11 @@ extern const luaL_Reg lnl_printFuncs[];
    submodule, ended by {NULL, NULL}; luaopen_numlu puts them into the
    submodule tables */
 extern const luaL_Reg lnl_linalgFuncs[];
+
+/* Those of numlu.linalg that are methods of the arrays too: det, inv,
+   matmul, norm, solve, trace (#301) */
+extern const luaL_Reg lnl_linalgMethods[];
+
 extern const luaL_Reg lnl_blasFuncs[];
 extern const luaL_Reg lnl_lapackFuncs[];
 extern const luaL_Reg lnl_fftFuncs[];

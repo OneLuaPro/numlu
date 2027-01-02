@@ -12,7 +12,7 @@
 ** bind-lanes, api-index, api-linear, api-compare, api-write and
 ** capi-foreign; see lnlarray.h; A(...) is in lnlindex.c, print(A) in
 ** lnlprint.c, set, assign and fill are in lnlwrite.c, the methods that are
-** functions of numlu too in the files of the functions)
+** functions of numlu or numlu.linalg too in the files of the functions)
 */
 
 /***
@@ -601,6 +601,7 @@ static const struct {
   const char *name, *use;
 } numpyHints[] = {
   {"T", "A:transpose()"},
+  {"dot", "A:matmul(B), for two vectors numlu.linalg.dot(x, y)"},
   {"flat", "pairs(A) or A[k]"},
   {"flatten", "A:ravel()"},
   {"itemsize", "A.dtype"},
@@ -639,10 +640,11 @@ static void keepCand(Cand *best, int *n, const Cand *c) {
   best[i] = *c;
 }
 
-/* Raises "A.<key> does not exist", with a hint: a NumPy attribute, or
-   the closest fields and methods (the methods are the fields of the
-   metatable whose names do not begin with "__"; the names stay alive in
-   the metatable while the message is built) */
+/* Raises "A.<key> does not exist", with a hint: a NumPy attribute, a
+   function of numlu.linalg that is no method (A.svd), or the closest
+   fields and methods (the methods are the fields of the metatable whose
+   names do not begin with "__"; the names stay alive in the metatable
+   while the message is built) */
 static int noField(lua_State *L, const char *key, size_t klen) {
   Cand best[HINT_SHOW], c;
   int limit = lnl_hintLimit(klen), nbest = 0, i;
@@ -652,6 +654,14 @@ static int noField(lua_State *L, const char *key, size_t klen) {
       luaL_where(L, 1);
       lua_pushfstring(L, "A.%s does not exist; use %s", key,
                       numpyHints[i].use);
+      lua_concat(L, 2);
+      return lua_error(L);
+    }
+  for (i = 0; lnl_linalgFuncs[i].name != NULL; i++)
+    if (strcmp(key, lnl_linalgFuncs[i].name) == 0) {
+      luaL_where(L, 1);
+      lua_pushfstring(L, "A.%s does not exist; use numlu.linalg.%s", key,
+                      key);
       lua_concat(L, 2);
       return lua_error(L);
     }
@@ -882,6 +892,7 @@ void lnl_arrayMeta(lua_State *L, int mt) {
   luaL_setfuncs(L, lnl_reduceFuncs, 0);
   luaL_setfuncs(L, lnl_sortFuncs, 0);
   luaL_setfuncs(L, lnl_indexFuncs, 0);
+  luaL_setfuncs(L, lnl_linalgMethods, 0);       /* as numlu.linalg.det ... */
   lua_pop(L, 1);
 }
 
@@ -924,6 +935,8 @@ supported: it ends with the error of `A[#A + 1]`.
 The functions of the sections "Views", "Copies and conversions",
 "Elementwise functions" and "Comparing arrays" are methods as well:
 `A:transpose()` is `numlu.transpose(A)`, `A:add(B)` is `numlu.add(A, B)`.
+Of `numlu.linalg`, `matmul`, `solve`, `inv`, `det`, `norm` and `trace` are
+methods: `A:solve(b)` is `numlu.linalg.solve(A, b)`.
 
 NumPy: `np.ndarray`, `A[k]` is `a.T.flat[k - 1]` (`a[0]` is a row there),
 `pairs(A)` is `enumerate(a.T.flat, 1)` · Fortran: an array of any rank,

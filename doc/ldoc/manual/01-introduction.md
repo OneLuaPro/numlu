@@ -23,8 +23,8 @@ linear systems, least squares, eigenvalues, singular values and QR
 (`numlu.lapack`), the products of `numlu.linalg` (`matmul`, `dot`, `vdot`,
 `outer`, `cross`, `trace`, `matrix_power`), its solvers (`solve`, `lstsq`,
 `inv`, `pinv`, `det`) and decompositions (`lu`, `qr`, `cholesky`, `svd`,
-`eig`, `eigh`), and the C API. Still to come: `norm`, `cond` and `rank` of
-`numlu.linalg`, random numbers, statistics, file formats and FFT.
+`eig`, `eigh`), `norm`, `cond` and `rank`, and the C API. Still to come:
+random numbers, statistics, file formats and FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file
@@ -48,7 +48,7 @@ splitting</td></tr>
 <tr><td><code>numlu.linalg</code></td>
 <td>convenient linear algebra: <code>solve</code>, <code>eig</code>,
 <code>svd</code>, <code>lstsq</code>, <code>inv</code>, <code>det</code>,
-<code>matmul</code></td></tr>
+<code>norm</code>, <code>matmul</code></td></tr>
 <tr><td><code>numlu.blas</code>, <code>numlu.lapack</code></td>
 <td>thin, almost one-to-one access to the BLAS and LAPACK routines, which
 write into the arrays they get</td></tr>
@@ -112,8 +112,8 @@ print(U:max(2))                       -- the largest sample of each channel
 --   1.2  0.0  0.6
 ```
 
-With `numlu.linalg`, whose methods such as `A:matmul` are still to come;
-`linalg.matmul(A, x)` works today:
+With `numlu.linalg`, of which `matmul`, `solve`, `inv`, `det`, `norm` and
+`trace` are methods too:
 
 ```lua
 local linalg = numlu.linalg
@@ -122,7 +122,7 @@ local A = numlu.array{{4, 1}, {2, 3}} -- the inner tables are rows: 2 x 2
 local b = numlu.array{1, 2}           -- a 1-D array of length 2
 local x = assert(linalg.solve(A, b))  -- A x = b
 print(x)
-print(A:matmul(x))                    -- the matrix product is a method
+print(A:matmul(x))                    -- the same as linalg.matmul(A, x)
 print(A * A)                          -- the elementwise one is *
 print(A(1, ":"))                      -- the first row, a view
 print(A[2])                           -- 2.0, the second element in column order
