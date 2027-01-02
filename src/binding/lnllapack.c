@@ -7,15 +7,16 @@
 
 /*
 ** lnllapack.c - the submodule numlu.lapack: gesv, getrf, getrs, getri,
-** potrf, potrs, trtrs, lange (task lapack-solve; design sections 4, 5, 10
-** and 13, #31, #58, #59, #93, #113, #157, #167, #223, #291, #293; G59,
-** G121, G122, G123)
+** potrf, potrs, trtrs, lange (task lapack-solve), geev, syevd, heevd (task
+** lapack-eig; design sections 4, 5, 10 and 13, #31, #58, #59, #93, #104,
+** #113, #157, #167, #223, #234, #291, #293, #294; G59, G121, G122, G123,
+** G124)
 **
 ** A routine is an lnl_Routine (lnlroutine.h), the table of its array
 ** arguments, with a function that makes the one call of belapack.h. The
 ** function returns the arrays that LAPACK writes into arguments of their
-** own (ipiv), then info, as LAPACK gave it. Nothing is converted or copied,
-** and NaN and infinity are not looked for.
+** own (ipiv, w), then info, as LAPACK gave it. Nothing is converted or
+** copied, and only geev looks for NaN and infinity.
 */
 
 /***
@@ -33,7 +34,7 @@ an error message, is the task of `numlu.linalg`.
 **Names and arguments** are those of the Fortran 95 interface of LAPACK:
 one name for float64 and complex128 (`gesv` is `dgesv` or `zgesv`); lengths
 and leading dimensions come from the arrays, the workspace is allocated for
-the call. The arrays stand first, the letters `uplo`, `trans` and `diag` are
+the call. The arrays stand first, the letters (`uplo`, `trans`, `jobz` ...) are
 fields of the options table, in capitals: `lapack.potrf(A, {uplo = "L"})`.
 Without `uplo` the routines take the upper triangle, as LAPACK95 and SciPy's
 `scipy.linalg.lapack` do.
@@ -53,9 +54,10 @@ each function says what `i` means. It is no error, so a script has to look at
 it. Wrong arguments, for which LAPACK has a negative `info`, raise an
 `error()` before anything is computed.
 
-NaN and infinity are not looked for: `getrf` and `gesv` can return `info = 0`
-and NaN in the results, and `potrf` calls such a matrix not positive
-definite. An empty matrix is no error.
+NaN and infinity are not looked for: `getrf`, `gesv` and `syevd` can return
+`info = 0` and NaN in the results, and `potrf` calls such a matrix not
+positive definite. Only `geev` checks its matrix, because the routine behind
+it would crash, and returns `nil` and a message. An empty matrix is no error.
 @module numlu.lapack
 */
 
@@ -68,6 +70,7 @@ definite. An empty matrix is no error.
 #include "lnlcall.h"
 #include "lnloptions.h"
 #include "lnlroutine.h"
+#include "nlcomplex.h"
 #include "nldtype.h"
 #include "nlstatus.h"
 
@@ -75,9 +78,15 @@ definite. An empty matrix is no error.
 
 static const char *const uploNames[] = {"U", "L", NULL};
 static const char *const diagNames[] = {"N", "U", NULL};
+static const char *const jobNames[] = {"N", "V", NULL};
 
 static int uploOption(const lnl_OptValue *v) {
   return v->type != 0 && v->i == 1 ? BE_LOWER : BE_UPPER;
+}
+
+/* jobz, jobvl, jobvr: whether eigenvectors are wanted */
+static int jobOption(const lnl_OptValue *v) {
+  return v->type != 0 && v->i == 1;
 }
 
 /* ---- Shapes ------------------------------------------------------------- */
@@ -117,7 +126,7 @@ static void checkPivotCount(lua_State *L, const lnl_Routine *r,
 
 /* Pushes the new array for n pivots, for the routine to fill */
 static void newPivots(lnl_Call *call, lnl_Scalars *s, int64_t n) {
-  s->ipiv = lnl_newArray(call, NL_INT64, 1, &n, 0);
+  s->out[0] = lnl_newArray(call, NL_INT64, 1, &n, 0);
 }
 
 static int pushInfo(lua_State *L, const lnl_Scalars *s) {
@@ -143,11 +152,11 @@ static void checkBadPivot(lua_State *L, const lnl_Routine *r,
 /* ---- LU decomposition --------------------------------------------------- */
 
 static int doGesv(nl_Array *const a[], lnl_Scalars *s) {
-  return be_gesv(a[0], s->ipiv, a[1], &s->k);
+  return be_gesv(a[0], s->out[0], a[1], &s->k);
 }
 
 static int doGetrf(nl_Array *const a[], lnl_Scalars *s) {
-  return be_getrf(a[0], s->ipiv, &s->k);
+  return be_getrf(a[0], s->out[0], &s->k);
 }
 
 static int doGetrs(nl_Array *const a[], lnl_Scalars *s) {
@@ -524,6 +533,214 @@ static int l_trtrs(lua_State *L) {
   return pushInfo(L, &s);
 }
 
+/* ---- Eigenvalues -------------------------------------------------------- */
+
+/* As pivotStatus: the place comes back in s->notFinite */
+static int doGeev(nl_Array *const a[], lnl_Scalars *s) {
+  const int st = be_geev(a[0], s->out[0], s->out[1], s->out[2], s->out[3],
+                         s->lowMemory, &s->k, &s->notFinite);
+  return st == NL_ENOTFINITE ? NL_OK : st;
+}
+
+static int doSyevd(nl_Array *const a[], lnl_Scalars *s) {
+  return be_syevd(s->uplo, s->vectors, a[0], s->out[0], s->lowMemory, &s->k);
+}
+
+/* nil and the message for data that cannot be computed with, in the form of
+   numlu.linalg: without the name of the function (design section 10) */
+static int pushNotFinite(lua_State *L, const be_NotFinite *bad) {
+  lua_pushnil(L);
+  lua_pushfstring(L, "input contains %s at (%I, %I)",
+                  nl_isnan(bad->value) ? "NaN"
+                  : bad->value > 0.0 ? "Inf" : "-Inf",
+                  (LUAI_UACINT)bad->row, (LUAI_UACINT)bad->column);
+  return 2;
+}
+
+/***
+Eigenvalues of a general square matrix and, if asked for, its eigenvectors.
+`VR` has the right eigenvectors in its columns, `A v = w v`, and `VL` the left
+ones, `u^H A = w u^H`; each has length 1. The eigenvalues are in no particular
+order. `A` is overwritten with numbers of no use.
+
+For a **complex128** matrix the function returns `w, VL, VR, info`, all
+complex128.
+
+For a **float64** matrix it returns `wr, wi, VL, VR, info`, all float64: the
+real and the imaginary parts of the eigenvalues. Complex ones come in
+conjugate pairs, one after the other, the one with the positive imaginary part
+first. If `k` and `k + 1` are such a pair, the eigenvector of the first is
+`VR(":", k) + i VR(":", k + 1)`, that of the second its conjugate; `VL`
+likewise.
+
+`VL` and `VR` keep their places: without `jobvl = "V"` and `jobvr = "V"` there
+is a `nil` instead.
+
+**NaN and infinity:** the function looks for them first, since the `geev` of
+oneMKL crashes or destroys memory with such a matrix. It returns `nil` and a
+message like `input contains NaN at (2, 1)` then, without `info`, and `A` is
+unchanged. So look at the first value, for instance with `assert`.
+
+`info = i > 0`: the algorithm did not converge; only the eigenvalues from
+`i + 1` on are right, and there are no eigenvectors.
+LAPACK: `dgeev`, `zgeev` · NumPy: `np.linalg.eig(a)`,
+`scipy.linalg.lapack.dgeev` (computes both kinds of eigenvectors unless told
+otherwise) · Fortran: `call geev(a, wr, wi, vl, vr, info)`,
+`call geev(a, w, vl, vr, info)`
+@function geev
+@param A a square matrix (`numlu.array`), overwritten
+@tparam[opt] table opts `jobvl`: `"N"` (default), or `"V"` for the left
+eigenvectors; `jobvr`: `"N"` (default), or `"V"` for the right ones
+@return the eigenvalues: `w`, or `wr` and `wi`; `nil` if `A` has a NaN or an
+infinity
+@return `VL`, or `nil`; the message if `A` has a NaN or an infinity
+@return `VR`, or `nil`
+@treturn integer `info`
+@raise an `error()` for an `A` that is not square, does not lie in memory as
+LAPACK needs it or is read-only, and a dtype other than float64 and
+complex128
+@usage local A = numlu.array{{1, 2}, {0, 3}}
+local wr, wi, VL, VR, info = numlu.lapack.geev(A, {jobvr = "V"})
+print(wr[1], wr[2], info)      --> 1.0  3.0  0
+print(wi:ne(0):any(), VL)      --> false  nil
+print(VR)
+--> numlu.array<float64>(2, 2)
+-->   1.0000  0.7071
+-->   0.0000  0.7071
+print(numlu.lapack.geev(numlu.array{{1, 2}, {numlu.nan, 3}}))
+--> nil  input contains NaN at (2, 1)
+*/
+static int l_geev(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.geev", LNL_BOTH, NULL, 1, {{"A", LNL_MATRIX, 1, NULL}},
+    doGeev
+  };
+  static const lnl_Option opts[] = {
+    {"jobvl", LNL_OPT_STRING, jobNames},
+    {"jobvr", LNL_OPT_STRING, jobNames},
+    {NULL, 0, NULL}
+  };
+  lnl_Call call;
+  lnl_OptValue v[2];
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  int64_t n[2];
+  int dtype, k;
+  lnl_routineArrays(L, &call, &r, a);
+  lnl_checkOptions(L, 2, r.fname, opts, v);
+  n[0] = n[1] = checkSquare(L, &r, a[0]);
+  dtype = a[0]->dtype;
+  s.out[0] = lnl_newArray(&call, dtype, 1, n, 0);
+  s.out[1] = dtype == NL_FLOAT64
+    ? lnl_newArray(&call, NL_FLOAT64, 1, n, 0) : NULL;
+  for (k = 0; k < 2; k++) {
+    s.out[2 + k] = NULL;
+    if (jobOption(&v[k]))
+      s.out[2 + k] = lnl_newArray(&call, dtype, 2, n, 0);
+    else
+      lua_pushnil(L);
+  }
+  s.notFinite.row = 0;
+  lnl_routineRun(&call, &r, &s);
+  if (s.notFinite.row > 0)
+    return pushNotFinite(L, &s.notFinite);
+  return (dtype == NL_FLOAT64 ? 4 : 3) + pushInfo(L, &s);
+}
+
+/* syevd and heevd: the same but for the dtype */
+static int hermitian(lua_State *L, const lnl_Routine *r) {
+  static const lnl_Option opts[] = {
+    {"jobz", LNL_OPT_STRING, jobNames},
+    {"uplo", LNL_OPT_STRING, uploNames},
+    {NULL, 0, NULL}
+  };
+  lnl_Call call;
+  lnl_OptValue v[2];
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  int64_t n;
+  lnl_routineArrays(L, &call, r, a);
+  lnl_checkOptions(L, 2, r->fname, opts, v);
+  s.vectors = jobOption(&v[0]);
+  s.uplo = uploOption(&v[1]);
+  n = checkSquare(L, r, a[0]);
+  s.out[0] = lnl_newArray(&call, NL_FLOAT64, 1, &n, 0);
+  lnl_routineRun(&call, r, &s);
+  return 1 + pushInfo(L, &s);
+}
+
+/***
+Eigenvalues of a symmetric matrix and, if asked for, its eigenvectors.
+For float64; the routine for complex128 is `heevd`. The eigenvalues are real
+and come in ascending order. With `jobz = "V"` `A` takes the eigenvectors:
+column `k` belongs to `w[k]`, and the columns are orthonormal.
+
+Only the triangle that `uplo` names is read: the upper one by default, while
+`numlu.linalg.eigh` takes the lower one. Nothing checks that the matrix is
+symmetric. Without eigenvectors this triangle is overwritten with numbers of
+no use and the other one is not touched.
+
+`info = i > 0`: the algorithm did not converge, `w` and `A` have no result. A
+NaN or an infinity in the matrix can lead to this, and as well to `info = 0`
+with NaN in the results.
+LAPACK: `dsyevd` · NumPy: `np.linalg.eigh(a, UPLO="U")`,
+`scipy.linalg.lapack.dsyevd` (computes the eigenvectors unless told
+otherwise) · Fortran: `call syevd(a, w, jobz, uplo, info)`
+@function syevd
+@param A a square matrix (`numlu.array`), float64, overwritten
+@tparam[opt] table opts `jobz`: `"N"` (default) for the eigenvalues alone, or
+`"V"` for the eigenvectors too; `uplo`: `"U"` (default) for the upper triangle
+or `"L"` for the lower
+@return the eigenvalues, a new float64 array
+@treturn integer `info`
+@raise an `error()` for an `A` that is not square, does not lie in memory as
+LAPACK needs it or is read-only, and a dtype other than float64
+@usage local A = numlu.array{{2, 1}, {1, 2}}
+local w, info = numlu.lapack.syevd(A, {jobz = "V"})
+print(w[1], w[2], info)        --> 1.0  3.0  0
+-- the sign of an eigenvector is arbitrary
+print(A:abs())
+--> numlu.array<float64>(2, 2)
+-->   0.7071  0.7071
+-->   0.7071  0.7071
+*/
+static int l_syevd(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.syevd", LNL_REAL, "numlu.lapack.heevd", 1,
+    {{"A", LNL_MATRIX, 1, NULL}}, doSyevd
+  };
+  return hermitian(L, &r);
+}
+
+/***
+Eigenvalues of a Hermitian matrix and, if asked for, its eigenvectors.
+For complex128, otherwise like `syevd`: the eigenvalues are real, a float64
+array in ascending order, and with `jobz = "V"` `A` takes the orthonormal
+eigenvectors. The imaginary parts of the diagonal count as 0.
+LAPACK: `zheevd` · NumPy: `np.linalg.eigh(a, UPLO="U")`,
+`scipy.linalg.lapack.zheevd` · Fortran: `call heevd(a, w, jobz, uplo, info)`
+@function heevd
+@param A a square matrix (`numlu.array`), complex128, overwritten
+@tparam[opt] table opts `jobz`: `"N"` (default) for the eigenvalues alone, or
+`"V"` for the eigenvectors too; `uplo`: `"U"` (default) for the upper triangle
+or `"L"` for the lower
+@return the eigenvalues, a new float64 array
+@treturn integer `info`, as for `syevd`
+@raise an `error()` for an `A` that is not square, does not lie in memory as
+LAPACK needs it or is read-only, and a dtype other than complex128
+@usage local i = numlu.complex.cmplx(0, 1)
+local A = numlu.array{{2, i}, {-i, 2}}
+local w, info = numlu.lapack.heevd(A)
+print(w[1], w[2], info)        --> 1.0  3.0  0
+*/
+static int l_heevd(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.heevd", LNL_CPLX, "numlu.lapack.syevd", 1,
+    {{"A", LNL_MATRIX, 1, NULL}}, doSyevd
+  };
+  return hermitian(L, &r);
+}
+
 /* ---- Norms -------------------------------------------------------------- */
 
 static int doLange(nl_Array *const a[], lnl_Scalars *s) {
@@ -596,13 +813,16 @@ static int l_lange(lua_State *L) {
 /* ---- The submodule ------------------------------------------------------ */
 
 const luaL_Reg lnl_lapackFuncs[] = {
+  {"geev", l_geev},
   {"gesv", l_gesv},
   {"getrf", l_getrf},
   {"getri", l_getri},
   {"getrs", l_getrs},
+  {"heevd", l_heevd},
   {"lange", l_lange},
   {"potrf", l_potrf},
   {"potrs", l_potrs},
+  {"syevd", l_syevd},
   {"trtrs", l_trtrs},
   {NULL, NULL}
 };

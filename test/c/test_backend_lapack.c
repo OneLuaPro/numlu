@@ -7,19 +7,22 @@
 
 /*
 ** test_backend_lapack.c - the workspace of LAPACK and the LAPACK routines of
-** the backend (be-mkl, lapack-solve; design section 10, #59, #68, #113,
-** #115, #291, #293; G121, G123)
+** the backend (be-mkl, lapack-solve, lapack-eig; design section 10, #59,
+** #68, #104, #113, #115, #234, #291, #293, #294; G121, G123, G124)
 **
 ** - Every routine on matrices made from factors with small entries and
 **   powers of two on the diagonal, whose results are known, pivots and info
 **   too, in random lengths (also 0), leading dimensions and numbers of
 **   right-hand sides. Around and between the elements lies a filler, which
 **   must stay, and a triangle that a routine must not read holds NaN.
+** - Eigenvalues and eigenvectors of random matrices against their
+**   definition, the traces of a and a a, and the triangle that must not be
+**   read; NaN and infinities at every place of a matrix for geev.
 ** - Singular and not positive definite matrices, wrong pivots, failed
 **   allocations and everything the routines refuse: what must not be
 **   written then is unchanged.
-** - The way of belapack.h for routines that come later, with two and three
-**   workspaces.
+** - The way of belapack.h for routines that come later, with workspaces of
+**   a fixed length.
 */
 
 #include "nlport.h"
@@ -602,6 +605,287 @@ static void testLange(void) {
   }
 }
 
+/* ---- geev, syevd, heevd -------------------------------------------------- */
+
+/* Small, and sometimes large enough for MKL's blocked ways */
+static int64_t order(int round) {
+  return round % 50 == 49 ? rnd(30, 130) : rnd(0, 7);
+}
+
+/* The values in the n x n matrix a are right as they are; everything around
+   them must be as in the snapshot, which is freed */
+static int around(const nl_Array *a, char *snap) {
+  int64_t i, j;
+  for (j = 0; j < columns(a); j++)
+    for (i = 0; i < rows(a); i++)
+      expect(snap, a, i, j, get(a, i, j));
+  return same(a, snap);
+}
+
+/* The eigenvector k (from 0) of geev from v, whose eigenvalue has the
+   imaginary part im: complex128 as it is, float64 from a pair of columns */
+static nl_Complex component(const nl_Array *v, int64_t i, int64_t k,
+                            double im) {
+  if (v->dtype == NL_COMPLEX128 || im == 0.0)
+    return get(v, i, k);
+  return im > 0.0 ? cz(get(v, i, k).re, get(v, i, k + 1).re)
+    : cz(get(v, i, k - 1).re, -get(v, i, k).re);
+}
+
+/* The largest |a v - w v| (left: |a^H v - conj(w) v|) of the column k, for a
+   vector of length 1 whose largest component is real; infinity if it is not
+   like that */
+static double residual(const nl_Array *a, const nl_Array *v, int64_t k,
+                       nl_Complex w, int left) {
+  const int64_t n = rows(a);
+  double worst = 0.0, squares = 0.0, most = 0.0, im = 0.0;
+  int64_t i, j;
+  for (i = 0; i < n; i++) {
+    const nl_Complex z = component(v, i, k, w.im);
+    const double s = z.re * z.re + z.im * z.im;
+    nl_Complex sum = nl_cmul(conjIf(left, w), cz(-z.re, -z.im));
+    for (j = 0; j < n; j++)
+      sum = mulAdd(opGet(a, left ? BE_CONJTRANS : BE_NOTRANS, i, j),
+                   component(v, j, k, w.im), sum);
+    worst = fmax(worst, absOne(sum));
+    squares += s;
+    if (s > most * (1.0 + 1e-10)) {             /* the first of equals */
+      most = s;
+      im = z.im;
+    } else if (s > most * (1.0 - 1e-10) && fabs(z.im) < fabs(im))
+      im = z.im;
+  }
+  return fabs(squares - 1.0) < 1e-12 && fabs(im) < 1e-14 ? worst : INFINITY;
+}
+
+/* Sum of the eigenvalues and of their squares against the traces of a and
+   a a, relative to the size of the matrix */
+static double traces(const nl_Array *a, nl_Complex sum, nl_Complex squares) {
+  const int64_t n = rows(a);
+  int64_t i, j;
+  for (i = 0; i < n; i++) {
+    sum = nl_csub(sum, get(a, i, i));
+    for (j = 0; j < n; j++)
+      squares = nl_csub(squares, nl_cmul(get(a, i, j), get(a, j, i)));
+  }
+  return n == 0 ? 0.0 : (absOne(sum) + absOne(squares)) / (double)(n * n);
+}
+
+static void testGeev(void) {
+  int round, pairs = 0;
+  for (round = 0; round < ROUNDS; round++) {
+    const int dtype = DTYPES[round % 2], real = dtype == NL_FLOAT64;
+    const int64_t n = order(round);
+    nl_Array *a = matrix(dtype, n, n), *full = matrix(dtype, n, n);
+    nl_Array *w = vector1(dtype, n);
+    nl_Array *wi = real ? vector1(NL_FLOAT64, n) : NULL;
+    nl_Array *vl = round / 2 % 2 ? matrix(dtype, n, n) : NULL;
+    nl_Array *vr = round / 4 % 2 ? matrix(dtype, n, n) : NULL;
+    char *sa = snapshot(a), *sw = snapshot(w), *si = wi ? snapshot(wi) : NULL;
+    char *sl = vl ? snapshot(vl) : NULL, *sr = vr ? snapshot(vr) : NULL;
+    nl_Complex sum = cz(0.0, 0.0), squares = cz(0.0, 0.0);
+    double worst = 0.0;
+    int64_t i, j, k, info = -99;
+    be_NotFinite bad = {-5, -5, 0.5};
+    int inPairs = 1;
+    for (j = 0; j < n; j++)
+      for (i = 0; i < n; i++)
+        put(full, i, j, get(a, i, j));
+    NL_CHECK_I64(be_geev(a, w, wi, vl, vr, NULL, &info, &bad), ==, NL_OK);
+    NL_CHECK(info == 0 && bad.row == -5);
+    for (k = 0; k < n; k++) {
+      const nl_Complex z = real ? cz(get(w, k, 0).re, get(wi, k, 0).re)
+        : get(w, k, 0);
+      if (real && z.im > 0.0) {
+        inPairs &= k + 1 < n && get(w, k + 1, 0).re == z.re
+          && get(wi, k + 1, 0).re == -z.im;
+        pairs++;
+      } else if (real && z.im < 0.0)
+        inPairs &= k > 0 && get(wi, k - 1, 0).re == -z.im;
+      sum = nl_cadd(sum, z);
+      squares = mulAdd(z, z, squares);
+      if (!inPairs)
+        break;
+      if (vl)
+        worst = fmax(worst, residual(full, vl, k, z, 1));
+      if (vr)
+        worst = fmax(worst, residual(full, vr, k, z, 0));
+    }
+    NL_CHECK_MSG(inPairs, "pairs n %d", (int)n);
+    NL_CHECK_F64(traces(full, sum, squares), <, 1e-11);
+    NL_CHECK_F64(worst, <, 1e-10);
+    NL_CHECK(around(a, sa) && around(w, sw) && (!wi || around(wi, si))
+             && (!vl || around(vl, sl)) && (!vr || around(vr, sr)));
+    drop(a);
+    drop(full);
+    drop(w);
+    if (wi)
+      drop(wi);
+    if (vl)
+      drop(vl);
+    if (vr)
+      drop(vr);
+  }
+  NL_CHECK_I64(pairs, >, 100);
+}
+
+/* info > 0. geev: one huge element, with which the QR algorithm of MKL
+   2026.1 gives up; otherwise the largest eigenvalues are +-sqrt(huge
+   a(j, i)). syevd: a NaN, which it does not look for */
+static void testEigInfo(void) {
+  const int64_t n = 50;
+  nl_Array *a = view(NL_FLOAT64, 2, n, n, 1, n), *w = vector1(NL_FLOAT64, n);
+  nl_Array *wi = vector1(NL_FLOAT64, n);
+  int64_t k, info = -99;
+  double most = 0.0;
+  for (k = 0; k < n * n; k++)
+    put(a, k % n, k / n, cz((double)((k * 7919 + 13) % 11 - 5) / 5.0, 0.0));
+  put(a, 2, 1, cz(1e300, 0.0));
+  NL_CHECK_F64(get(a, 1, 2).re, ==, -1.0);
+  NL_CHECK_I64(be_geev(a, w, wi, NULL, NULL, NULL, &info, NULL), ==, NL_OK);
+  for (k = 0; k < n; k++)
+    most = fmax(most, hypot(get(w, k, 0).re, get(wi, k, 0).re));
+  NL_CHECK(info >= 0 && info <= n);
+  NL_CHECK_MSG(info > 0 || fabs(most - 1e150) < 1e140, "largest %g", most);
+  filled(a);
+  put(a, 1, 2, cz(NAN, 0.0));
+  NL_CHECK_I64(be_syevd(BE_UPPER, 0, a, w, NULL, &info), ==, NL_OK);
+  NL_CHECK(info > 0 && info <= n);
+  drop(a);
+  drop(w);
+  drop(wi);
+}
+
+static void writeNan(void *ud) {
+  put(ud, 2, 1, cz(NAN, NAN));
+}
+
+/* geev never gets NaN or an infinity (section 15, M5) */
+static void testNotFinite(void) {
+  const double values[3] = {NAN, INFINITY, -INFINITY};
+  int round;
+  for (round = 0; round < 96; round++) {
+    const int dtype = DTYPES[round % 2], real = dtype == NL_FLOAT64;
+    const int64_t n = 4, i = round / 2 % 4, j = round / 8 % 4;
+    const double v = values[round % 3];
+    const int inIm = !real && round / 4 % 2;
+    nl_Array *a = filled(view(dtype, 2, n, n, 1, n + 1));
+    nl_Array *w = vector1(dtype, n), *vr = matrix(dtype, n, n);
+    nl_Array *wi = real ? vector1(NL_FLOAT64, n) : NULL;
+    char *sa, *sw = snapshot(w), *sr = snapshot(vr);
+    int64_t info = -99;
+    be_NotFinite bad = {0, 0, 0.0};
+    nl_Complex z = get(a, i, j);
+    /* between two columns: no element */
+    put(a, n, 0, cz(NAN, NAN));
+    if (inIm)
+      z.im = v;
+    else
+      z.re = v;
+    put(a, i, j, z);
+    /* a later one does not count: below, or in a later column and above */
+    if (i < n - 1)
+      put(a, n - 1, j, cz(-v, 0.0));
+    if (j < n - 1)
+      put(a, 0, j + 1, cz(-v, 0.0));
+    sa = snapshot(a);
+    NL_CHECK_I64(be_geev(a, w, wi, NULL, vr, NULL, &info, &bad), ==,
+                 NL_ENOTFINITE);
+    NL_CHECK(info == 0 && bad.row == i + 1 && bad.column == j + 1);
+    NL_CHECK(bad.value == v || (v != v && bad.value != bad.value));
+    NL_CHECK_I64(be_geev(a, w, wi, NULL, vr, NULL, &info, NULL), ==,
+                 NL_ENOTFINITE);
+    NL_CHECK(same(a, sa) && same(w, sw) && same(vr, sr));
+    drop(a);
+    drop(w);
+    drop(vr);
+    if (wi)
+      drop(wi);
+  }
+#if defined(NL_TEST_HOOKS)
+  {
+    /* lowMemory runs the collector, and a finalizer may write into a */
+    nl_Array *a = matrix(NL_FLOAT64, 3, 3), *w = vector1(NL_FLOAT64, 3);
+    nl_LowMemory low;
+    int64_t info = -99;
+    be_NotFinite bad = {0, 0, 0.0};
+    low.fn = writeNan;
+    low.ud = a;
+    nl_testFailAlloc(1);
+    NL_CHECK_I64(be_geev(a, w, w, NULL, NULL, &low, &info, &bad), ==,
+                 NL_ENOTFINITE);
+    nl_testFailAlloc(0);
+    NL_CHECK(bad.row == 3 && bad.column == 2);
+    drop(a);
+    drop(w);
+  }
+#endif
+}
+
+/* A Hermitian matrix of small integers */
+static nl_Array *hermitian(int dtype, int64_t n) {
+  nl_Array *a = matrix(dtype, n, n);
+  int64_t i, j;
+  for (j = 0; j < n; j++) {
+    for (i = 0; i < j; i++)
+      put(a, j, i, conjIf(1, get(a, i, j)));
+    put(a, j, j, cz(get(a, j, j).re, 0.0));
+  }
+  return a;
+}
+
+static void testSyevd(void) {
+  int round;
+  for (round = 0; round < ROUNDS; round++) {
+    const int dtype = DTYPES[round % 2], uplo = UPLOS[round / 2 % 2];
+    const int withV = round / 4 % 2;
+    const int64_t n = order(round);
+    nl_Array *full = hermitian(dtype, n), *a = matrix(dtype, n, n);
+    nl_Array *w = vector1(NL_FLOAT64, n);
+    char *sa, *sw = snapshot(w);
+    double sum = 0.0, squares = 0.0, worst = 0.0;
+    int64_t i, j, k, info = -99;
+    int ascending = 1;
+    for (j = 0; j < n; j++)
+      for (i = 0; i < n; i++)
+        put(a, i, j, inTriangle(uplo, i, j) ? get(full, i, j)
+            : cz(NAN, NAN));
+    for (i = 0; i < n; i++)                     /* counts as real */
+      put(a, i, i, cz(get(full, i, i).re, 5.0));
+    sa = snapshot(a);
+    NL_CHECK_I64(be_syevd(uplo, withV, a, w, NULL, &info), ==, NL_OK);
+    NL_CHECK_I64(info, ==, 0);
+    for (k = 0; k < n; k++) {
+      const double e = get(w, k, 0).re;
+      ascending &= k == 0 || get(w, k - 1, 0).re <= e;
+      sum += e;
+      squares += e * e;
+      if (withV)
+        for (i = 0; i < n; i++) {
+          nl_Complex r = nl_cmul(cz(-e, 0.0), get(a, i, k));
+          nl_Complex dot = cz(i == k ? -1.0 : 0.0, 0.0);
+          for (j = 0; j < n; j++) {
+            r = mulAdd(get(full, i, j), get(a, j, k), r);
+            dot = mulAdd(conjIf(1, get(a, j, i)), get(a, j, k), dot);
+          }
+          worst = fmax(worst, absOne(r) + absOne(dot));
+        }
+    }
+    NL_CHECK(ascending);
+    NL_CHECK_F64(traces(full, cz(sum, 0.0), cz(squares, 0.0)), <, 1e-11);
+    NL_CHECK_F64(worst, <, 1e-10);
+    for (j = 0; j < n; j++)                     /* what may be written */
+      for (i = 0; i < n; i++)
+        if (withV || inTriangle(uplo, i, j))
+          expect(sa, a, i, j, get(a, i, j));
+    NL_CHECK_MSG(same(a, sa) && around(w, sw), "syevd %c n %d", uplo,
+                 (int)n);
+    drop(full);
+    drop(a);
+    drop(w);
+  }
+}
+
 /* ---- What the routines refuse -------------------------------------------- */
 
 static void testRefused(void) {
@@ -614,8 +898,9 @@ static void testRefused(void) {
   nl_Array *step = filled(view(NL_FLOAT64, 1, 3, 1, 2, 0));
   nl_Array *p = vector1(NL_INT64, 3), *p4 = vector1(NL_INT64, 4);
   nl_Array *pstep = view(NL_INT64, 1, 3, 1, 2, 0);
-  nl_Array *all[6];
-  char *snap[6];
+  nl_Array *w = vector1(NL_COMPLEX128, 3), *y = vector1(NL_FLOAT64, 3);
+  nl_Array *all[8];
+  char *snap[8];
   int64_t info = -99;
   double r = -1.0;
   int k;
@@ -628,7 +913,9 @@ static void testRefused(void) {
   all[3] = turned;
   all[4] = step;
   all[5] = z;
-  for (k = 0; k < 6; k++)
+  all[6] = w;
+  all[7] = y;
+  for (k = 0; k < 8; k++)
     snap[k] = snapshot(all[k]);
 
 #define REFUSED(call, status) do { \
@@ -652,7 +939,18 @@ static void testRefused(void) {
   REFUSED(be_potrs(U, a, z, &info), NL_EINVAL);
   REFUSED(be_trtrs(U, N, D, a, z, &info), NL_EINVAL);
   NL_CHECK_I64(be_lange('1', i64, NULL, &r), ==, NL_EINVAL);
+  REFUSED(be_geev(i64, p, x, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, NULL, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(z, w, x, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, w, x, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, w, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(z, x, NULL, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, y, z, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(z, w, NULL, NULL, a, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_syevd(U, 0, i64, x, NULL, &info), NL_EINVAL);
+  REFUSED(be_syevd(U, 0, z, w, NULL, &info), NL_EINVAL);
   /* letters */
+  REFUSED(be_syevd('u', 0, a, x, NULL, &info), NL_EINVAL);
   REFUSED(be_getrs('n', a, p, x, NULL, &info, NULL), NL_EINVAL);
   REFUSED(be_potrf('u', a, &info), NL_EINVAL);
   REFUSED(be_potrs('N', a, x, &info), NL_EINVAL);
@@ -672,7 +970,24 @@ static void testRefused(void) {
   REFUSED(be_potrs(U, turned, x, &info), NL_EINVAL);
   REFUSED(be_trtrs(U, N, D, a, step, &info), NL_EINVAL);
   NL_CHECK_I64(be_lange('1', turned, NULL, &r), ==, NL_EINVAL);
+  REFUSED(be_geev(turned, x, y, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, step, y, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, step, NULL, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, y, turned, NULL, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_geev(a, x, y, NULL, turned, NULL, &info, NULL), NL_EINVAL);
+  REFUSED(be_syevd(U, 0, turned, x, NULL, &info), NL_EINVAL);
+  REFUSED(be_syevd(U, 0, a, step, NULL, &info), NL_EINVAL);
   /* shapes */
+  REFUSED(be_geev(wide, x4, x4, NULL, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(tall, x, y, NULL, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(a, x4, y, NULL, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(a, x, x4, NULL, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(a, turned, y, NULL, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(a, x, y, wide, NULL, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_geev(a, x, y, NULL, tall, NULL, &info, NULL), NL_ESHAPE);
+  REFUSED(be_syevd(U, 0, wide, x4, NULL, &info), NL_ESHAPE);
+  REFUSED(be_syevd(U, 0, tall, x, NULL, &info), NL_ESHAPE);
+  REFUSED(be_syevd(U, 0, a, x4, NULL, &info), NL_ESHAPE);
   REFUSED(be_getrf(x, p, &info), NL_ESHAPE);
   REFUSED(be_getrf(wide, p4, &info), NL_ESHAPE);
   REFUSED(be_getrf(tall, p4, &info), NL_ESHAPE);
@@ -701,12 +1016,16 @@ static void testRefused(void) {
   REFUSED(be_getri(a, p, NULL, &info, NULL), NL_ENOMEM);
   nl_testFailAlloc(1);
   NL_CHECK_I64(be_lange('I', a, NULL, &r), ==, NL_ENOMEM);
+  nl_testFailAlloc(1);
+  REFUSED(be_geev(a, x, y, NULL, NULL, NULL, &info, NULL), NL_ENOMEM);
+  nl_testFailAlloc(1);
+  REFUSED(be_syevd(U, 1, a, x, NULL, &info), NL_ENOMEM);
   nl_testFailAlloc(0);
 #endif
 #undef REFUSED
 
   NL_CHECK_F64(r, ==, -1.0);
-  for (k = 0; k < 6; k++)
+  for (k = 0; k < 8; k++)
     NL_CHECK_MSG(same(all[k], snap[k]), "array %d was written", k);
   f32->dtype = NL_INT64;
   drop(a);
@@ -722,68 +1041,36 @@ static void testRefused(void) {
   drop(p);
   drop(p4);
   drop(pstep);
+  drop(w);
+  drop(y);
 }
 
 /* ---- Later routines, the way of belapack.h ------------------------------- */
 
-/* zheevd asks for all three lengths and reads its matrix, w and work from
-   be_matrix, be_columns and be_workAlloc; zgesdd has rwork and iwork of a
-   fixed length */
+/* zgesdd reads its matrix, s and work from be_matrix, be_columns and
+   be_workAlloc, with rwork and iwork of a fixed length; the singular values
+   of a Hermitian matrix are the magnitudes of its eigenvalues */
 static void testLapackWorkspaces(void) {
   const int64_t n = 40;
-  nl_Array *a = view(NL_COMPLEX128, 2, n, n, 1, n + 2);
-  nl_Array *s = view(NL_FLOAT64, 1, n, 1, 1, 0);
-  nl_Array *e = view(NL_FLOAT64, 1, n, 1, 1, 0);
+  nl_Array *a = hermitian(NL_COMPLEX128, n);
   nl_Array *sq = view(NL_COMPLEX128, 2, n, n, 1, n);
-  be_Matrix m, v, ms, me;
+  nl_Array *s = vector1(NL_FLOAT64, n), *e = vector1(NL_FLOAT64, n);
+  be_Matrix v, ms;
   be_Work w;
   nl_Complex q = {0.0, 0.0};
-  double rq = 0.0, sum = 0.0, squares = 0.0, trace = 0.0;
-  MKL_INT nn, ld, lwork = -1, lrwork = -1, liwork = -1, iq = 0, info = -99;
-  MKL_INT one = 1;
-  int64_t i, j;
-  for (j = 0; j < n; j++) {
-    for (i = 0; i < j; i++) {
-      const nl_Complex z = {small(), small()};
-      put(a, i, j, z);
-      put(a, j, i, conjIf(1, z));
-    }
-    put(a, j, j, cz(small(), 0.0));
-    trace += get(a, j, j).re;
-  }
+  double rq = 0.0, a2 = 0.0, b2 = 0.0;
+  MKL_INT nn, ld, lwork = -1, iq = 0, info = -99, one = 1;
+  int64_t i, j, k;
   for (j = 0; j < n; j++)
-    for (i = 0; i < n; i++) {
-      const nl_Complex z = get(a, i, j);
-      put(sq, i, j, z);
-      squares += z.re * z.re + z.im * z.im;
-    }
-  NL_CHECK_I64(be_matrix(a, &m, NULL), ==, NL_OK);
+    for (i = 0; i < n; i++)
+      put(sq, i, j, get(a, i, j));
+  NL_CHECK_I64(be_syevd(BE_LOWER, 0, a, e, NULL, &k), ==, NL_OK);
+  NL_CHECK_I64(k, ==, 0);
   NL_CHECK_I64(be_matrix(sq, &v, NULL), ==, NL_OK);
   NL_CHECK_I64(be_columns(s, &ms, NULL), ==, NL_OK);
-  NL_CHECK_I64(be_columns(e, &me, NULL), ==, NL_OK);
   be_threadArm();
-  nn = m.n;
-  ld = m.ld;
-  zheevd("V", "L", &nn, (MKL_Complex16 *)m.p, &ld, (double *)me.p,
-         (MKL_Complex16 *)&q, &lwork, &rq, &lrwork, &iq, &liwork, &info);
-  NL_CHECK_I64(info, ==, 0);
-  NL_CHECK_I64(iq, >=, 3 + 5 * n);      /* the minimum LAPACK documents */
-  NL_CHECK_I64(be_workAlloc(&w, NL_COMPLEX128, be_workQuery(q.re),
-                            be_workQuery(rq), iq, NULL), ==, NL_OK);
-  lwork = w.lwork;
-  lrwork = w.lrwork;
-  liwork = w.liwork;
-  zheevd("V", "L", &nn, (MKL_Complex16 *)m.p, &ld, (double *)me.p,
-         (MKL_Complex16 *)w.work, &lwork, w.rwork, &lrwork,
-         (MKL_INT *)w.iwork, &liwork, &info);
-  be_workFree(&w);
-  NL_CHECK_I64(info, ==, 0);
-  for (i = 0; i < n; i++)
-    sum += get(e, i, 0).re;
-  NL_CHECK_F64(fabs(sum - trace), <, 1e-10);
-
+  nn = v.n;
   ld = v.ld;
-  lwork = -1;
   zgesdd("N", &nn, &nn, (MKL_Complex16 *)v.p, &ld, (double *)ms.p,
          (MKL_Complex16 *)&q, &one, (MKL_Complex16 *)&q, &one,
          (MKL_Complex16 *)&q, &lwork, &rq, &iq, &info);
@@ -797,16 +1084,11 @@ static void testLapackWorkspaces(void) {
          &info);
   be_workFree(&w);
   NL_CHECK_I64(info, ==, 0);
-  /* both give the Frobenius norm of the matrix */
-  {
-    double a2 = 0.0, b2 = 0.0;
-    for (i = 0; i < n; i++) {
-      a2 += get(e, i, 0).re * get(e, i, 0).re;
-      b2 += get(s, i, 0).re * get(s, i, 0).re;
-    }
-    NL_CHECK_F64(fabs(a2 - squares), <, 1e-12 * squares);
-    NL_CHECK_F64(fabs(b2 - squares), <, 1e-12 * squares);
+  for (i = 0; i < n; i++) {
+    a2 += get(e, i, 0).re * get(e, i, 0).re;
+    b2 += get(s, i, 0).re * get(s, i, 0).re;
   }
+  NL_CHECK_F64(fabs(a2 - b2), <, 1e-12 * a2);
   drop(a);
   drop(s);
   drop(e);
@@ -815,12 +1097,12 @@ static void testLapackWorkspaces(void) {
 
 /* ---- The thread-exit hook (G62) ------------------------------------------ */
 
-#define ROUTINES 8
+#define ROUTINES 10
 
 /* One routine per thread: each must have armed the hook itself */
 static void oneRoutine(void *arg) {
   nl_Array *a = matrix(NL_FLOAT64, 3, 3), *x = vector1(NL_FLOAT64, 3);
-  nl_Array *p = vector1(NL_INT64, 3);
+  nl_Array *y = vector1(NL_FLOAT64, 3), *p = vector1(NL_INT64, 3);
   int64_t info = 0, k;
   double r;
   int st = NL_EINVAL;
@@ -836,11 +1118,14 @@ static void oneRoutine(void *arg) {
   case 5: st = be_potrs(BE_UPPER, a, x, &info); break;
   case 6: st = be_trtrs(BE_UPPER, BE_NOTRANS, BE_NONUNIT, a, x, &info); break;
   case 7: st = be_lange('1', a, NULL, &r); break;
+  case 8: st = be_geev(a, x, y, NULL, NULL, NULL, &info, NULL); break;
+  case 9: st = be_syevd(BE_UPPER, 0, a, x, NULL, &info); break;
   default: break;
   }
   NL_CHECK_I64(st, ==, NL_OK);
   drop(a);
   drop(x);
+  drop(y);
   drop(p);
 }
 
@@ -876,6 +1161,10 @@ int main(void) {
   NL_RUN(testPotrf);
   NL_RUN(testTrtrs);
   NL_RUN(testLange);
+  NL_RUN(testGeev);
+  NL_RUN(testEigInfo);
+  NL_RUN(testNotFinite);
+  NL_RUN(testSyevd);
   NL_RUN(testRefused);
   NL_RUN(testLapackWorkspaces);
   NL_RUN(testArmed);

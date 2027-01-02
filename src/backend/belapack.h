@@ -7,8 +7,8 @@
 
 /*
 ** belapack.h - the LAPACK routines of the backend and what each of them
-** needs (tasks be-mkl and lapack-solve; design section 10, #59, #68, #115,
-** #164, #291, #293; G121, G123)
+** needs (tasks be-mkl, lapack-solve and lapack-eig; design section 10, #59,
+** #68, #104, #115, #164, #234, #291, #293, #294; G121, G123, G124)
 **
 ** LAPACK is called through its Fortran interface (dgetri), never through
 ** LAPACKE, which allocates the workspace itself and has a switch for the
@@ -83,7 +83,7 @@ int be_workAlloc(be_Work *w, int dtype, int64_t lwork, int64_t lrwork,
    and twice. */
 void be_workFree(be_Work *w);
 
-/* ---- Linear systems (behind numlu.lapack and numlu.linalg) --------------
+/* ---- The routines (behind numlu.lapack and numlu.linalg) ----------------
 ** One function per generic name, which picks the routine by the dtype of
 ** the matrix: float64 or complex128. Matrices are LAPACK-ready (be_matrix);
 ** b may be 1-D, one right-hand side (be_columns); ipiv is an int64 array
@@ -94,14 +94,17 @@ void be_workFree(be_Work *w);
 ** i > 0 for what the routine says about the element i. Otherwise nothing
 ** was computed or written and *info is 0: NL_EINVAL for a dtype, a letter or
 ** a layout that does not fit, NL_ESHAPE for lengths that do not belong
-** together, and where the function says so NL_ENOMEM and NL_EINDEX. They
-** borrow every argument; that the written ones may be written and share no
-** memory with the others is the caller's to check, as in beblas.h. */
+** together, and where the function says so NL_ENOMEM, NL_EINDEX and
+** NL_ENOTFINITE. They borrow every argument; that the written ones may be
+** written and share no memory with the others is the caller's to check, as
+** in beblas.h. */
 
 #define BE_UPPER   'U'          /* uplo: the triangle that is read and */
 #define BE_LOWER   'L'          /* written; the other one is not touched */
 #define BE_NONUNIT 'N'          /* diag */
 #define BE_UNIT    'U'          /* the diagonal is 1 and not read */
+
+/* -- Linear systems -- */
 
 /* a = P L U, m x n, in place; ipiv takes min(m, n) pivots. info i: U(i, i)
    is 0; the factors are complete. */
@@ -146,5 +149,46 @@ int be_trtrs(int uplo, int op, int diag, const nl_Array *a,
    elements. lange has no info. NL_ENOMEM only for 'I'. */
 int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
              double *r);
+
+/* -- Eigenvalues -- */
+
+/* The first element of a matrix, in column order, that is not finite: its
+   row and column from 1, and its value, NaN or an infinity; for complex128
+   the real part, or the imaginary part if the real one is finite. row is 0
+   if there is none. */
+typedef struct be_NotFinite {
+  int64_t row, column;
+  double value;
+} be_NotFinite;
+
+/* Eigenvalues and, if asked for, eigenvectors of a general matrix, which is
+   overwritten. complex128: w takes the n eigenvalues, wi is NULL. float64:
+   w takes their real and wi, float64 too, their imaginary parts; the two of
+   a conjugate pair follow each other, the one with the positive imaginary
+   part first. vl and vr, n x n or NULL, take the left (u^H a = lambda u^H)
+   and the right eigenvectors (a v = lambda v) as columns of length 1 whose
+   largest component is real; of a pair in the columns j and j + 1 of a
+   float64 matrix they hold the real and the imaginary part of the first.
+
+   With NaN or an infinity in a MKL's geev crashes (section 15, M5, #234),
+   so the elements are checked first, after everything that can run other
+   code: NL_ENOTFINITE, and *bad (may be NULL) is the first one. NL_ENOMEM
+   without room for the workspace; a is unchanged then too.
+
+   info i: the QR algorithm did not converge; only the eigenvalues after the
+   i-th are right, and vl and vr have no eigenvectors. */
+int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
+            const nl_Array *vl, const nl_Array *vr,
+            const nl_LowMemory *lowMemory, int64_t *info,
+            be_NotFinite *bad);
+
+/* Eigenvalues, ascending, of a symmetric (syevd) or Hermitian matrix
+   (heevd) into the float64 array w; uplo is the triangle that is read, a
+   finite imaginary part of the diagonal counts as 0. The other triangle is
+   written only if vectors is not 0: then a becomes the matrix of the
+   orthonormal eigenvectors. NL_ENOMEM as in be_geev. info i: did not
+   converge, w and a have no result. */
+int be_syevd(int uplo, int vectors, const nl_Array *a, const nl_Array *w,
+             const nl_LowMemory *lowMemory, int64_t *info);
 
 #endif /* BELAPACK_H */

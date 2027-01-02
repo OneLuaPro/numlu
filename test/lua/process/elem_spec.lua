@@ -12,11 +12,11 @@
 -- (sort_spec.lua, task sel-sort) and of take, put, pack, nonzero and the
 -- masks of assign and fill (select_spec.lua, write_spec.lua, task
 -- sel-index), references of numlu.blas (blas_spec.lua, task
--- blas-routines), and both of numlu.lapack (lapack_spec.lua, task
--- lapack-solve). Runs against the test copy of the module, which counts
--- references and makes allocations fail, in a process of its own. The
--- expected dtypes are the rows of the API catalog, section 21, the expected
--- values what Lua and lcomplex compute.
+-- blas-routines), and both of numlu.lapack (lapack_spec.lua, tasks
+-- lapack-solve and lapack-eig). Runs against the test copy of the module,
+-- which counts references and makes allocations fail, in a process of its
+-- own. The expected dtypes are the rows of the API catalog, section 21, the
+-- expected values what Lua and lcomplex compute.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -1067,15 +1067,21 @@ describe("numlu.lapack", function()
       collectgarbage()
    end)
 
-   -- The name, whether the call allocates something, the arguments
+   -- The name, what the call allocates in this order, the arguments
    local function calls()
-      local A, b = numlu.eye(3), numlu.ones(3)
-      local p = numlu.array({1, 2, 3}, INT)
-      return {{"gesv", true, A, b}, {"getrf", true, A},
-              {"getrs", true, A, p, b}, {"getri", true, A, p},
-              {"potrf", false, A}, {"potrs", false, A, b},
-              {"trtrs", false, A, b}, {"lange", true, A, "I"},
-              {"lange", false, A, "1"}}
+      local A, C = numlu.eye(3), numlu.eye(3, {dtype = "complex128"})
+      local b, p = numlu.ones(3), numlu.array({1, 2, 3}, INT)
+      local work = "the workspace of the routine"
+      local i, d, z = "an array of shape 3 of int64",
+         "an array of shape 3 of float64", "an array of shape 3 of complex128"
+      return {{"gesv", {i}, A, b}, {"getrf", {i}, A},
+              {"getrs", {work}, A, p, b}, {"getri", {work}, A, p},
+              {"potrf", {}, A}, {"potrs", {}, A, b}, {"trtrs", {}, A, b},
+              {"lange", {work}, A, "I"}, {"lange", {}, A, "1"},
+              {"geev", {d, d, "an array of shape 3x3 of float64", work}, A,
+               {jobvr = "V"}},
+              {"geev", {z, work}, C}, {"syevd", {d, work}, A, {jobz = "V"}},
+              {"heevd", {d, work}, C}}
    end
 
    local function released(c)
@@ -1089,15 +1095,20 @@ describe("numlu.lapack", function()
    it("gives its references and its workspace back", function()
       collectgarbage()
       collectgarbage("stop")
-      local ipiv = -numlu.memstats().live_bytes
-      numlu.zeros(3, INT)
-      ipiv = ipiv + numlu.memstats().live_bytes
       for _, c in ipairs(calls()) do
          local before = numlu.memstats().live_bytes
-         local r = lapack[c[1]](table.unpack(c, 3))
-         assert.equals(before + (numlu.isarray(r) and ipiv or 0),
-                       numlu.memstats().live_bytes)
+         local r = table.pack(lapack[c[1]](table.unpack(c, 3)))
+         local got = numlu.memstats().live_bytes - before
          released(c)
+         -- what it returns takes as much as arrays made elsewhere
+         before = before + got
+         for k = 1, r.n do
+            if numlu.isarray(r[k]) then
+               assert.equals(1, refs(r[k]))
+               r[k]:copy()
+            end
+         end
+         assert.equals(numlu.memstats().live_bytes - before, got)
       end
       -- a wrong pivot is found while the arrays are held
       local c = {"getrs", true, numlu.eye(2), numlu.array({1, 3}, INT),
@@ -1111,25 +1122,47 @@ describe("numlu.lapack", function()
 
    it("says so if there is no memory, and has written nothing", function()
       for _, c in ipairs(calls()) do
-         local f, name, allocates = lapack[c[1]], c[1], c[2]
-         garbage(function() failAlloc(1) end)
-         failAlloc(1)
-         local ok, msg = pcall(f, table.unpack(c, 3))
-         failAlloc(0)
-         assert.equals(not allocates, ok, msg)
-         if allocates then
-            assert.equals(("numlu.lapack.%s: not enough memory for %s"):format(
-                             name, (name == "gesv" or name == "getrf")
-                                and "an array of shape 3 of int64"
-                                or "the workspace of the routine"), msg)
-            assert.array_equal(numlu.eye(3), c[3])
+         local f, name = lapack[c[1]], c[1]
+         for n = 1, #c[2] + 1 do
+            garbage(function() failAlloc(1) end)
+            failAlloc(n)
+            local ok, msg = pcall(f, table.unpack(c, 3))
+            collectgarbage()                    -- runs what has not run yet
+            failAlloc(0)
+            assert.equals(n > #c[2], ok, msg)
+            if not ok then
+               assert.equals(("numlu.lapack.%s: not enough memory for %s")
+                                :format(name, c[2][n]), msg)
+               assert.array_equal(numlu.eye(3, {dtype = c[3].dtype}), c[3])
+            end
+            released(c)
          end
-         released(c)
          -- one failed attempt alone is made up for by a collection
-         failAlloc(1)
-         f(table.unpack(c, 3))
-         failAlloc(0)
+         for n = 1, #c[2] + 1 do
+            failAlloc(n)
+            f(table.unpack(c, 3))
+            failAlloc(0)
+         end
       end
+   end)
+
+   it("geev looks for NaN after the last finalizer", function()
+      -- while it allocates wr, wi and its workspace
+      for n = 1, 3 do
+         local A = numlu.eye(3)
+         garbage(function() A:set(3, 2, numlu.nan) end)
+         failAlloc(n)
+         local wr, msg = lapack.geev(A)
+         assert.is_nil(wr)
+         assert.equals("input contains NaN at (3, 2)", msg)
+         assert.equals(1, refs(A))
+      end
+      -- and the matrix stays while the routine runs
+      local A = numlu.eye(3)
+      garbage(function() free(A) end)
+      failAlloc(3)
+      local wr = lapack.geev(A)
+      assert.array_equal(numlu.ones(3), wr)
    end)
 
    it("checks the pivots after the last finalizer", function()

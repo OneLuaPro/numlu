@@ -7,7 +7,7 @@
 
 /*
 ** belapack.c - LAPACK routines through the Fortran interface and their
-** workspace (tasks be-mkl and lapack-solve; see belapack.h)
+** workspace (tasks be-mkl, lapack-solve and lapack-eig; see belapack.h)
 */
 
 #include "belapack.h"
@@ -18,6 +18,7 @@
 #include "bebase.h"
 #include "beblas.h"
 #include "bemkl.h"
+#include "nlcomplex.h"
 #include "nldtype.h"
 
 /* ---- The workspace ------------------------------------------------------ */
@@ -357,5 +358,175 @@ int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
     ? dlange(&which, &m, &n, (const double *)ma.p, &lda, rwork)
     : zlange(&which, &m, &n, (const MKL_Complex16 *)ma.p, &lda, rwork);
   be_workFree(&w);
+  return NL_OK;
+}
+
+/* ---- Eigenvalues -------------------------------------------------------- */
+
+/* The n eigenvalues, or their parts, go into the vector w of dtype */
+static int eigenvalues(const nl_Array *w, int dtype, int64_t n, void **p) {
+  be_Matrix m;
+  int st;
+  if (w->dtype != dtype)
+    return NL_EINVAL;
+  if (w->ndim != 1)
+    return NL_ESHAPE;
+  if ((st = be_columns(w, &m, NULL)) != NL_OK)
+    return st;
+  *p = m.p;
+  return m.m == n ? NL_OK : NL_ESHAPE;
+}
+
+/* The n x n matrix for eigenvectors; without one (v is NULL) LAPACK still
+   wants a leading dimension */
+static int eigenvectors(const nl_Array *v, int dtype, int64_t n,
+                        be_Matrix *m) {
+  int st;
+  memset(m, 0, sizeof *m);
+  m->ld = 1;
+  if (v == NULL)
+    return NL_OK;
+  if (v->dtype != dtype)
+    return NL_EINVAL;
+  if ((st = be_matrix(v, m, NULL)) != NL_OK)
+    return st;
+  return m->m == n && m->n == n ? NL_OK : NL_ESHAPE;
+}
+
+/* NL_ENOTFINITE, and where, if the matrix has NaN or an infinity */
+static int checkFinite(const be_Matrix *m, int dtype, be_NotFinite *bad) {
+  const int64_t parts = dtype == NL_COMPLEX128 ? 2 : 1;
+  int64_t j, k;
+  for (j = 0; j < m->n; j++) {
+    const double *p = (const double *)m->p + j * m->ld * parts;
+    for (k = 0; k < m->m * parts; k++)
+      if (!nl_isfinite(p[k])) {
+        if (bad != NULL) {
+          bad->row = k / parts + 1;
+          bad->column = j + 1;
+          bad->value = p[k];
+        }
+        return NL_ENOTFINITE;
+      }
+  }
+  return NL_OK;
+}
+
+/* What ?geev takes, checked */
+typedef struct Geev {
+  int dtype;
+  be_Matrix a, vl, vr;
+  void *w, *wi;
+} Geev;
+
+/* ?geev with the workspace work of lwork elements, or the query */
+static MKL_INT callGeev(const Geev *g, void *work, MKL_INT lwork,
+                        double *rwork) {
+  const char jobvl = g->vl.p != NULL ? 'V' : 'N';
+  const char jobvr = g->vr.p != NULL ? 'V' : 'N';
+  const MKL_INT n = g->a.n, lda = g->a.ld, ldvl = g->vl.ld, ldvr = g->vr.ld;
+  MKL_INT inf = 0;
+  if (g->dtype == NL_FLOAT64)
+    dgeev(&jobvl, &jobvr, &n, (double *)g->a.p, &lda, (double *)g->w,
+          (double *)g->wi, (double *)g->vl.p, &ldvl, (double *)g->vr.p,
+          &ldvr, (double *)work, &lwork, &inf);
+  else
+    zgeev(&jobvl, &jobvr, &n, (MKL_Complex16 *)g->a.p, &lda,
+          (MKL_Complex16 *)g->w, (MKL_Complex16 *)g->vl.p, &ldvl,
+          (MKL_Complex16 *)g->vr.p, &ldvr, (MKL_Complex16 *)work, &lwork,
+          rwork, &inf);
+  return inf;
+}
+
+int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
+            const nl_Array *vl, const nl_Array *vr,
+            const nl_LowMemory *lowMemory, int64_t *info,
+            be_NotFinite *bad) {
+  Geev g;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  double rq = 0.0;
+  int st;
+  *info = 0;
+  if (!computes(a) || (wi != NULL) != (a->dtype == NL_FLOAT64))
+    return NL_EINVAL;
+  g.dtype = a->dtype;
+  g.wi = NULL;
+  if ((st = be_matrix(a, &g.a, NULL)) != NL_OK)
+    return st;
+  if (g.a.m != g.a.n)
+    return NL_ESHAPE;
+  if ((st = eigenvalues(w, a->dtype, g.a.n, &g.w)) != NL_OK
+      || (wi != NULL
+          && (st = eigenvalues(wi, NL_FLOAT64, g.a.n, &g.wi)) != NL_OK)
+      || (st = eigenvectors(vl, a->dtype, g.a.n, &g.vl)) != NL_OK
+      || (st = eigenvectors(vr, a->dtype, g.a.n, &g.vr)) != NL_OK)
+    return st;
+  be_threadArm();
+  *info = callGeev(&g, &q, -1, &rq);
+  if (*info != 0)
+    return NL_OK;
+  st = be_workAlloc(&wk, a->dtype, be_workQuery(q.re),
+                    a->dtype == NL_COMPLEX128 ? 2 * g.a.n : 0, 0, lowMemory);
+  if (st != NL_OK)
+    return st;
+  /* only now: lowMemory can run finalizers, which may write into a */
+  if ((st = checkFinite(&g.a, a->dtype, bad)) == NL_OK)
+    *info = callGeev(&g, wk.work, wk.lwork, wk.rwork);
+  be_workFree(&wk);
+  return st;
+}
+
+/* ?syevd or ?heevd with the workspace wk, whose lengths are -1 for the
+   query */
+static MKL_INT callSyevd(char jobz, char uplo, int dtype,
+                         const be_Matrix *ma, double *w, const be_Work *wk) {
+  const MKL_INT n = ma->n, lda = ma->ld, lwork = wk->lwork;
+  const MKL_INT lrwork = wk->lrwork, liwork = wk->liwork;
+  MKL_INT inf = 0;
+  if (dtype == NL_FLOAT64)
+    dsyevd(&jobz, &uplo, &n, (double *)ma->p, &lda, w, (double *)wk->work,
+           &lwork, (MKL_INT *)wk->iwork, &liwork, &inf);
+  else
+    zheevd(&jobz, &uplo, &n, (MKL_Complex16 *)ma->p, &lda, w,
+           (MKL_Complex16 *)wk->work, &lwork, wk->rwork, &lrwork,
+           (MKL_INT *)wk->iwork, &liwork, &inf);
+  return inf;
+}
+
+int be_syevd(int uplo, int vectors, const nl_Array *a, const nl_Array *w,
+             const nl_LowMemory *lowMemory, int64_t *info) {
+  const char jobz = vectors ? 'V' : 'N', ul = (char)uplo;
+  be_Matrix ma;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  double rq = 0.0;
+  int64_t iq = 0;
+  void *pw;
+  int st;
+  *info = 0;
+  if (!computes(a) || !isUplo(uplo))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK)
+    return st;
+  if (ma.m != ma.n)
+    return NL_ESHAPE;
+  if ((st = eigenvalues(w, NL_FLOAT64, ma.n, &pw)) != NL_OK)
+    return st;
+  be_threadArm();
+  memset(&wk, 0, sizeof wk);
+  wk.work = &q;
+  wk.rwork = &rq;
+  wk.iwork = &iq;
+  wk.lwork = wk.lrwork = wk.liwork = -1;
+  *info = callSyevd(jobz, ul, a->dtype, &ma, (double *)pw, &wk);
+  if (*info != 0)
+    return NL_OK;
+  st = be_workAlloc(&wk, a->dtype, be_workQuery(q.re), be_workQuery(rq), iq,
+                    lowMemory);
+  if (st != NL_OK)
+    return st;
+  *info = callSyevd(jobz, ul, a->dtype, &ma, (double *)pw, &wk);
+  be_workFree(&wk);
   return NL_OK;
 }

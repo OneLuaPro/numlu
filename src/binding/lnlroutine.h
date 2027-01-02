@@ -8,8 +8,8 @@
 /*
 ** lnlroutine.h - what the functions of numlu.blas and numlu.lapack share:
 ** the checks of their arrays and the call of the backend (tasks
-** blas-routines and lapack-solve; design sections 5 and 10, #31, #59, #93,
-** #167, #291, #292, #293; G121, G122, G123)
+** blas-routines, lapack-solve and lapack-eig; design sections 5 and 10,
+** #31, #59, #93, #167, #291, #292, #293, #294; G121, G122, G123, G124)
 **
 ** A routine is an lnl_Routine, the table of its array arguments, and a
 ** function compute that makes the one call of beblas.h or belapack.h. The
@@ -21,7 +21,7 @@
 **                         call cannot differ), the written ones writable
 **                         and apart from the others
 **   the function itself   options, scalars, the lengths that have to fit,
-**                         then the arrays it returns (ipiv)
+**                         then the arrays it returns (out)
 **   lnl_routineRun()      holds the arrays, computes, gives them up again
 **
 ** Nothing is converted or copied: an array that does not fit is an error
@@ -38,6 +38,7 @@
 
 #include "lua.h"
 
+#include "belapack.h"
 #include "lnlcall.h"
 #include "lnloptions.h"
 #include "nlarray.h"
@@ -45,6 +46,7 @@
 #include "nlselect.h"
 
 #define LNL_MAXARRAYS 3
+#define LNL_MAXOUT 4              /* new arrays that a routine returns */
 
 /* The dtypes of a routine */
 #define LNL_BOTH 0                /* float64 and complex128 */
@@ -76,13 +78,18 @@ typedef struct lnl_Scalars {
   int uplo, diag, norm;           /* the letters of belapack.h */
   nl_Complex alpha, beta;         /* alpha also the a of axpy and scal */
   int isReal;                     /* scal: a was a Lua number */
-  const nl_Array *ipiv;           /* the new array for the pivots */
+  int vectors;                    /* syevd, heevd: {jobz = "V"} */
+  const nl_Array *out[LNL_MAXOUT]; /* the new arrays for the routine to
+                                     fill, as the function orders them;
+                                     NULL for one that is not wanted */
   const nl_LowMemory *lowMemory;  /* set by lnl_routineRun */
   nl_Complex z;                   /* results */
   double d;
   int64_t k;                      /* an index, or info */
   nl_BadIndex bad;                /* a wrong pivot; at is 0 if there is
                                      none */
+  be_NotFinite notFinite;         /* geev: NaN or an infinity in the matrix;
+                                     row is 0 if there is none */
 } lnl_Scalars;
 
 typedef struct lnl_Routine {

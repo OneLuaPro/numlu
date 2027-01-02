@@ -135,6 +135,11 @@ The complete rules for the dtype of a result and for NaN are in
   in `B`. Pivots count from 1. `uplo = "U"`, the upper triangle, is the
   default, as in `dpotrf`; `np.linalg.cholesky` takes the lower one, which
   is `lapack.potrf(A, {uplo = "L"})`.
+- **`lapack.geev`, `syevd` and `heevd` compute eigenvectors only when
+  asked**: `{jobvr = "V"}`, `{jobz = "V"}`. SciPy's `dgeev` and `dsyevd`
+  compute them by default. `syevd` and `heevd` take the upper triangle, as
+  SciPy's do; `np.linalg.eigh` takes the lower one. The eigenvectors replace
+  the matrix.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
 - **Sums are pairwise along every axis**, and the elements are taken in the
@@ -367,6 +372,12 @@ matrices</td>
 <code>numlu.lapack.getrs(A, ipiv, B)</code></td></tr>
 <tr><td><code>scipy.linalg.cho_solve((c, False), b)</code></td>
 <td><code>numlu.lapack.potrs(A, B)</code></td></tr>
+<tr><td><code>scipy.linalg.lapack.dgeev(a, compute_vl=0)</code></td>
+<td><code>numlu.lapack.geev(A, {jobvr = "V"})</code></td></tr>
+<tr><td><code>scipy.linalg.lapack.dsyevd(a)</code>,
+<code>zheevd(a)</code></td>
+<td><code>numlu.lapack.syevd(A, {jobz = "V"})</code>,
+<code>numlu.lapack.heevd(A, {jobz = "V"})</code></td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>
