@@ -172,11 +172,26 @@ local function checkSum(numlu)
    end
 end
 
+-- One product of MKL's BLAS, with every scalar and a transposed matrix
+-- (#292)
+local function checkBlas(numlu)
+   local A = numlu.array{{1, 2}, {3, 4}, {5, 6}}
+   local C = numlu.ones(2, 2)
+   numlu.blas.gemm(A, A, C, {transa = "T", alpha = 2, beta = -1})
+   -- 2 * A^T A - 1, in column order
+   for k, want in ipairs{69, 87, 87, 111} do
+      if C[k] ~= want then
+         fail("element %d of numlu.blas.gemm is %s, expected %s", k, C[k],
+              want)
+      end
+   end
+end
+
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
 -- _VERSION, _BACKEND, numlu.complex, the function table of the C API, two
 -- small arrays, complex products and quotients, a subnormal number,
--- isnan and a sum.
+-- isnan, a sum and a matrix product of numlu.blas.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -230,6 +245,7 @@ function smokecheck.load(req)
    checkSubnormal(numlu)
    checkNan(numlu)
    checkSum(numlu)
+   checkBlas(numlu)
 
    return numlu, {
       "numlu          " .. cmod,

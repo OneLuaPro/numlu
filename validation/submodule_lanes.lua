@@ -7,24 +7,25 @@
 -- 6, #58, #210, #211, #223). lanes passes a C function or the metatable
 -- of the arrays by a name that each state takes from the modules it
 -- registered (lanes.require in the main state, the "required" list of a
--- lane), so both sides must register the same modules. The submodules
--- have no functions of their own yet; the task that adds the first ones
--- passes one of them here as well, and then the pairs of "root" and
--- "both" fail, because lanes names it after the module registered last
--- (measured with the prototype, #223).
+-- lane), so both sides must register the same modules. lanes names a
+-- function of a submodule after the module registered last:
+-- "numlu/blas/nrm2" if only numlu is registered, "numlu.blas/nrm2" if
+-- numlu.blas is too; so it passes only if numlu.blas is registered on both
+-- sides or on neither (#292).
 --
 -- Usage: lua submodule_lanes.lua detail
 --          lanes.require "numlu" and required = {"numlu"}: every way of
 --          passing arrays and functions, one image, options per state
 --        lua submodule_lanes.lua <main> <lane>
 --          main: root (lanes.require "numlu"), plain (lanes.require
---          "numlu", then a plain require "numlu.linalg"), sub
---          (lanes.require "numlu.linalg"), both (lanes.require of the
+--          "numlu", then a plain require "numlu.blas"), sub
+--          (lanes.require "numlu.blas"), both (lanes.require of the
 --          two, in this order); lane: root (required = {"numlu"}), sub
---          ({"numlu.linalg"}), both ({"numlu", "numlu.linalg"}), none
---          (the lane body calls require itself); one line: the transfers
---          work or fail as expected (they work where both states
---          registered numlu itself)
+--          ({"numlu.blas"}), both ({"numlu", "numlu.blas"}), none
+--          (the lane body calls require itself); two lines: arrays and
+--          functions of the core work or fail as expected (they work
+--          where both states registered numlu itself), and so does a
+--          function of the submodule
 -- Prints one line per check.
 
 local val = dofile((arg[0]:gsub("[^/\\]*$", "valrun.lua")))
@@ -32,14 +33,14 @@ local mode, laneload = arg[1] or "detail", arg[2]
 local lanes = require("lanes").configure()
 local numlu
 if mode == "sub" then
-   lanes.require("numlu.linalg")
+   lanes.require("numlu.blas")
    numlu = package.loaded.numlu
 else
    numlu = lanes.require("numlu")
    if mode == "both" then
-      lanes.require("numlu.linalg")
+      lanes.require("numlu.blas")
    elseif mode == "plain" then
-      assert(require("numlu.linalg") == numlu.linalg)
+      assert(require("numlu.blas") == numlu.blas)
    end
 end
 
@@ -47,9 +48,9 @@ local opts = {}
 if mode == "detail" or laneload == "root" then
    opts.required = {"numlu"}
 elseif laneload == "sub" then
-   opts.required = {"numlu.linalg"}
+   opts.required = {"numlu.blas"}
 elseif laneload == "both" then
-   opts.required = {"numlu", "numlu.linalg"}
+   opts.required = {"numlu", "numlu.blas"}
 end
 
 -- Seconds a Linda waits; short where the transfer is expected to fail
@@ -105,6 +106,16 @@ local transfers = {
    end},
 }
 
+-- A function of a submodule as an upvalue of a lane. The lane makes the
+-- array itself, so that only the function is passed.
+local function submodule()
+   local nrm2 = numlu.blas.nrm2
+   local h = lanes.gen("*", opts, function()
+      return nrm2(require("numlu").array{3, 4})
+   end)()
+   return h[1] == 5
+end
+
 if mode ~= "detail" then
    local works, none, first = true, true, nil
    for _, t in ipairs(transfers) do
@@ -123,9 +134,18 @@ if mode ~= "detail" then
              string.format("main %-5s lane %-4s %s", mode, laneload,
                            works and "all transfers work"
                               or ("fails, " .. first)))
+   local subMain = mode == "sub" or mode == "both"
+   local subLane = laneload == "sub" or laneload == "both"
+   local ok, res = pcall(submodule)
+   val.check((ok and res) == (laneload ~= "none" and subMain == subLane),
+             string.format("main %-5s lane %-4s a function of numlu.blas %s",
+                           mode, laneload,
+                           ok and (res and "works" or "wrong result")
+                              or ("fails, " .. msg(res))))
    return
 end
 
+transfers[#transfers + 1] = {"function of numlu.blas", submodule}
 for _, t in ipairs(transfers) do
    local ok, res = pcall(t[2])
    val.check(ok and res, "root/root " .. t[1] .. (ok and "" or ": "

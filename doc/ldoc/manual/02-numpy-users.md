@@ -123,6 +123,12 @@ The complete rules for the dtype of a result and for NaN are in
   `U * s @ Vh` silently computes a wrong result.
 - **`eig` of a real matrix always returns complex128 eigenvalues**, also
   when all are real; NumPy's result type depends on the values.
+- **`numlu.blas` never copies and never converts**: `scipy.linalg.blas`
+  copies an array that does not fit, and then writes into the copy;
+  `numlu.blas` raises an error that says what to do. Its functions have no
+  prefix for the dtype and take the arrays first: `dgemm(2.0, a, b)` is
+  `blas.gemm(A, B, C, {alpha = 2})`, where `C` exists already. `iamax`
+  counts from 1.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
 - **Sums are pairwise along every axis**, and the elements are taken in the
@@ -347,6 +353,8 @@ matrices</td>
 <code>A * (180 / math.pi)</code></td></tr>
 <tr><td><code>scipy.special.erf</code>, <code>erfc</code></td>
 <td><code>numlu.erf</code>, <code>numlu.erfc</code></td></tr>
+<tr><td><code>scipy.linalg.blas.dgemm</code>, <code>zgemm</code></td>
+<td><code>numlu.blas.gemm</code>, for both dtypes</td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>

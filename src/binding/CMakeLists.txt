@@ -6,8 +6,8 @@
 # ------------------------------------------------------------------------------
 # numlu - the Lua module numlu.dll / numlu.so (design sections 4 and 14,
 # #58, #223, #246, #247, #251, #252, #254, #258, #260, #261, #262,
-# #263, #264, #265, #266, #271, #272, #285; CONTRIBUTING.md, section 7; G34,
-# G56, G59)
+# #263, #264, #265, #266, #271, #272, #285, #292; CONTRIBUTING.md, section 7;
+# G34, G56, G59)
 # ------------------------------------------------------------------------------
 # The binding on numlu::layer_binding (Lua, no MKL) with the backend as a
 # static library, which brings the core and the portability layer, and

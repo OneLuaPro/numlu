@@ -54,6 +54,14 @@ void lnl_noArguments(lua_State *L, const char *fname, const char *hint) {
     lnl_error(L, fname, "takes no argument besides the array; %s", hint);
 }
 
+void lnl_nothingAfter(lua_State *L, const char *fname, int last,
+                      const char *text) {
+  int i;
+  for (i = last + 1; i <= lua_gettop(L); i++)
+    if (!lua_isnil(L, i))
+      lnl_error(L, fname, "takes only %s", text);
+}
+
 const char *lnl_pushNumber(lua_State *L, double v) {
   char buf[NL_DOUBLE_TEXT_SIZE];
   if (nl_doubleToText(buf, sizeof buf, v, 'g', NL_SHORTEST) == 0)

@@ -11,7 +11,8 @@
 -- the reductions (reduce_spec.lua, task red-sum), of sorting and searching
 -- (sort_spec.lua, task sel-sort) and of take, put, pack, nonzero and the
 -- masks of assign and fill (select_spec.lua, write_spec.lua, task
--- sel-index). Runs against the test copy of the module, which counts
+-- sel-index), and references of numlu.blas (blas_spec.lua, task
+-- blas-routines). Runs against the test copy of the module, which counts
 -- references and makes allocations fail, in a process of its own. The
 -- expected dtypes are the rows of the API catalog, section 21, the expected
 -- values what Lua and lcomplex compute.
@@ -1019,5 +1020,38 @@ describe("the memory of take, put, pack, nonzero and masks", function()
       usage("numlu.put: idx[2] is 0: indices count from 1", put, A, idx,
             A({2, 4}))
       assert.array_equal(numlu.linspace(1, 6, 6), A)
+   end)
+end)
+
+describe("numlu.blas", function()
+   local refs = numlu.__testrefs
+
+   it("allocates nothing and gives its references back", function()
+      local A, D, C = numlu.eye(3), numlu.ones(3, 3), numlu.zeros(3, 3)
+      local x, y = numlu.ones(3), numlu.seq(1, 3)
+      local calls = {
+         {"gemm", A, D, C}, {"gemv", A, x, y}, {"ger", A, x, y},
+         {"dot", x, y}, {"axpy", x, y}, {"copy", x, y}, {"scal", x, 2},
+         {"nrm2", x}, {"asum", x}, {"iamax", x},
+         -- the lengths do not fit, a wrong option, a complex scalar
+         {"gemm", A, D, numlu.ones(2, 3), fails = true},
+         {"axpy", x, y, {alpha = 1}, fails = true},
+         {"scal", x, cmplx(1, 1), fails = true},
+      }
+      for _, c in ipairs(calls) do
+         local before = numlu.memstats()
+         failAlloc(1)
+         local ok, msg = pcall(numlu.blas[c[1]], table.unpack(c, 2))
+         failAlloc(0)
+         local after = numlu.memstats()
+         assert.equals(not c.fails, ok, msg)
+         assert.equals(before.live_bytes, after.live_bytes)
+         assert.equals(before.since_gc, after.since_gc)
+         for k = 2, #c do
+            if numlu.isarray(c[k]) then
+               assert.equals(1, refs(c[k]))
+            end
+         end
+      end
    end)
 end)

@@ -53,15 +53,6 @@ where a mask is true, take `A:fill(x, {mask = M})` or
 
 /* ---- Indices ------------------------------------------------------------ */
 
-/* Raises the error for an argument after the last one of a function */
-static void nothingAfter(lua_State *L, const char *fname, int last,
-                         const char *text) {
-  int i;
-  for (i = last + 1; i <= lua_gettop(L); i++)
-    if (!lua_isnil(L, i))
-      lnl_error(L, fname, "takes only %s", text);
-}
-
 /* Makes an int64 array of the Lua table of indices at argument 2, read raw,
    and pushes it. Whether the indices exist is checked by the core. */
 static void readIndices(lnl_Call *call) {
@@ -197,8 +188,8 @@ static int l_take(lua_State *L) {
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   luaL_checkany(L, 2);
-  nothingAfter(L, fname, 3, "the array, the indices and the axis; the result "
-               "is always a new array");
+  lnl_nothingAfter(L, fname, 3, "the array, the indices and the axis; the "
+                   "result is always a new array");
   if (!lua_isnoneornil(L, 3))
     axis = lnl_checkAxis(L, fname, lnl_checkInteger(L, 3), a->ndim);
   args[1] = indexArgument(&call, "A[k] gives one element, a slice "
@@ -275,7 +266,7 @@ static int l_put(lua_State *L) {
   a = lnl_checkArray(L, 1, fname);
   luaL_checkany(L, 2);
   luaL_checkany(L, 3);
-  nothingAfter(L, fname, 3, "the array, the indices and the values");
+  lnl_nothingAfter(L, fname, 3, "the array, the indices and the values");
   lnl_checkWritable(L, fname, a);
   if (lnl_testArray(L, 3) != NULL || lua_type(L, 3) == LUA_TTABLE) {
     v = lnl_checkArray(L, 3, fname);
@@ -351,8 +342,8 @@ static int l_pack(lua_State *L) {
   lnl_callBegin(L, &call, fname);
   a = lnl_checkArray(L, 1, fname);
   mask = lnl_checkArray(L, 2, fname);
-  nothingAfter(L, fname, 2, "the array and the mask; A:take(m:nonzero(), k) "
-               "selects along axis k");
+  lnl_nothingAfter(L, fname, 2, "the array and the mask; A:take(m:nonzero(), "
+                   "k) selects along axis k");
   lnl_checkMask(L, fname, "the mask", mask, a);
   n = countOf(mask);
   r = lnl_newArray(&call, a->dtype, 1, &n, 0);

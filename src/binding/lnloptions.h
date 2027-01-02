@@ -57,6 +57,12 @@ int lnl_error(lua_State *L, const char *fname, const char *fmt, ...);
    ignored (G92) */
 void lnl_noArguments(lua_State *L, const char *fname, const char *hint);
 
+/* Raises "numlu.<name>: takes only <text>" for an argument after the one at
+   last that is not nil: a function without an options table does not
+   ignore one (G114, G122) */
+void lnl_nothingAfter(lua_State *L, const char *fname, int last,
+                      const char *text);
+
 /* The integer at argument arg (an axis, a diagonal, a number of parts): a
    Lua number with an integer value, else Lua's own error; a string is
    refused too, which luaL_checkinteger alone would convert */

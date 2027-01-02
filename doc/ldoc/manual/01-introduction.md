@@ -18,8 +18,9 @@ which can leave out NaN or masked elements, the cumulative functions
 `cumsum` and `cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
 `searchsorted`), `diff`, selecting by indices and masks (`take`, `put`,
 `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared
-between lanes, and the C API. Still to come: linear algebra, random numbers,
-statistics, file formats and FFT.
+between lanes, the routines of BLAS (`numlu.blas`), and the C API. Still to
+come: the other parts of linear algebra (`numlu.lapack`, `numlu.linalg`),
+random numbers, statistics, file formats and FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file
@@ -45,7 +46,8 @@ splitting</td></tr>
 <code>svd</code>, <code>lstsq</code>, <code>inv</code>, <code>det</code>,
 <code>matmul</code></td></tr>
 <tr><td><code>numlu.blas</code>, <code>numlu.lapack</code></td>
-<td>thin, almost one-to-one access to the BLAS and LAPACK routines</td></tr>
+<td>thin, almost one-to-one access to the BLAS and LAPACK routines, which
+write into the arrays they get</td></tr>
 <tr><td><code>numlu.fft</code></td><td>fast Fourier transforms</td></tr>
 <tr><td><code>numlu.random</code></td><td>random numbers</td></tr>
 <tr><td><code>numlu.stats</code></td>

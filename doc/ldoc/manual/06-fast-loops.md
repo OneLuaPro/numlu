@@ -142,6 +142,10 @@ collect either.
   `a + b`.
 - **`assign` and `fill` write in place** as well: `r:assign(a)` copies `a`
   into `r`, where `r = a:copy()` makes a new array.
+- **Sums of multiples of vectors** need no array for the product:
+  `numlu.blas.axpy(x, y, {a = 2})` computes `y = 2 * x + y` in `y`, for rows
+  and columns of a matrix too, and `numlu.blas.scal(y, 2)` is `y = 2 * y`.
+  The functions of `numlu.blas` always write into an array you have.
 
 `{out = r}` has one trap: `r` is the same array in every step. Whoever
 collects the results in a table has to store `r:copy()`, or the table holds

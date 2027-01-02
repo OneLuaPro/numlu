@@ -132,6 +132,38 @@ describe("the elements of a foreign array", function()
       end
    end)
 
+   -- only foreign memory has such strides (#291, #292)
+   it("are refused by numlu.blas if several share memory", function()
+      local blas = numlu.blas
+      local x = own.make{shape = {3}, strides = {0}, offset = 1,
+                         flags = READONLY}
+      local y, one = numlu.seq(1, 3), numlu.ones(3)
+      local text = "numlu.blas.%s: argument %d (%s): its elements share "
+         .. "memory (stride 0); use x:copy()"
+      for _, c in ipairs{{"dot", 1, "x", x, y}, {"axpy", 1, "x", x, y},
+                         {"gemv", 2, "x", numlu.eye(3), x, y},
+                         {"nrm2", 1, "x", x}, {"iamax", 1, "x", x}} do
+         local ok, msg = pcall(blas[c[1]], table.unpack(c, 4))
+         assert.is_false(ok)
+         assert.equals(text:format(c[1], c[2], c[3]), msg)
+      end
+      -- such an array is always read-only (#267)
+      local ok, msg = pcall(blas.copy, y, x)
+      assert.is_false(ok)
+      assert.equals("numlu.blas.copy: argument 2 (y) is read-only; y:copy() "
+                       .. "gives an array that can be written", msg)
+      assert.same({1.0, 2.0, 3.0}, y:totable())
+      assert.equals(12.0, blas.dot(x:copy(), y))
+      local A = own.make{shape = {3, 3}, strides = {8, 8}}
+      ok, msg = pcall(blas.gemv, A, one, y)
+      assert.is_false(ok)
+      assert.equals("numlu.blas.gemv: argument 1 (A): its columns share "
+                       .. "memory; use A:copy()", msg)
+      -- an axis of length 1 has no step
+      assert.equals(2.0, blas.nrm2(own.make{shape = {1}, strides = {0},
+                                            offset = 1}))
+   end)
+
    it("have every dtype, bool from any byte", function()
       for code, d in ipairs(dtypes) do
          local A = own.make{dtype = code - 1, shape = {2, 3},

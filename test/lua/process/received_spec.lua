@@ -17,8 +17,9 @@
 -- references to its buffer) and read-only arrays (A:readonly()), and the
 -- same of set, assign and fill (task api-write, #261), of the views (task
 -- api-views, #262), of the copies (task api-copy, #263), of concat,
--- stack, triu, tril and adjoint (task api-join, #264) and of take, put,
--- pack, nonzero and masks (task sel-index, #284).
+-- stack, triu, tril and adjoint (task api-join, #264), of take, put,
+-- pack, nonzero and masks (task sel-index, #284) and of numlu.blas (task
+-- blas-routines, #292).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -235,6 +236,17 @@ describe("the charge of a received array", function()
                   {charged("nl.ones(1000):assign(nl.ones(1), {mask = B})",
                            "nl.ones(1000):assign(nl.ones(1), {mask = B})",
                            "bool")})
+   end)
+
+   it("is charged by the routines of numlu.blas", function()
+      assert.same({charge(1000), 0},
+                  {charged("nl.blas.nrm2(B)", "nl.blas.scal(B, 2)")})
+      assert.same({charge(1000), 0},
+                  {charged("nl.blas.dot(B, B)", "nl.blas.dot(B, B)")})
+      -- as the second array; the first one is made in the lane
+      assert.same({2 * charge(1000), charge(1000)},
+                  {charged("nl.blas.copy(nl.ones(1000), B)",
+                           "nl.blas.copy(nl.ones(1000), B)")})
    end)
 
    it("is charged as the operand and as {out} of an elementwise function",
