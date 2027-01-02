@@ -688,7 +688,7 @@ static void testGeev(void) {
     nl_Complex sum = cz(0.0, 0.0), squares = cz(0.0, 0.0);
     double worst = 0.0;
     int64_t i, j, k, info = -99;
-    be_NotFinite bad = {-5, -5, 0.5};
+    nl_NotFinite bad = {-5, -5, 0.5};
     int inPairs = 1;
     for (j = 0; j < n; j++)
       for (i = 0; i < n; i++)
@@ -776,7 +776,7 @@ static void testNotFinite(void) {
     nl_Array *wi = real ? vector1(NL_FLOAT64, n) : NULL;
     char *sa, *sw = snapshot(w), *sr = snapshot(vr);
     int64_t info = -99;
-    be_NotFinite bad = {0, 0, 0.0};
+    nl_NotFinite bad = {0, 0, 0.0};
     nl_Complex z = get(a, i, j);
     /* between two columns: no element */
     put(a, n, 0, cz(NAN, NAN));
@@ -810,7 +810,7 @@ static void testNotFinite(void) {
     nl_Array *a = matrix(NL_FLOAT64, 3, 3), *w = vector1(NL_FLOAT64, 3);
     nl_LowMemory low;
     int64_t info = -99;
-    be_NotFinite bad = {0, 0, 0.0};
+    nl_NotFinite bad = {0, 0, 0.0};
     low.fn = writeNan;
     low.ud = a;
     nl_testFailAlloc(1);

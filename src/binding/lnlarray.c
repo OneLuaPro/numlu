@@ -182,6 +182,15 @@ void lnl_checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
               a->ndim == 1 ? hint1 : hintN);
 }
 
+int lnl_pushNotFinite(lua_State *L, const char *name,
+                      const nl_NotFinite *bad) {
+  char text[NL_FINITE_MESSAGE_SIZE];
+  nl_finiteMessage(text, sizeof text, name, bad);
+  lua_pushnil(L);
+  lua_pushstring(L, text);
+  return 2;
+}
+
 int lnl_checkPromote(lua_State *L, const char *fname, const char *where,
                      const nl_Array *a, const nl_Array *b) {
   const nl_DType *da = nl_dtype(a->dtype), *db = nl_dtype(b->dtype);

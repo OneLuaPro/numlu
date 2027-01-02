@@ -94,7 +94,7 @@ typedef struct lnl_Scalars {
   int64_t rank;                   /* gelsd */
   nl_BadIndex bad;                /* a wrong pivot; at is 0 if there is
                                      none */
-  be_NotFinite notFinite;         /* geev: NaN or an infinity in the matrix;
+  nl_NotFinite notFinite;         /* geev: NaN or an infinity in the matrix;
                                      row is 0 if there is none */
 } lnl_Scalars;
 

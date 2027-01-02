@@ -15,6 +15,7 @@
 #include "nlbuffer.h"
 #include "nlcomplex.h"
 #include "nldtype.h"
+#include "nlfinite.h"
 #include "nliter.h"
 #include "nlkernel.h"
 #include "nlmath.h"
@@ -41,5 +42,6 @@ int coreHeaderAlone(void) {
          && nl_kernUnaryResult[NL_UN_NEG][NL_BOOL] == NL_INT64
          && nl_imod(-7, 2) == 1
          && nl_reduceAll(NULL, NL_RED_SUM, NULL, &n) == NL_EINVAL
-         && nl_cumulate(NULL, NULL, 0, NL_CUM_SUM, NULL) == NL_EINVAL;
+         && nl_cumulate(NULL, NULL, 0, NL_CUM_SUM, NULL) == NL_EINVAL
+         && nl_finiteCheck(NULL, NULL) == NL_EINVAL;
 }

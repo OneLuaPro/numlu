@@ -395,25 +395,6 @@ int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
 
 /* ---- Eigenvalues -------------------------------------------------------- */
 
-/* NL_ENOTFINITE, and where, if the matrix has NaN or an infinity */
-static int checkFinite(const be_Matrix *m, int dtype, be_NotFinite *bad) {
-  const int64_t parts = dtype == NL_COMPLEX128 ? 2 : 1;
-  int64_t j, k;
-  for (j = 0; j < m->n; j++) {
-    const double *p = (const double *)m->p + j * m->ld * parts;
-    for (k = 0; k < m->m * parts; k++)
-      if (!nl_isfinite(p[k])) {
-        if (bad != NULL) {
-          bad->row = k / parts + 1;
-          bad->column = j + 1;
-          bad->value = p[k];
-        }
-        return NL_ENOTFINITE;
-      }
-  }
-  return NL_OK;
-}
-
 /* What ?geev takes, checked */
 typedef struct Geev {
   int dtype;
@@ -443,7 +424,7 @@ static MKL_INT callGeev(const Geev *g, void *work, MKL_INT lwork,
 int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
             const nl_Array *vl, const nl_Array *vr,
             const nl_LowMemory *lowMemory, int64_t *info,
-            be_NotFinite *bad) {
+            nl_NotFinite *bad) {
   Geev g;
   be_Work wk;
   nl_Complex q = {0.0, 0.0};
@@ -473,7 +454,7 @@ int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
   if (st != NL_OK)
     return st;
   /* only now: lowMemory can run finalizers, which may write into a */
-  if ((st = checkFinite(&g.a, a->dtype, bad)) == NL_OK)
+  if ((st = nl_finiteCheck(a, bad)) == NL_OK)
     *info = callGeev(&g, wk.work, wk.lwork, wk.rwork);
   be_workFree(&wk);
   return st;

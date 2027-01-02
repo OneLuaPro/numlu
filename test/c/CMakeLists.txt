@@ -217,6 +217,12 @@ numlu_c_test(test_core_sort SOURCES test_core_sort.c
 numlu_c_test(test_core_select SOURCES test_core_select.c
   LIBS numlu::layer_core numlu::core)
 
+# The search for NaN and infinity, alone and with a copy (linalg-finite):
+# random layouts against the definition, the end at the first one, wrong
+# arguments, the messages
+numlu_c_test(test_core_finite SOURCES test_core_finite.c
+  LIBS numlu::layer_core numlu::core)
+
 # The core as a whole in a module built like numlu.so (test-linux-core):
 # its one NL_EXPORT function walks the core, nothing of the core or of the
 # portability layer is visible; on Linux -z nodelete keeps it loaded, and

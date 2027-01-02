@@ -73,7 +73,6 @@ it would crash, and returns `nil` and a message. An empty matrix is no error.
 #include "lnlcall.h"
 #include "lnloptions.h"
 #include "lnlroutine.h"
-#include "nlcomplex.h"
 #include "nldtype.h"
 #include "nlstatus.h"
 
@@ -557,17 +556,6 @@ static int doSyevd(nl_Array *const a[], lnl_Scalars *s) {
   return be_syevd(s->uplo, s->vectors, a[0], s->out[0], s->lowMemory, &s->k);
 }
 
-/* nil and the message for data that cannot be computed with, in the form of
-   numlu.linalg: without the name of the function (design section 10) */
-static int pushNotFinite(lua_State *L, const be_NotFinite *bad) {
-  lua_pushnil(L);
-  lua_pushfstring(L, "input contains %s at (%I, %I)",
-                  nl_isnan(bad->value) ? "NaN"
-                  : bad->value > 0.0 ? "Inf" : "-Inf",
-                  (LUAI_UACINT)bad->row, (LUAI_UACINT)bad->column);
-  return 2;
-}
-
 /***
 Eigenvalues of a general square matrix and, if asked for, its eigenvectors.
 `VR` has the right eigenvectors in its columns, `A v = w v`, and `VL` the left
@@ -654,7 +642,7 @@ static int l_geev(lua_State *L) {
   s.notFinite.row = 0;
   lnl_routineRun(&call, &r, &s);
   if (s.notFinite.row > 0)
-    return pushNotFinite(L, &s.notFinite);
+    return lnl_pushNotFinite(L, NULL, &s.notFinite);
   return (dtype == NL_FLOAT64 ? 4 : 3) + pushInfo(L, &s);
 }
 

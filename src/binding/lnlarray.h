@@ -60,6 +60,7 @@
 #include "lnlcall.h"
 #include "nlarray.h"
 #include "nlcomplex.h"
+#include "nlfinite.h"
 #include "nlkernel.h"
 
 /* One element of any dtype, aligned for every dtype; the bytes of the
@@ -178,6 +179,12 @@ int lnl_convertInto(lnl_Call *call, const nl_Array *to,
    beginning with "; " or empty (borrows a) */
 void lnl_checkMatrix(lua_State *L, const char *fname, const nl_Array *a,
                      const char *hint1, const char *hintN);
+
+/* Pushes what a function returns for data that LAPACK must not get: nil and
+   the text of nl_finiteMessage, without the name of the function (design
+   section 10; borrows name, NULL or the argument's, and bad). Returns 2. */
+int lnl_pushNotFinite(lua_State *L, const char *name,
+                      const nl_NotFinite *bad);
 
 /* The dtype two array operands are combined in (nl_dtypePromote). Raises
    "numlu.<name>: <where>dtypes int16 and float64 cannot be combined: a storage

@@ -50,9 +50,10 @@
                                    place of the array it is used for
                                    (sel-index, #284); not a code of the C
                                    API */
-#define NL_ENOTFINITE 8         /* a matrix with NaN or an infinity for a
+#define NL_ENOTFINITE 8         /* an array with NaN or an infinity for a
                                    routine that must not get one
-                                   (lapack-eig, #234, #294); not a code of
-                                   the C API */
+                                   (nlfinite.h; lapack-eig, linalg-finite,
+                                   #234, #294, #297); not a code of the C
+                                   API */
 
 #endif /* NLSTATUS_H */

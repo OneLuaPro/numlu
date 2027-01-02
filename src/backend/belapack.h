@@ -46,6 +46,7 @@
 #include <stdint.h>
 
 #include "nlarray.h"
+#include "nlfinite.h"
 #include "nlselect.h"
 #include "nlstatus.h"
 
@@ -154,15 +155,6 @@ int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
 
 /* -- Eigenvalues -- */
 
-/* The first element of a matrix, in column order, that is not finite: its
-   row and column from 1, and its value, NaN or an infinity; for complex128
-   the real part, or the imaginary part if the real one is finite. row is 0
-   if there is none. */
-typedef struct be_NotFinite {
-  int64_t row, column;
-  double value;
-} be_NotFinite;
-
 /* Eigenvalues and, if asked for, eigenvectors of a general matrix, which is
    overwritten. complex128: w takes the n eigenvalues, wi is NULL. float64:
    w takes their real and wi, float64 too, their imaginary parts; the two of
@@ -174,15 +166,15 @@ typedef struct be_NotFinite {
 
    With NaN or an infinity in a MKL's geev crashes (section 15, M5, #234),
    so the elements are checked first, after everything that can run other
-   code: NL_ENOTFINITE, and *bad (may be NULL) is the first one. NL_ENOMEM
-   without room for the workspace; a is unchanged then too.
+   code: NL_ENOTFINITE, and *bad as in nl_finiteCheck. NL_ENOMEM without
+   room for the workspace; a is unchanged then too.
 
    info i: the QR algorithm did not converge; only the eigenvalues after the
    i-th are right, and vl and vr have no eigenvectors. */
 int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
             const nl_Array *vl, const nl_Array *vr,
             const nl_LowMemory *lowMemory, int64_t *info,
-            be_NotFinite *bad);
+            nl_NotFinite *bad);
 
 /* Eigenvalues, ascending, of a symmetric (syevd) or Hermitian matrix
    (heevd) into the float64 array w; uplo is the triangle that is read, a
