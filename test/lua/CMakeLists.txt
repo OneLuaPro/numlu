@@ -276,7 +276,17 @@ set(NUMLU_INSTALL_CHECK_DIR "${CMAKE_CURRENT_BINARY_DIR}/installed")
 set(NUMLU_INSTALLED_FILES
   "lib/lua/5.5/$<TARGET_FILE_NAME:numlu>"
   "share/lua/5.5/numlu/testing.lua"
-  "include/numlu.h")
+  "include/numlu.h"
+  "share/doc/numlu/licenses/numlu.txt"
+  "share/doc/numlu/licenses/oneMKL/license${NUMLU_MKL_LICENSE_EXT}"
+  "share/doc/numlu/licenses/oneMKL/third-party-programs.txt")
+# (license.rtf with oneAPI on Windows, otherwise license.txt)
+# the notices of parts of oneMKL, whose number and names change with its
+# version (pkg-licenses, #304)
+list(LENGTH NUMLU_MKL_NOTICES_FILES n)
+if(n GREATER 1)
+  list(APPEND NUMLU_INSTALLED_FILES "share/doc/numlu/licenses/oneMKL/")
+endif()
 # the documentation: its start page and further files (doc-base, #250)
 if(NUMLU_BUILD_DOC)
   list(APPEND NUMLU_INSTALLED_FILES "share/doc/numlu/index.html"

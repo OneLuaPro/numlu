@@ -131,4 +131,4 @@ An earlier attempt (March 2026) stopped before the arithmetic operations. Its st
 
 ## License
 
-numlu is released under the MIT license, see [LICENSE](LICENSE). The built module (`numlu.dll`, `numlu.so`) contains oneMKL, linked statically, which is under the Intel Simplified Software License; whoever passes the module on must include Intel's license text (see [doc/DESIGN.md](doc/DESIGN.md), section 14).
+numlu is released under the MIT license, see [LICENSE](LICENSE). The built module (`numlu.dll`, `numlu.so`) contains oneMKL, linked statically, which is under the Intel Simplified Software License; whoever passes the module on must include Intel's license text. The installation puts it, with the notices of the third-party code in oneMKL and the license of numlu, into `share/doc/numlu/licenses` (see [doc/DESIGN.md](doc/DESIGN.md), section 14).

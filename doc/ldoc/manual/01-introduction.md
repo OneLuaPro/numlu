@@ -232,6 +232,15 @@ local x = assert(linalg.solve(A, b))
 Without `assert`, a chained call such as `linalg.solve(A, b):sum()` on a
 singular matrix reports only "attempt to index a nil value".
 
+## License
+
+numlu is under the MIT license. The module also contains Intel oneMKL, which
+is not open source: the Intel Simplified Software License allows using it and
+passing it on unchanged, but not reverse engineering it. Whoever passes the
+module on must include the license texts. They are installed in the folder
+`share/doc/numlu/licenses`: `numlu.txt` for numlu, and in `oneMKL` Intel's
+license and the notices of the third-party code in oneMKL.
+
 ## Further pages
 
 - @{02-numpy-users.md|numlu for NumPy users}: every difference from NumPy,

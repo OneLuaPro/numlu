@@ -11,10 +11,10 @@
 # the most frequent error, a module that builds but does not load in the
 # finished distribution. Every test has the label smoke:
 #
-#   test_smoke_installed  the installed numlu module, numlu/testing.lua
-#                         and numlu.h have the bytes of the ones just
-#                         built (a fixture: without cmake --install the
-#                         other tests do not run)
+#   test_smoke_installed  the installed numlu module, numlu/testing.lua,
+#                         numlu.h and the license texts have the bytes of
+#                         the ones just built (a fixture: without
+#                         cmake --install the other tests do not run)
 #   test_smoke_lua        lua -E of the install prefix runs smoke.lua: the
 #                         interpreter finds numlu and numlu/testing.lua
 #                         with its default paths in the install prefix,
@@ -51,7 +51,16 @@ set(files
   "${PROJECT_SOURCE_DIR}/lua/numlu/testing.lua"
   "${NUMLU_SMOKE_PREFIX}/share/lua/5.5/numlu/testing.lua"
   "${PROJECT_SOURCE_DIR}/include/numlu.h"
-  "${NUMLU_SMOKE_PREFIX}/include/numlu.h")
+  "${NUMLU_SMOKE_PREFIX}/include/numlu.h"
+  "${PROJECT_SOURCE_DIR}/LICENSE"
+  "${NUMLU_SMOKE_PREFIX}/share/doc/numlu/licenses/numlu.txt"
+  "${NUMLU_MKL_LICENSE}"
+  "${NUMLU_SMOKE_PREFIX}/share/doc/numlu/licenses/oneMKL/license${NUMLU_MKL_LICENSE_EXT}")
+foreach(file IN LISTS NUMLU_MKL_NOTICES_FILES)
+  cmake_path(GET file FILENAME name)
+  list(APPEND files "${file}"
+    "${NUMLU_SMOKE_PREFIX}/share/doc/numlu/licenses/oneMKL/${name}")
+endforeach()
 list(JOIN files "," files)
 add_test(NAME test_smoke_installed
   COMMAND "${CMAKE_COMMAND}" "-DFILES=${files}"

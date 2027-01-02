@@ -346,6 +346,47 @@ if(NOT MKL_VERSION VERSION_EQUAL NUMLU_MKL_CHECKED)
     "NUMLU_MKL_CHECKED.")
 endif()
 
+# The license text of oneMKL and the notices of the third-party code in it
+# (design section 14, #84, #304). The module contains oneMKL, and its
+# license asks for both wherever the module goes, so they are installed
+# with it (section "Installation"), unchanged and from the oneMKL that is
+# linked. The notices are third-party-programs.txt and the files it refers
+# to, third-party-programs-<part>.txt beside it. An oneAPI installation has
+# the license in the same directory, on Windows as license.rtf; with oneMKL
+# from pip it is in the metadata of the package onemkl-license. Searched
+# anew on every configure, so the texts change with oneMKL; for any other
+# layout both paths can be given with -D.
+set(NUMLU_MKL_DOC "${MKL_ROOT}/share/doc/mkl/licensing")
+file(GLOB NUMLU_MKL_PIP LIST_DIRECTORIES true
+  "${MKL_ROOT}/lib/python3*/site-packages/onemkl_license-*.dist-info"
+  "${MKL_ROOT}/Lib/site-packages/onemkl_license-*.dist-info")
+find_file(NUMLU_MKL_LICENSE NAMES license.txt LICENSE.txt license.rtf
+  PATHS "${NUMLU_MKL_DOC}" ${NUMLU_MKL_PIP} NO_DEFAULT_PATH NO_CACHE)
+find_file(NUMLU_MKL_NOTICES NAMES third-party-programs.txt
+  PATHS "${NUMLU_MKL_DOC}" NO_DEFAULT_PATH NO_CACHE)
+foreach(var IN ITEMS NUMLU_MKL_LICENSE NUMLU_MKL_NOTICES)
+  if(NOT EXISTS "${${var}}")
+    message(FATAL_ERROR "A license text of oneMKL was not found "
+      "(${var}=${${var}}). It must accompany the module (design section "
+      "14) and normally is in ${NUMLU_MKL_DOC}. Pass the paths of Intel's "
+      "license (license.txt or license.rtf) and third-party-programs.txt with "
+      "-DNUMLU_MKL_LICENSE=<file> and -DNUMLU_MKL_NOTICES=<file>.")
+  endif()
+endforeach()
+cmake_path(GET NUMLU_MKL_LICENSE EXTENSION LAST_ONLY NUMLU_MKL_LICENSE_EXT)
+cmake_path(GET NUMLU_MKL_NOTICES PARENT_PATH NUMLU_MKL_NOTICES_DIR)
+file(GLOB NUMLU_MKL_NOTICES_FILES
+  "${NUMLU_MKL_NOTICES_DIR}/third-party-programs*.txt")
+# What the design, the README and the manual say about the license holds
+# for this version of it
+file(STRINGS "${NUMLU_MKL_LICENSE}" NUMLU_MKL_ISSL LIMIT_COUNT 1 REGEX
+  "Intel Simplified Software License \\(Version October 2022\\)")
+if(NOT NUMLU_MKL_ISSL)
+  message(WARNING "${NUMLU_MKL_LICENSE} is not the Intel Simplified "
+    "Software License (Version October 2022), which design section 14 "
+    "describes. Read it before passing the module on.")
+endif()
+
 # ------------------------------------------------------------------------------
 # Lua and tools (design section 14, #79, #88, #112, #208)
 # ------------------------------------------------------------------------------
@@ -619,14 +660,16 @@ endif()
 # validation programs are not. With NUMLU_BUILD_DOC the documentation
 # goes to <prefix>/share/doc/numlu (doc-base, #250). The header of the C
 # API goes to <prefix>/include, next to the headers of Lua (capi-base,
-# #266). The later tasks add their files here: share/doc/numlu/licenses
-# (pkg-licenses), each with its path in the list of the test test_install
-# (test/lua/CMakeLists.txt, G78).
+# #266). The license texts of numlu and of the oneMKL in the module go to
+# <prefix>/share/doc/numlu/licenses, with or without the documentation
+# (pkg-licenses, #304). Every file has its path in the list of the test
+# test_install (test/lua/CMakeLists.txt, G78).
 #   cmake --install <build> [--prefix <prefix>]
 set(NUMLU_INSTALL_CMOD "lib/lua/5.5")
 set(NUMLU_INSTALL_LMOD "share/lua/5.5")
 set(NUMLU_INSTALL_INC "include")
 set(NUMLU_INSTALL_DOC "share/doc/numlu")
+set(NUMLU_INSTALL_LICENSES "share/doc/numlu/licenses")
 # A MODULE library is installed as LIBRARY on every platform, numlu.dll
 # included; it has no import library
 install(TARGETS numlu LIBRARY DESTINATION ${NUMLU_INSTALL_CMOD})
@@ -636,6 +679,13 @@ install(FILES include/numlu.h DESTINATION ${NUMLU_INSTALL_INC})
 if(NUMLU_BUILD_DOC)
   install(DIRECTORY "${NUMLU_DOC_DIR}/" DESTINATION ${NUMLU_INSTALL_DOC})
 endif()
+install(FILES LICENSE DESTINATION ${NUMLU_INSTALL_LICENSES}
+  RENAME numlu.txt)
+install(FILES "${NUMLU_MKL_LICENSE}"
+  DESTINATION ${NUMLU_INSTALL_LICENSES}/oneMKL
+  RENAME "license${NUMLU_MKL_LICENSE_EXT}")
+install(FILES ${NUMLU_MKL_NOTICES_FILES}
+  DESTINATION ${NUMLU_INSTALL_LICENSES}/oneMKL)
 
 # ------------------------------------------------------------------------------
 # Tests (design section 15, #40)
@@ -693,6 +743,7 @@ message(STATUS "  flags passed   ${NUMLU_SUMMARY_PASSED}")
 message(STATUS "  numlu flags    ${NUMLU_SUMMARY_OPTS}")
 message(STATUS "  oneMKL         ${MKL_VERSION} (${MKL_LINK}, "
   "${MKL_INTERFACE}, ${MKL_THREADING}) in ${MKL_ROOT}")
+message(STATUS "  MKL license    ${NUMLU_MKL_LICENSE}")
 message(STATUS "  Lua            ${liblua_VERSION} in ${LIBLUA_INSTALLDIR}")
 message(STATUS "  generator Lua  ${LUA_EXECUTABLE}")
 message(STATUS "  install prefix ${CMAKE_INSTALL_PREFIX}")
