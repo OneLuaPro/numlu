@@ -11,8 +11,9 @@
 -- the reductions (reduce_spec.lua, task red-sum), of sorting and searching
 -- (sort_spec.lua, task sel-sort) and of take, put, pack, nonzero and the
 -- masks of assign and fill (select_spec.lua, write_spec.lua, task
--- sel-index), and references of numlu.blas (blas_spec.lua, task
--- blas-routines). Runs against the test copy of the module, which counts
+-- sel-index), references of numlu.blas (blas_spec.lua, task
+-- blas-routines), and both of numlu.lapack (lapack_spec.lua, task
+-- lapack-solve). Runs against the test copy of the module, which counts
 -- references and makes allocations fail, in a process of its own. The
 -- expected dtypes are the rows of the API catalog, section 21, the expected
 -- values what Lua and lcomplex compute.
@@ -1052,6 +1053,103 @@ describe("numlu.blas", function()
                assert.equals(1, refs(c[k]))
             end
          end
+      end
+   end)
+end)
+
+describe("numlu.lapack", function()
+   local lapack, refs = numlu.lapack, numlu.__testrefs
+   local INT = {dtype = "int64"}
+   local function garbage(fn) setmetatable({}, {__gc = fn}) end
+   after_each(function()
+      failAlloc(0)
+      collectgarbage("restart")
+      collectgarbage()
+   end)
+
+   -- The name, whether the call allocates something, the arguments
+   local function calls()
+      local A, b = numlu.eye(3), numlu.ones(3)
+      local p = numlu.array({1, 2, 3}, INT)
+      return {{"gesv", true, A, b}, {"getrf", true, A},
+              {"getrs", true, A, p, b}, {"getri", true, A, p},
+              {"potrf", false, A}, {"potrs", false, A, b},
+              {"trtrs", false, A, b}, {"lange", true, A, "I"},
+              {"lange", false, A, "1"}}
+   end
+
+   local function released(c)
+      for k = 3, #c do
+         if numlu.isarray(c[k]) then
+            assert.equals(1, refs(c[k]))
+         end
+      end
+   end
+
+   it("gives its references and its workspace back", function()
+      collectgarbage()
+      collectgarbage("stop")
+      local ipiv = -numlu.memstats().live_bytes
+      numlu.zeros(3, INT)
+      ipiv = ipiv + numlu.memstats().live_bytes
+      for _, c in ipairs(calls()) do
+         local before = numlu.memstats().live_bytes
+         local r = lapack[c[1]](table.unpack(c, 3))
+         assert.equals(before + (numlu.isarray(r) and ipiv or 0),
+                       numlu.memstats().live_bytes)
+         released(c)
+      end
+      -- a wrong pivot is found while the arrays are held
+      local c = {"getrs", true, numlu.eye(2), numlu.array({1, 3}, INT),
+                 numlu.ones(2)}
+      local before = numlu.memstats().live_bytes
+      assert.is_false(pcall(lapack.getrs, table.unpack(c, 3)))
+      assert.is_false(pcall(lapack.getri, c[3], c[4]))
+      assert.equals(before, numlu.memstats().live_bytes)
+      released(c)
+   end)
+
+   it("says so if there is no memory, and has written nothing", function()
+      for _, c in ipairs(calls()) do
+         local f, name, allocates = lapack[c[1]], c[1], c[2]
+         garbage(function() failAlloc(1) end)
+         failAlloc(1)
+         local ok, msg = pcall(f, table.unpack(c, 3))
+         failAlloc(0)
+         assert.equals(not allocates, ok, msg)
+         if allocates then
+            assert.equals(("numlu.lapack.%s: not enough memory for %s"):format(
+                             name, (name == "gesv" or name == "getrf")
+                                and "an array of shape 3 of int64"
+                                or "the workspace of the routine"), msg)
+            assert.array_equal(numlu.eye(3), c[3])
+         end
+         released(c)
+         -- one failed attempt alone is made up for by a collection
+         failAlloc(1)
+         f(table.unpack(c, 3))
+         failAlloc(0)
+      end
+   end)
+
+   it("checks the pivots after the last finalizer", function()
+      -- which runs while getrs and getri allocate their workspace
+      for _, name in ipairs{"getrs", "getri"} do
+         local A, p, b = numlu.eye(3), numlu.array({1, 2, 3}, INT),
+            numlu.ones(3)
+         garbage(function() p[2] = 1 << 40 end)
+         failAlloc(1)
+         usage(("numlu.lapack.%s: ipiv[2] is 1099511627776; the pivots of a "
+                   .. "matrix with 3 rows lie in 1..3, as "
+                   .. "numlu.lapack.getrf returns them"):format(name),
+               lapack[name], A, p, name == "getrs" and b or nil)
+         assert.array_equal(numlu.eye(3), A)
+         assert.array_equal(numlu.ones(3), b)
+         -- and the arrays stay while the routine runs
+         p[2] = 2
+         garbage(function() free(A) free(p) end)
+         failAlloc(1)
+         assert.equals(0, lapack[name](A, p, name == "getrs" and b or nil))
       end
    end)
 end)

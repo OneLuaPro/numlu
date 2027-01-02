@@ -7,8 +7,8 @@
 
 /*
 ** test_backend_blas.c - arrays as vectors and matrices of BLAS and LAPACK,
-** the BLAS routines and the workspace of LAPACK (be-mkl; design section
-** 10, #59, #68, #115, #225, #291; G121)
+** and the BLAS routines (be-mkl; design section 10, #59, #68, #115, #225,
+** #291; G121)
 **
 ** - The functions that turn a view into an address and an increment or a
 **   leading dimension, against the definition: BLAS must find every
@@ -18,8 +18,8 @@
 **   the results exact, in random lengths (also 0) and strides of either
 **   sign. Around and between the elements lies a filler: a call must
 **   change the elements it writes and nothing else.
-** - The way of belapack.h through the Fortran interface, with routines
-**   that have one, two and three workspaces.
+**
+** The workspace of LAPACK and its routines: test_backend_lapack.c.
 */
 
 #include "nlport.h"
@@ -29,171 +29,9 @@
 
 #include "bebase.h"
 #include "beblas.h"
-#include "belapack.h"
-#include "bemkl.h"
+#include "blasviews.h"
 #include "nldtype.h"
 #include "nltest.h"
-
-/* ---- Random numbers ------------------------------------------------------ */
-
-static uint64_t state = 20270102;
-
-static uint64_t next64(void) {
-  uint64_t z = (state += 0x9e3779b97f4a7c15u);
-  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u;
-  z = (z ^ (z >> 27)) * 0x94d049bb133111ebu;
-  return z ^ (z >> 31);
-}
-
-static int64_t rnd(int64_t lo, int64_t hi) {
-  return lo + (int64_t)(next64() % (uint64_t)(hi - lo + 1));
-}
-
-/* -8 ... 8 without 0, so that sums and products are exact */
-static double small(void) {
-  const int64_t v = rnd(-8, 7);
-  return (double)(v >= 0 ? v + 1 : v);
-}
-
-/* ---- Views with a filler around them ------------------------------------- */
-
-#define FILL 1000003.0
-
-/* The shapes and strides (in elements) of this file have up to 2 axes */
-static nl_Array *view(int dtype, int32_t ndim, int64_t n1, int64_t n2,
-                      int64_t s1, int64_t s2) {
-  const int64_t es = (int64_t)nl_dtype(dtype)->size;
-  const int64_t shape[2] = {n1, n2}, strides[2] = {s1 * es, s2 * es};
-  int64_t low = 0, span = 1, k;
-  nl_Buffer *b;
-  nl_Array *a = malloc(sizeof(nl_ArrayStore));
-  int32_t i;
-  for (i = 0; i < ndim; i++) {
-    const int64_t ext = shape[i] > 0
-      ? (shape[i] - 1) * strides[i] / es : 0;
-    low += ext < 0 ? -ext : 0;
-    span += ext < 0 ? -ext : ext;
-  }
-  if (a == NULL
-      || nl_bufferNew((size_t)((span + 8) * es), 0, NULL, &b) != NL_OK
-      || nl_arrayView(a, b, (low + 4) * es, dtype, ndim, shape, strides, 0)
-         != NL_OK)
-    abort();
-  nl_bufferRelease(b);
-  for (k = 0; k < (span + 8) * es / 8; k++)
-    ((double *)(void *)a->buffer->data)[k] = FILL;
-  return a;
-}
-
-static void drop(nl_Array *a) {
-  nl_arrayRelease(a);
-  free(a);
-}
-
-/* The address of the element (i, j), counted from 0 */
-static char *at(const nl_Array *a, int64_t i, int64_t j) {
-  const int64_t *s = nl_arrayStrides(a);
-  return nl_arrayData(a) + i * s[0] + (a->ndim > 1 ? j * s[1] : 0);
-}
-
-static nl_Complex readAt(int dtype, const char *p) {
-  nl_Complex z = {0.0, 0.0};
-  memcpy(&z, p, dtype == NL_FLOAT64 ? 8 : 16);
-  return z;
-}
-
-static nl_Complex get(const nl_Array *a, int64_t i, int64_t j) {
-  return readAt(a->dtype, at(a, i, j));
-}
-
-static void put(const nl_Array *a, int64_t i, int64_t j, nl_Complex z) {
-  memcpy(at(a, i, j), &z, a->dtype == NL_FLOAT64 ? 8 : 16);
-}
-
-static int64_t columns(const nl_Array *a) {
-  return a->ndim > 1 ? nl_arrayShape(a)[1] : 1;
-}
-
-/* Every element a small integer; returns a */
-static nl_Array *filled(nl_Array *a) {
-  int64_t i, j;
-  for (j = 0; j < columns(a); j++)
-    for (i = 0; i < nl_arrayShape(a)[0]; i++)
-      put(a, i, j, nl_complex(small(), small()));
-  return a;
-}
-
-/* A copy of the whole memory of a, into which the expected elements are
-   written before the call */
-static char *snapshot(const nl_Array *a) {
-  char *s = malloc(a->buffer->size);
-  if (s == NULL)
-    abort();
-  memcpy(s, a->buffer->data, a->buffer->size);
-  return s;
-}
-
-static void expect(char *snap, const nl_Array *a, int64_t i, int64_t j,
-                   nl_Complex z) {
-  memcpy(snap + (at(a, i, j) - a->buffer->data), &z,
-         a->dtype == NL_FLOAT64 ? 8 : 16);
-}
-
-/* 1 if the whole memory of a has the numbers of the snapshot, which is
-   freed */
-static int same(const nl_Array *a, char *snap) {
-  size_t k;
-  int ok = 1;
-  for (k = 0; k < a->buffer->size; k += 8) {
-    double x, y;
-    memcpy(&x, a->buffer->data + k, 8);
-    memcpy(&y, snap + k, 8);
-    if (!(x == y || (x != x && y != y)))
-      ok = 0;
-  }
-  free(snap);
-  return ok;
-}
-
-/* The complex operations of the formulas; a float64 array has the
-   imaginary part 0 throughout */
-static nl_Complex cz(double re, double im) {
-  return nl_complex(re, im);
-}
-
-static nl_Complex conjIf(int conj, nl_Complex z) {
-  return conj ? cz(z.re, -z.im) : z;
-}
-
-static nl_Complex mulAdd(nl_Complex a, nl_Complex b, nl_Complex c) {
-  return nl_cadd(nl_cmul(a, b), c);
-}
-
-static const int DTYPES[2] = {NL_FLOAT64, NL_COMPLEX128};
-
-/* A scalar for dtype: its imaginary part counts only for complex128, and
-   for float64 a call gets one that it must not read */
-static nl_Complex scalar(int dtype, double re, double im) {
-  return dtype == NL_FLOAT64 ? cz(re, 0.0) : cz(re, im);
-}
-
-static nl_Complex passed(int dtype, nl_Complex z) {
-  return dtype == NL_FLOAT64 ? cz(z.re, 77.0) : z;
-}
-
-/* A stride of either sign, not 0 */
-static int64_t anyStride(void) {
-  const int64_t s = rnd(1, 3);
-  return rnd(0, 1) ? s : -s;
-}
-
-static nl_Array *vector(int dtype, int64_t n) {
-  return filled(view(dtype, 1, n, 1, anyStride(), 0));
-}
-
-static nl_Array *matrix(int dtype, int64_t m, int64_t n) {
-  return filled(view(dtype, 2, m, n, 1, (m > 0 ? m : 1) + rnd(0, 2)));
-}
 
 /* ---- Vectors ------------------------------------------------------------- */
 
@@ -379,10 +217,6 @@ static void testLarge(void) {
 
 /* ---- BLAS level 1 -------------------------------------------------------- */
 
-static double absOne(nl_Complex z) {
-  return fabs(z.re) + fabs(z.im);
-}
-
 static void testOneVector(void) {
   int round;
   for (round = 0; round < 400; round++) {
@@ -470,14 +304,6 @@ static void testTwoVectors(void) {
 }
 
 /* ---- BLAS levels 2 and 3 ------------------------------------------------- */
-
-static const int OPS[3] = {BE_NOTRANS, BE_TRANS, BE_CONJTRANS};
-
-/* The element (i, j) of op(a) */
-static nl_Complex opGet(const nl_Array *a, int op, int64_t i, int64_t j) {
-  return op == BE_NOTRANS ? get(a, i, j)
-    : conjIf(op == BE_CONJTRANS, get(a, j, i));
-}
 
 /* beta, in every fourth round 0: the old elements are then NaN and must
    not be read; in another fourth only its real part is 0 */
@@ -677,267 +503,6 @@ static void testRefused(void) {
   drop(zero);
 }
 
-/* ---- The workspace ------------------------------------------------------- */
-
-static void countCall(void *ud) {
-  (*(int *)ud)++;
-}
-
-#if defined(NL_TEST_HOOKS)
-/* Lets the second attempt fail as well */
-static void failAgain(void *ud) {
-  countCall(ud);
-  nl_testFailAlloc(1);
-}
-#endif
-
-static void testWork(void) {
-  be_Work w;
-  int calls = 0, ok;
-  nl_LowMemory low;
-  nl_MemStats before, during, after;
-  low.fn = countCall;
-  low.ud = &calls;
-  NL_CHECK_I64(be_workQuery(4160.0), ==, 4160);
-  NL_CHECK_I64(be_workQuery(4160.25), ==, 4161);
-  NL_CHECK_I64(be_workQuery(0x1p53), ==, (int64_t)1 << 53);
-  NL_CHECK_I64(be_workQuery(0.0), ==, 1);
-  NL_CHECK_I64(be_workQuery(-3.0), ==, 1);
-  NL_CHECK_I64(be_workQuery(0x1p63), ==, INT64_MAX);
-  NL_CHECK_I64(be_workQuery(INFINITY), ==, INT64_MAX);
-  NL_CHECK_I64(be_workQuery(NAN), ==, INT64_MAX);
-
-  nl_memStats(&before);
-  NL_CHECK_I64(be_workAlloc(&w, NL_COMPLEX128, 100, 7, 3, &low), ==, NL_OK);
-  nl_memStats(&during);
-  /* 1600, 56 and 24 bytes, each rounded up to 64 */
-  NL_CHECK_I64(during.liveBytes - before.liveBytes, ==, 1600 + 64 + 64);
-  NL_CHECK(w.lwork == 100 && w.lrwork == 7 && w.liwork == 3);
-  ok = (uintptr_t)w.work % NL_ALIGN == 0 && (uintptr_t)w.rwork % NL_ALIGN == 0
-    && (uintptr_t)w.iwork % NL_ALIGN == 0;
-  NL_CHECK(ok);
-  /* the parts do not overlap (ASan sees the end of the block) */
-  memset(w.work, 1, 1600);
-  memset(w.rwork, 2, 56);
-  memset(w.iwork, 3, 24);
-  NL_CHECK(((char *)w.work)[1599] == 1 && ((char *)w.rwork)[0] == 2
-           && ((char *)w.rwork)[55] == 2);
-  be_workFree(&w);
-  NL_CHECK(w.work == NULL && w.block == NULL && w.lwork == 0);
-  be_workFree(&w);
-  nl_memStats(&after);
-  NL_CHECK_I64(after.liveBytes, ==, before.liveBytes);
-
-  /* a part that the routine does not have */
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, 0, -1, 0, NULL), ==, NL_OK);
-  NL_CHECK(w.lwork == 1 && w.lrwork == 1 && w.liwork == 1);
-  NL_CHECK(w.work != NULL && w.rwork != NULL && w.iwork != NULL);
-  be_workFree(&w);
-
-  /* sizes that no block can have, and no dtype */
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, INT64_MAX, 1, 1, &low), ==,
-               NL_ENOMEM);
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, 1, INT64_MAX / 4, 1, &low), ==,
-               NL_ENOMEM);
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, (int64_t)1 << 60,
-                            (int64_t)1 << 60, 1, &low), ==, NL_ENOMEM);
-  NL_CHECK(w.block == NULL && w.work == NULL);
-  be_workFree(&w);
-  NL_CHECK_I64(be_workAlloc(&w, 99, 1, 1, 1, &low), ==, NL_EINVAL);
-  be_workFree(&w);
-
-  /* an allocation that fails calls lowMemory and tries again */
-#if defined(NL_TEST_HOOKS)
-  calls = 0;
-  nl_testFailAlloc(1);
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, 10, 1, 1, &low), ==, NL_OK);
-  NL_CHECK_I64(calls, ==, 1);
-  be_workFree(&w);
-  low.fn = failAgain;
-  nl_testFailAlloc(1);
-  NL_CHECK_I64(be_workAlloc(&w, NL_FLOAT64, 10, 1, 1, &low), ==, NL_ENOMEM);
-  nl_testFailAlloc(0);
-  NL_CHECK_I64(calls, ==, 2);
-  NL_CHECK(w.block == NULL && w.work == NULL);
-  be_workFree(&w);
-#endif
-  nl_memStats(&after);
-  NL_CHECK_I64(after.liveBytes, ==, before.liveBytes);
-}
-
-/* ---- LAPACK, the way of belapack.h --------------------------------------- */
-
-/* A := inv(A) with getrf and getri: one workspace */
-static int invert(const nl_Array *a, int64_t *info) {
-  be_Matrix m;
-  be_Work w;
-  nl_Array *piv;
-  MKL_INT n, ld, lwork = -1, inf = 0, *ipiv;
-  nl_Complex q = {0.0, 0.0};
-  int st = be_matrix(a, &m, NULL);
-  if (st != NL_OK)
-    return st;
-  be_threadArm();
-  n = m.n;
-  ld = m.ld;
-  piv = view(NL_INT64, 1, m.n, 1, 1, 0);
-  ipiv = (MKL_INT *)(void *)nl_arrayData(piv);
-  if (a->dtype == NL_FLOAT64) {
-    dgetrf(&n, &n, (double *)m.p, &ld, ipiv, &inf);
-    if (inf == 0)
-      dgetri(&n, (double *)m.p, &ld, ipiv, &q.re, &lwork, &inf);
-  } else {
-    zgetrf(&n, &n, (MKL_Complex16 *)m.p, &ld, ipiv, &inf);
-    if (inf == 0)
-      zgetri(&n, (MKL_Complex16 *)m.p, &ld, ipiv, (MKL_Complex16 *)&q,
-             &lwork, &inf);
-  }
-  if (inf == 0) {
-    st = be_workAlloc(&w, a->dtype, be_workQuery(q.re), 0, 0, NULL);
-    lwork = w.lwork;
-    if (st == NL_OK && a->dtype == NL_FLOAT64)
-      dgetri(&n, (double *)m.p, &ld, ipiv, (double *)w.work, &lwork, &inf);
-    else if (st == NL_OK)
-      zgetri(&n, (MKL_Complex16 *)m.p, &ld, ipiv, (MKL_Complex16 *)w.work,
-             &lwork, &inf);
-    be_workFree(&w);
-  }
-  drop(piv);
-  *info = inf;
-  return st;
-}
-
-static void testLapackInverse(void) {
-  int d;
-  for (d = 0; d < 2; d++) {
-    const int dtype = DTYPES[d];
-    const int64_t n = 70;
-    /* submatrices, so that the leading dimension is larger than n */
-    nl_Array *a = filled(view(dtype, 2, n, n, 1, n + 5));
-    nl_Array *inv = view(dtype, 2, n, n, 1, n + 3);
-    nl_Array *p = view(dtype, 2, n, n, 1, n);
-    char *snap;
-    int64_t i, j, info = -99;
-    double worst = 0.0;
-    for (i = 0; i < n; i++)
-      put(a, i, i, nl_cadd(get(a, i, i), cz(500.0, 0.0)));
-    for (j = 0; j < n; j++)
-      for (i = 0; i < n; i++)
-        put(inv, i, j, get(a, i, j));
-    /* the filler between the columns stays */
-    snap = snapshot(inv);
-    NL_CHECK_I64(invert(inv, &info), ==, NL_OK);
-    NL_CHECK_I64(info, ==, 0);
-    for (j = 0; j < n; j++)
-      for (i = 0; i < n; i++)
-        expect(snap, inv, i, j, get(inv, i, j));
-    NL_CHECK(same(inv, snap));
-    NL_CHECK_I64(be_gemm(BE_NOTRANS, BE_NOTRANS, cz(1.0, 0.0), a, inv,
-                         cz(0.0, 0.0), p), ==, NL_OK);
-    for (j = 0; j < n; j++)
-      for (i = 0; i < n; i++)
-        worst = fmax(worst, absOne(nl_csub(get(p, i, j),
-                                           cz(i == j ? 1.0 : 0.0, 0.0))));
-    NL_CHECK_F64(worst, <, 1e-13);
-    /* a singular matrix: info counts from 1 */
-    for (j = 0; j < n; j++)
-      for (i = 0; i < n; i++)
-        put(inv, i, j, cz(i == j && i != 4 ? 1.0 : 0.0, 0.0));
-    NL_CHECK_I64(invert(inv, &info), ==, NL_OK);
-    NL_CHECK_I64(info, ==, 5);
-    drop(a);
-    drop(inv);
-    drop(p);
-  }
-}
-
-/* zheevd asks for all three lengths and reads its matrix, w and work from
-   be_matrix, be_columns and be_workAlloc; zgesdd has rwork and iwork of a
-   fixed length */
-static void testLapackWorkspaces(void) {
-  const int64_t n = 40;
-  nl_Array *a = view(NL_COMPLEX128, 2, n, n, 1, n + 2);
-  nl_Array *s = view(NL_FLOAT64, 1, n, 1, 1, 0);
-  nl_Array *e = view(NL_FLOAT64, 1, n, 1, 1, 0);
-  nl_Array *sq = view(NL_COMPLEX128, 2, n, n, 1, n);
-  be_Matrix m, v, ms, me;
-  be_Work w;
-  nl_Complex q = {0.0, 0.0};
-  double rq = 0.0, sum = 0.0, squares = 0.0, trace = 0.0;
-  MKL_INT nn, ld, lwork = -1, lrwork = -1, liwork = -1, iq = 0, info = -99;
-  MKL_INT one = 1;
-  int64_t i, j;
-  for (j = 0; j < n; j++) {
-    for (i = 0; i < j; i++) {
-      const nl_Complex z = {small(), small()};
-      put(a, i, j, z);
-      put(a, j, i, conjIf(1, z));
-    }
-    put(a, j, j, cz(small(), 0.0));
-    trace += get(a, j, j).re;
-  }
-  for (j = 0; j < n; j++)
-    for (i = 0; i < n; i++) {
-      const nl_Complex z = get(a, i, j);
-      put(sq, i, j, z);
-      squares += z.re * z.re + z.im * z.im;
-    }
-  NL_CHECK_I64(be_matrix(a, &m, NULL), ==, NL_OK);
-  NL_CHECK_I64(be_matrix(sq, &v, NULL), ==, NL_OK);
-  NL_CHECK_I64(be_columns(s, &ms, NULL), ==, NL_OK);
-  NL_CHECK_I64(be_columns(e, &me, NULL), ==, NL_OK);
-  be_threadArm();
-  nn = m.n;
-  ld = m.ld;
-  zheevd("V", "L", &nn, (MKL_Complex16 *)m.p, &ld, (double *)me.p,
-         (MKL_Complex16 *)&q, &lwork, &rq, &lrwork, &iq, &liwork, &info);
-  NL_CHECK_I64(info, ==, 0);
-  NL_CHECK_I64(iq, >=, 3 + 5 * n);      /* the minimum LAPACK documents */
-  NL_CHECK_I64(be_workAlloc(&w, NL_COMPLEX128, be_workQuery(q.re),
-                            be_workQuery(rq), iq, NULL), ==, NL_OK);
-  lwork = w.lwork;
-  lrwork = w.lrwork;
-  liwork = w.liwork;
-  zheevd("V", "L", &nn, (MKL_Complex16 *)m.p, &ld, (double *)me.p,
-         (MKL_Complex16 *)w.work, &lwork, w.rwork, &lrwork,
-         (MKL_INT *)w.iwork, &liwork, &info);
-  be_workFree(&w);
-  NL_CHECK_I64(info, ==, 0);
-  for (i = 0; i < n; i++)
-    sum += get(e, i, 0).re;
-  NL_CHECK_F64(fabs(sum - trace), <, 1e-10);
-
-  ld = v.ld;
-  lwork = -1;
-  zgesdd("N", &nn, &nn, (MKL_Complex16 *)v.p, &ld, (double *)ms.p,
-         (MKL_Complex16 *)&q, &one, (MKL_Complex16 *)&q, &one,
-         (MKL_Complex16 *)&q, &lwork, &rq, &iq, &info);
-  NL_CHECK_I64(info, ==, 0);
-  NL_CHECK_I64(be_workAlloc(&w, NL_COMPLEX128, be_workQuery(q.re), 7 * n,
-                            8 * n, NULL), ==, NL_OK);
-  lwork = w.lwork;
-  zgesdd("N", &nn, &nn, (MKL_Complex16 *)v.p, &ld, (double *)ms.p,
-         (MKL_Complex16 *)&q, &one, (MKL_Complex16 *)&q, &one,
-         (MKL_Complex16 *)w.work, &lwork, w.rwork, (MKL_INT *)w.iwork,
-         &info);
-  be_workFree(&w);
-  NL_CHECK_I64(info, ==, 0);
-  /* both give the Frobenius norm of the matrix */
-  {
-    double a2 = 0.0, b2 = 0.0;
-    for (i = 0; i < n; i++) {
-      a2 += get(e, i, 0).re * get(e, i, 0).re;
-      b2 += get(s, i, 0).re * get(s, i, 0).re;
-    }
-    NL_CHECK_F64(fabs(a2 - squares), <, 1e-12 * squares);
-    NL_CHECK_F64(fabs(b2 - squares), <, 1e-12 * squares);
-  }
-  drop(a);
-  drop(s);
-  drop(e);
-  drop(sq);
-}
-
 /* ---- The thread-exit hook (G62) ------------------------------------------ */
 
 /* One routine per thread: each must have armed the hook itself */
@@ -1004,9 +569,6 @@ int main(void) {
   NL_RUN(testGer);
   NL_RUN(testGemm);
   NL_RUN(testRefused);
-  NL_RUN(testWork);
-  NL_RUN(testLapackInverse);
-  NL_RUN(testLapackWorkspaces);
   NL_RUN(testArmed);
   nl_memStats(&after);
   NL_CHECK_I64(after.liveBytes, ==, before.liveBytes);

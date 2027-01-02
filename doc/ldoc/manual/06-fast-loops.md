@@ -226,6 +226,29 @@ to 0.4 ms on both. So store the samples
 of a channel in a column, and look for a function with an axis before you
 write a loop.
 
+## Solving with one matrix many times
+
+Most of the work of solving `A x = y` is the decomposition of `A`, which does
+not depend on `y`. If a loop solves with the same matrix again and again,
+decompose it once before the loop:
+
+```lua
+local lapack = numlu.lapack
+local A = numlu.array{{2, 1}, {4, 4}}
+local ipiv, info = lapack.getrf(A)      -- A has its factors now
+assert(info == 0, "the matrix is singular")
+local y = numlu.zeros(2)
+for k = 1, 3 do
+   y[1], y[2] = 3 * k, 8 * k
+   lapack.getrs(A, ipiv, y)             -- y has the solution now
+end
+print(y[1], y[2])               -- 3.0  3.0
+```
+
+For a matrix of 500 × 500 the decomposition took 1.7 ms on Linux and each
+solution 0.03 ms. If all right-hand sides are known before, put them into the
+columns of one matrix and call `getrs` once.
+
 ## Collecting results
 
 An array does not grow. `concat` in a loop copies everything again in every

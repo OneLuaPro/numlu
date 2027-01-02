@@ -18,8 +18,8 @@
 -- same of set, assign and fill (task api-write, #261), of the views (task
 -- api-views, #262), of the copies (task api-copy, #263), of concat,
 -- stack, triu, tril and adjoint (task api-join, #264), of take, put,
--- pack, nonzero and masks (task sel-index, #284) and of numlu.blas (task
--- blas-routines, #292).
+-- pack, nonzero and masks (task sel-index, #284), of numlu.blas (task
+-- blas-routines, #292) and of numlu.lapack (task lapack-solve, #293).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -247,6 +247,13 @@ describe("the charge of a received array", function()
       assert.same({2 * charge(1000), charge(1000)},
                   {charged("nl.blas.copy(nl.ones(1000), B)",
                            "nl.blas.copy(nl.ones(1000), B)")})
+   end)
+
+   it("is charged by the routines of numlu.lapack", function()
+      -- B has one axis, so it is the right-hand side
+      assert.same({charge(1000 * 1000) + charge(1000), charge(1000 * 1000)},
+                  {charged("nl.lapack.trtrs(nl.zeros(1000, 1000), B)",
+                           "nl.lapack.trtrs(nl.zeros(1000, 1000), B)")})
    end)
 
    it("is charged as the operand and as {out} of an elementwise function",

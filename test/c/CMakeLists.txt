@@ -289,12 +289,18 @@ numlu_c_test(test_backend_vml SOURCES test_backend_vml.c
 # BLAS and the helpers for LAPACK (be-mkl): views as vectors and matrices
 # against the definition of increment and leading dimension, every BLAS
 # routine against its formula in random lengths and strides, what is
-# refused, the workspace, LAPACK routines with one to three workspaces
+# refused
 numlu_c_test(test_backend_blas SOURCES test_backend_blas.c
   LIBS numlu::layer_backend numlu::backend Threads::Threads)
-set_property(TEST test_backend_blas PROPERTY FAIL_REGULAR_EXPRESSION
-  "${NUMLU_MKL_XERBLA_RE}")
-set_property(TEST test_backend_blas APPEND PROPERTY ENVIRONMENT
+
+# LAPACK (be-mkl, lapack-solve): the workspace, every routine on matrices
+# whose factors and solutions are known, singular matrices, wrong pivots,
+# what is refused, routines with two and three workspaces
+numlu_c_test(test_backend_lapack SOURCES test_backend_lapack.c
+  LIBS numlu::layer_backend numlu::backend Threads::Threads)
+set_tests_properties(test_backend_blas test_backend_lapack PROPERTIES
+  FAIL_REGULAR_EXPRESSION "${NUMLU_MKL_XERBLA_RE}")
+set_property(TEST test_backend_lapack APPEND PROPERTY ENVIRONMENT
   "ASAN_OPTIONS=allocator_may_return_null=1"
   "TSAN_OPTIONS=allocator_may_return_null=1")
 

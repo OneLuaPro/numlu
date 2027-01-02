@@ -514,6 +514,17 @@ local function arguments(R, dtype)
    return args
 end
 
+-- The message for the argument k, {name, axes, written}, with a dtype that
+-- no routine computes in; the result must not go into a lost copy (#293)
+local function unconverted(fname, k, arg, dtype)
+   return ("%s: argument %d (%s) has dtype %s; the routine computes in "
+              .. "float64 and complex128, and nothing is converted: %s"
+              .. "%s:astype(\"%s\")%s"):format(
+                 fname, k, arg[1], dtype, arg[3] and "pass T = " or "use ",
+                 arg[1], dtype == "complex64" and "complex128" or "float64",
+                 arg[3] and ", which then takes the result" or "")
+end
+
 describe("every routine", function()
    it("is a function of numlu.blas, and there is no other", function()
       local names, want = {}, {}
@@ -546,13 +557,8 @@ describe("every routine", function()
                                             or "float64", OTHER[R[1]]),
                      f, table.unpack(args))
             else
-               usage(("%s: argument 1 (%s) has dtype %s; BLAS computes in "
-                         .. "float64 and complex128, and nothing is "
-                         .. "converted: use %s:astype(\"%s\")"):format(
-                            fname, R[3][1], dtype, R[3][1],
-                            dtype == "complex64" and "complex128"
-                               or "float64"),
-                     f, table.unpack(args))
+               usage(unconverted(fname, 1, R[3], dtype), f,
+                     table.unpack(args))
             end
          end
       end
@@ -576,11 +582,8 @@ describe("every routine", function()
                                   .. ":astype(\"complex128\")" or ""),
                         f, table.unpack(args))
                   args[k] = numlu.ones(args[k].shape, {dtype = "int64"})
-                  usage(("%s: argument %d (%s) has dtype int64; BLAS "
-                            .. "computes in float64 and complex128, and "
-                            .. "nothing is converted: use %s:astype(\"float64"
-                            .. "\")"):format(fname, k, arg[1], arg[1]),
-                        f, table.unpack(args))
+                  usage(unconverted(fname, k, arg, "int64"), f,
+                        table.unpack(args))
                end
             end
          end

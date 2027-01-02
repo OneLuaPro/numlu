@@ -9,20 +9,12 @@
 ** lnlblas.c - the submodule numlu.blas: gemm, gemv, ger, geru, gerc, dot,
 ** dotu, dotc, axpy, copy, scal, nrm2, asum, iamax (task blas-routines;
 ** design sections 4, 5 and 10, #31, #58, #59, #93, #115, #158, #167, #197,
-** #223, #225, #291, #292; G59, G121, G122)
+** #223, #225, #291, #292, #293; G59, G121, G122)
 **
-** A routine is a Routine, the table of its array arguments, and a function
-** compute that makes the one call of beblas.h. The arrays are the
-** arguments 1 to n of the Lua function. Every call runs in this order:
-**
-**   arrays()   the arrays: dtypes, number of axes, layout (by the helpers
-**              of beblas.h, so the check and the call cannot differ), the
-**              written one writable and apart from the others
-**   the function itself: options, scalars, the lengths that have to fit
-**   run()      holds the arrays, computes, gives them up again
-**
-** Nothing is converted or copied: an array that does not fit is an error
-** that says what to do. NaN and infinity are not looked for.
+** A routine is an lnl_Routine (lnlroutine.h), the table of its array
+** arguments, with a function that makes the one call of beblas.h. Nothing
+** is converted or copied: an array that does not fit is an error that
+** says what to do. NaN and infinity are not looked for.
 */
 
 /***
@@ -64,183 +56,19 @@ error.
 #include <stdint.h>
 
 #include "beblas.h"
-#include "lnlarray.h"
 #include "lnlcall.h"
 #include "lnlcomplex.h"
 #include "lnloptions.h"
+#include "lnlroutine.h"
 #include "nldtype.h"
-#include "nliter.h"
-#include "nlstatus.h"
-
-/* ---- Routines ----------------------------------------------------------- */
-
-#define MAXARRAYS 3
-
-/* The dtypes of a routine */
-#define BOTH 0                    /* float64 and complex128 */
-#define REAL 1                    /* float64 */
-#define CPLX 2                    /* complex128 */
-
-/* An array argument */
-typedef struct Arg {
-  const char *name;               /* "A", as in the reference */
-  int ndim;                       /* 1 a vector, 2 a matrix */
-  int written;
-  const char *trans;              /* the option that transposes it, or
-                                     NULL */
-} Arg;
-
-/* The scalars of a call and what a routine returns */
-typedef struct Scalars {
-  int opA, opB;                   /* BE_NOTRANS ... */
-  nl_Complex alpha, beta;         /* alpha also the a of axpy and scal */
-  int isReal;                     /* scal: a was a Lua number */
-  nl_Complex z;                   /* results */
-  double d;
-  int64_t k;
-} Scalars;
-
-typedef struct Routine {
-  const char *fname;              /* "numlu.blas.gemm" */
-  int dtypes;
-  const char *other;              /* REAL, CPLX: the routine for the other
-                                     dtype */
-  int n;                          /* the number of arrays */
-  Arg args[MAXARRAYS];
-  int (*compute)(nl_Array *const a[], Scalars *s);
-} Routine;
-
-/* ---- Checks of the arrays ----------------------------------------------- */
-
-static void checkDtype(lua_State *L, const Routine *r, int k,
-                       const nl_Array *const a[]) {
-  const nl_DType *d = nl_dtype(a[k]->dtype), *first = nl_dtype(a[0]->dtype);
-  const Arg *arg = &r->args[k];
-  if (d->code != NL_FLOAT64 && d->code != NL_COMPLEX128)
-    lnl_error(L, r->fname, "argument %d (%s) has dtype %s; BLAS computes in "
-              "float64 and complex128, and nothing is converted: use "
-              "%s:astype(\"%s\")", k + 1, arg->name, d->name, arg->name,
-              d->kind == NL_KIND_COMPLEX ? "complex128" : "float64");
-  if (r->dtypes != BOTH
-      && (d->code == NL_COMPLEX128) != (r->dtypes == CPLX) && k == 0)
-    lnl_error(L, r->fname, "argument 1 (%s) is %s; this routine is for %s, "
-              "use %s", arg->name, d->name,
-              r->dtypes == CPLX ? "complex128" : "float64", r->other);
-  if (d != first) {
-    /* a converted copy of a written array would take the result */
-    if (!arg->written && d->code == NL_FLOAT64)
-      lnl_error(L, r->fname, "argument %d (%s) must be %s like argument 1 "
-                "(%s), got %s; use %s:astype(\"%s\")", k + 1, arg->name,
-                first->name, r->args[0].name, d->name, arg->name,
-                first->name);
-    lnl_error(L, r->fname, "argument %d (%s) must be %s like argument 1 "
-              "(%s), got %s", k + 1, arg->name, first->name,
-              r->args[0].name, d->name);
-  }
-}
-
-/* Whether the matrix a would fit if its axes were exchanged: the transposed
-   view of a matrix that fits */
-static int isTransposed(const nl_Array *a) {
-  const int64_t *n = nl_arrayShape(a), *s = nl_arrayStrides(a);
-  const int64_t es = (int64_t)nl_dtype(a->dtype)->size;
-  return s[1] == es && (n[0] == 1 || s[0] / es >= n[1]);
-}
-
-static void checkLayout(lua_State *L, const Routine *r, int k,
-                        const nl_Array *a) {
-  const Arg *arg = &r->args[k];
-  const char *why;
-  be_Matrix m;
-  be_Vector v;
-  const int st = arg->ndim == 2 ? be_matrix(a, &m, &why)
-    : r->n == 1 ? be_blasOne(a, &v, &why) : be_blasTwo(a, &v, &why);
-  if (st == NL_OK)
-    return;
-  if (st == NL_ESHAPE) {
-    const char *shape = lnl_pushShape(L, a->ndim, nl_arrayShape(a));
-    if (arg->ndim == 1 && a->ndim == 2)
-      lnl_error(L, r->fname, "argument %d (%s): %s, got shape %s; %s(\":\", "
-                "k) is a column, %s(k, \":\") a row", k + 1, arg->name, why,
-                shape, arg->name, arg->name);
-    if (arg->ndim == 2 && a->ndim == 1)
-      lnl_error(L, r->fname, "argument %d (%s): %s, got shape %s; "
-                "%s:expand(2) is a matrix with one column, %s:expand(1) one "
-                "with one row", k + 1, arg->name, why, shape, arg->name,
-                arg->name);
-    lnl_error(L, r->fname, "argument %d (%s): %s, got shape %s", k + 1,
-              arg->name, why, shape);
-  }
-  if (arg->written)
-    lnl_error(L, r->fname, "argument %d (%s): %s; compute into a copy, T = "
-              "%s:copy(), and write it back with %s:assign(T)", k + 1,
-              arg->name, why, arg->name, arg->name);
-  if (arg->trans != NULL && isTransposed(a))
-    lnl_error(L, r->fname, "argument %d (%s): %s; for a transposed view "
-              "pass the matrix itself with {%s = \"T\"}, or use %s:copy()",
-              k + 1, arg->name, why, arg->trans, arg->name);
-  lnl_error(L, r->fname, "argument %d (%s): %s; use %s:copy()", k + 1,
-            arg->name, why, arg->name);
-}
-
-/* Begins the call and checks its arrays, whose headers are in a afterwards:
-   borrowed from the arguments, only for the checks */
-static void arrays(lua_State *L, lnl_Call *call, const Routine *r,
-                   const nl_Array *a[]) {
-  int k, w;
-  lnl_callBegin(L, call, r->fname);
-  for (k = 0; k < r->n; k++)
-    a[k] = lnl_checkArray(L, k + 1, r->fname);
-  for (k = 0; k < r->n; k++)
-    checkDtype(L, r, k, a);
-  for (k = 0; k < r->n; k++) {
-    const char *name = r->args[k].name;
-    if (r->args[k].written && nl_arrayReadOnly(a[k]))
-      lnl_error(L, r->fname, "argument %d (%s) is read-only; %s:copy() gives "
-                "an array that can be written", k + 1, name, name);
-    checkLayout(L, r, k, a[k]);
-  }
-  for (w = 0; w < r->n; w++) {
-    const char *name = r->args[w].name;
-    if (!r->args[w].written)
-      continue;
-    for (k = 0; k < r->n; k++)
-      if (k != w && nl_iterOverlap(a[w], a[k]) != NL_OVERLAP_NO)
-        lnl_error(L, r->fname, "argument %d (%s) is written and shares "
-                  "memory with argument %d (%s); use %s:copy()", w + 1, name,
-                  k + 1, r->args[k].name, r->args[k].name);
-  }
-}
-
-/* Holds the arrays, computes and gives them up again. Nothing in between
-   raises an error or allocates through Lua (G31). */
-static void run(lnl_Call *call, const Routine *r, Scalars *s) {
-  static const int args[MAXARRAYS] = {1, 2, 3};
-  nl_ArrayStore held1, held2, held3;
-  nl_Array *const ops[MAXARRAYS] = {&held1.a, &held2.a, &held3.a};
-  int st;
-  lnl_callHold(call, r->n, args, ops);
-  st = r->compute(ops, s);
-  lnl_callDrop(call);
-  if (st != NL_OK)                              /* never: all is checked */
-    lnl_error(call->L, r->fname, "the backend refused the arguments (status "
-              "%d)", st);
-}
 
 /* ---- Options and scalars ------------------------------------------------ */
 
 #define SCALAR (LNL_OPT_NUMBER | LNL_OPT_COMPLEX)
 
-static const char *const transNames[] = {"N", "T", "C", NULL};
-static const int transOps[] = {BE_NOTRANS, BE_TRANS, BE_CONJTRANS};
-
-static int transOption(const lnl_OptValue *v) {
-  return v->type == 0 ? BE_NOTRANS : transOps[v->i];
-}
-
 /* The scalar option name, or the value none if it is not given; a is an
    array of the call */
-static nl_Complex scalarOption(lua_State *L, const Routine *r,
+static nl_Complex scalarOption(lua_State *L, const lnl_Routine *r,
                                const lnl_OptValue *v, const char *name,
                                double none, const nl_Array *a) {
   if (v->type == 0)
@@ -273,7 +101,7 @@ static const char *opText(lua_State *L, const char *name, const nl_Array *a,
 }
 
 /* The vector v at argument k must have n elements, for the matrix m */
-static void checkLength(lua_State *L, const Routine *r, int k,
+static void checkLength(lua_State *L, const lnl_Routine *r, int k,
                         const nl_Array *v, int64_t n, const char *mname,
                         const nl_Array *m, int op) {
   const int64_t got = nl_arrayShape(v)[0];
@@ -285,7 +113,7 @@ static void checkLength(lua_State *L, const Routine *r, int k,
 
 /* ---- Matrix times matrix ------------------------------------------------ */
 
-static int doGemm(nl_Array *const a[], Scalars *s) {
+static int doGemm(nl_Array *const a[], lnl_Scalars *s) {
   return be_gemm(s->opA, s->opB, s->alpha, a[0], a[1], s->beta, a[2]);
 }
 
@@ -322,30 +150,32 @@ print(C)
 -->   -7.0  -16.0
 */
 static int l_gemm(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.gemm", BOTH, NULL, 3,
-    {{"A", 2, 0, "transa"}, {"B", 2, 0, "transb"}, {"C", 2, 1, NULL}},
+  static const lnl_Routine r = {
+    "numlu.blas.gemm", LNL_BOTH, NULL, 3,
+    {{"A", LNL_MATRIX, 0, "{transa = \"T\"}"},
+     {"B", LNL_MATRIX, 0, "{transb = \"T\"}"},
+     {"C", LNL_MATRIX, 1, NULL}},
     doGemm
   };
   static const lnl_Option opts[] = {
     {"alpha", SCALAR, NULL},
     {"beta", SCALAR, NULL},
-    {"transa", LNL_OPT_STRING, transNames},
-    {"transb", LNL_OPT_STRING, transNames},
+    {"transa", LNL_OPT_STRING, lnl_transNames},
+    {"transb", LNL_OPT_STRING, lnl_transNames},
     {NULL, 0, NULL}
   };
   lnl_Call call;
   lnl_OptValue v[4];
-  const nl_Array *a[MAXARRAYS];
+  const nl_Array *a[LNL_MAXARRAYS];
   const int64_t *na, *nb, *nc;
-  Scalars s;
+  lnl_Scalars s;
   int ta, tb;
-  arrays(L, &call, &r, a);
+  lnl_routineArrays(L, &call, &r, a);
   lnl_checkOptions(L, 4, r.fname, opts, v);
   s.alpha = scalarOption(L, &r, &v[0], "alpha", 1.0, a[0]);
   s.beta = scalarOption(L, &r, &v[1], "beta", 0.0, a[0]);
-  s.opA = transOption(&v[2]);
-  s.opB = transOption(&v[3]);
+  s.opA = lnl_transOption(&v[2]);
+  s.opB = lnl_transOption(&v[3]);
   ta = s.opA != BE_NOTRANS;
   tb = s.opB != BE_NOTRANS;
   na = nl_arrayShape(a[0]);
@@ -363,13 +193,13 @@ static int l_gemm(lua_State *L) {
                      "has shape %s", lnl_pushShape(L, 2, want),
                      lnl_pushShape(L, 2, nc));
   }
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   return 0;
 }
 
 /* ---- Matrix times vector ------------------------------------------------ */
 
-static int doGemv(nl_Array *const a[], Scalars *s) {
+static int doGemv(nl_Array *const a[], lnl_Scalars *s) {
   return be_gemv(s->opA, s->alpha, a[0], a[1], s->beta, a[2]);
 }
 
@@ -400,60 +230,63 @@ numlu.blas.gemv(A, y, z, {trans = "T"})
 print(z[1], z[2], z[3])        --> 66.0  87.0  108.0
 */
 static int l_gemv(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.gemv", BOTH, NULL, 3,
-    {{"A", 2, 0, "trans"}, {"x", 1, 0, NULL}, {"y", 1, 1, NULL}}, doGemv
+  static const lnl_Routine r = {
+    "numlu.blas.gemv", LNL_BOTH, NULL, 3,
+    {{"A", LNL_MATRIX, 0, "{trans = \"T\"}"},
+     {"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 1, NULL}},
+    doGemv
   };
   static const lnl_Option opts[] = {
     {"alpha", SCALAR, NULL},
     {"beta", SCALAR, NULL},
-    {"trans", LNL_OPT_STRING, transNames},
+    {"trans", LNL_OPT_STRING, lnl_transNames},
     {NULL, 0, NULL}
   };
   lnl_Call call;
   lnl_OptValue v[3];
-  const nl_Array *a[MAXARRAYS];
+  const nl_Array *a[LNL_MAXARRAYS];
   const int64_t *n;
-  Scalars s;
+  lnl_Scalars s;
   int t;
-  arrays(L, &call, &r, a);
+  lnl_routineArrays(L, &call, &r, a);
   lnl_checkOptions(L, 4, r.fname, opts, v);
   s.alpha = scalarOption(L, &r, &v[0], "alpha", 1.0, a[0]);
   s.beta = scalarOption(L, &r, &v[1], "beta", 0.0, a[0]);
-  s.opA = transOption(&v[2]);
+  s.opA = lnl_transOption(&v[2]);
   t = s.opA != BE_NOTRANS;
   n = nl_arrayShape(a[0]);
   checkLength(L, &r, 1, a[1], n[1 - t], "A", a[0], s.opA);
   checkLength(L, &r, 2, a[2], n[t], "A", a[0], s.opA);
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   return 0;
 }
 
 /* ---- Rank-1 update ------------------------------------------------------ */
 
-static int doGeru(nl_Array *const a[], Scalars *s) {
+static int doGeru(nl_Array *const a[], lnl_Scalars *s) {
   return be_ger(0, s->alpha, a[1], a[2], a[0]);
 }
 
-static int doGerc(nl_Array *const a[], Scalars *s) {
+static int doGerc(nl_Array *const a[], lnl_Scalars *s) {
   return be_ger(1, s->alpha, a[1], a[2], a[0]);
 }
 
-static int update(lua_State *L, const Routine *r) {
+static int update(lua_State *L, const lnl_Routine *r) {
   static const lnl_Option opts[] = {
     {"alpha", SCALAR, NULL},
     {NULL, 0, NULL}
   };
   lnl_Call call;
   lnl_OptValue v[1];
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, r, a);
   lnl_checkOptions(L, 4, r->fname, opts, v);
   s.alpha = scalarOption(L, r, &v[0], "alpha", 1.0, a[0]);
   checkLength(L, r, 1, a[1], nl_arrayShape(a[0])[0], "A", a[0], BE_NOTRANS);
   checkLength(L, r, 2, a[2], nl_arrayShape(a[0])[1], "A", a[0], BE_NOTRANS);
-  run(&call, r, &s);
+  lnl_routineRun(&call, r, &s);
   return 0;
 }
 
@@ -487,9 +320,12 @@ print(A)
 -->   4.0  3.0  2.0
 */
 static int l_ger(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.ger", REAL, "numlu.blas.geru or numlu.blas.gerc", 3,
-    {{"A", 2, 1, NULL}, {"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doGeru
+  static const lnl_Routine r = {
+    "numlu.blas.ger", LNL_REAL, "numlu.blas.geru or numlu.blas.gerc", 3,
+    {{"A", LNL_MATRIX, 1, NULL},
+     {"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doGeru
   };
   return update(L, &r);
 }
@@ -513,9 +349,12 @@ numlu.blas.geru(A, x, y)       -- i * i
 print(A[1]:real(), A[1]:imag()) --> -1.0  0.0
 */
 static int l_geru(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.geru", CPLX, "numlu.blas.ger", 3,
-    {{"A", 2, 1, NULL}, {"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doGeru
+  static const lnl_Routine r = {
+    "numlu.blas.geru", LNL_CPLX, "numlu.blas.ger", 3,
+    {{"A", LNL_MATRIX, 1, NULL},
+     {"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doGeru
   };
   return update(L, &r);
 }
@@ -539,33 +378,36 @@ numlu.blas.gerc(A, x, y)       -- i * -i
 print(A[1]:real(), A[1]:imag()) --> 1.0  0.0
 */
 static int l_gerc(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.gerc", CPLX, "numlu.blas.ger", 3,
-    {{"A", 2, 1, NULL}, {"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doGerc
+  static const lnl_Routine r = {
+    "numlu.blas.gerc", LNL_CPLX, "numlu.blas.ger", 3,
+    {{"A", LNL_MATRIX, 1, NULL},
+     {"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doGerc
   };
   return update(L, &r);
 }
 
 /* ---- Two vectors -------------------------------------------------------- */
 
-static int doDotu(nl_Array *const a[], Scalars *s) {
+static int doDotu(nl_Array *const a[], lnl_Scalars *s) {
   return be_dot(0, a[0], a[1], &s->z);
 }
 
-static int doDotc(nl_Array *const a[], Scalars *s) {
+static int doDotc(nl_Array *const a[], lnl_Scalars *s) {
   return be_dot(1, a[0], a[1], &s->z);
 }
 
-static int doAxpy(nl_Array *const a[], Scalars *s) {
+static int doAxpy(nl_Array *const a[], lnl_Scalars *s) {
   return be_axpy(s->alpha, a[0], a[1]);
 }
 
-static int doCopy(nl_Array *const a[], Scalars *s) {
+static int doCopy(nl_Array *const a[], lnl_Scalars *s) {
   (void)s;
   return be_copy(a[0], a[1]);
 }
 
-static void sameLength(lua_State *L, const Routine *r,
+static void sameLength(lua_State *L, const lnl_Routine *r,
                        const nl_Array *const a[]) {
   const int64_t x = nl_arrayShape(a[0])[0], y = nl_arrayShape(a[1])[0];
   if (x != y)
@@ -574,15 +416,15 @@ static void sameLength(lua_State *L, const Routine *r,
 }
 
 /* dot, dotu, dotc */
-static int product(lua_State *L, const Routine *r) {
+static int product(lua_State *L, const lnl_Routine *r) {
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, r, a);
   lnl_nothingAfter(L, r->fname, 2, "the two vectors");
   sameLength(L, r, a);
-  run(&call, r, &s);
-  if (r->dtypes == REAL)
+  lnl_routineRun(&call, r, &s);
+  if (r->dtypes == LNL_REAL)
     lua_pushnumber(L, s.z.re);
   else
     lnl_pushComplex(L, s.z);
@@ -603,9 +445,11 @@ print(numlu.blas.dot(x, x))           --> 14.0
 print(numlu.blas.dot(x, x:flip()))    --> 10.0
 */
 static int l_dot(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.dot", REAL, "numlu.blas.dotu or numlu.blas.dotc", 2,
-    {{"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doDotu
+  static const lnl_Routine r = {
+    "numlu.blas.dot", LNL_REAL, "numlu.blas.dotu or numlu.blas.dotc", 2,
+    {{"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doDotu
   };
   return product(L, &r);
 }
@@ -625,9 +469,11 @@ local z = numlu.blas.dotu(x, x)
 print(z:real(), z:imag())      --> -7.0  24.0
 */
 static int l_dotu(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.dotu", CPLX, "numlu.blas.dot", 2,
-    {{"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doDotu
+  static const lnl_Routine r = {
+    "numlu.blas.dotu", LNL_CPLX, "numlu.blas.dot", 2,
+    {{"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doDotu
   };
   return product(L, &r);
 }
@@ -647,9 +493,11 @@ local z = numlu.blas.dotc(x, x)
 print(z:real(), z:imag())      --> 25.0  0.0
 */
 static int l_dotc(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.dotc", CPLX, "numlu.blas.dot", 2,
-    {{"x", 1, 0, NULL}, {"y", 1, 0, NULL}}, doDotc
+  static const lnl_Routine r = {
+    "numlu.blas.dotc", LNL_CPLX, "numlu.blas.dot", 2,
+    {{"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 0, NULL}},
+    doDotc
   };
   return product(L, &r);
 }
@@ -670,9 +518,11 @@ numlu.blas.axpy(A(1, ":"), A(2, ":"), {a = -2}) -- row 2 minus 2 * row 1
 print(A(2, 1), A(2, 2))        --> 0.0  3.0
 */
 static int l_axpy(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.axpy", BOTH, NULL, 2,
-    {{"x", 1, 0, NULL}, {"y", 1, 1, NULL}}, doAxpy
+  static const lnl_Routine r = {
+    "numlu.blas.axpy", LNL_BOTH, NULL, 2,
+    {{"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 1, NULL}},
+    doAxpy
   };
   static const lnl_Option opts[] = {
     {"a", SCALAR, NULL},
@@ -680,13 +530,13 @@ static int l_axpy(lua_State *L) {
   };
   lnl_Call call;
   lnl_OptValue v[1];
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_checkOptions(L, 3, r.fname, opts, v);
   s.alpha = scalarOption(L, &r, &v[0], "a", 1.0, a[0]);
   sameLength(L, &r, a);
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   return 0;
 }
 
@@ -705,35 +555,37 @@ numlu.blas.copy(x, y:flip())   -- backwards
 print(y[1], y[2], y[3])        --> 3.0  2.0  1.0
 */
 static int l_copy(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.copy", BOTH, NULL, 2,
-    {{"x", 1, 0, NULL}, {"y", 1, 1, NULL}}, doCopy
+  static const lnl_Routine r = {
+    "numlu.blas.copy", LNL_BOTH, NULL, 2,
+    {{"x", LNL_VECTOR, 0, NULL},
+     {"y", LNL_VECTOR, 1, NULL}},
+    doCopy
   };
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_nothingAfter(L, r.fname, 2, "the two vectors");
   sameLength(L, &r, a);
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   return 0;
 }
 
 /* ---- One vector --------------------------------------------------------- */
 
-static int doScal(nl_Array *const a[], Scalars *s) {
+static int doScal(nl_Array *const a[], lnl_Scalars *s) {
   return be_scal(s->alpha, s->isReal, a[0]);
 }
 
-static int doNrm2(nl_Array *const a[], Scalars *s) {
+static int doNrm2(nl_Array *const a[], lnl_Scalars *s) {
   return be_nrm2(a[0], &s->d);
 }
 
-static int doAsum(nl_Array *const a[], Scalars *s) {
+static int doAsum(nl_Array *const a[], lnl_Scalars *s) {
   return be_asum(a[0], &s->d);
 }
 
-static int doIamax(nl_Array *const a[], Scalars *s) {
+static int doIamax(nl_Array *const a[], lnl_Scalars *s) {
   return be_iamax(a[0], &s->k);
 }
 
@@ -753,13 +605,13 @@ numlu.blas.scal(A(2, ":"), 10) -- a row of A
 print(A(1, 1), A(2, 1))        --> 1.0  10.0
 */
 static int l_scal(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.scal", BOTH, NULL, 1, {{"x", 1, 1, NULL}}, doScal
+  static const lnl_Routine r = {
+    "numlu.blas.scal", LNL_BOTH, NULL, 1, {{"x", LNL_VECTOR, 1, NULL}}, doScal
   };
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_nothingAfter(L, r.fname, 2, "the vector and the factor");
   s.isReal = lua_type(L, 2) == LUA_TNUMBER;     /* never a string */
   if (s.isReal)
@@ -769,7 +621,7 @@ static int l_scal(lua_State *L) {
   else if (a[0]->dtype != NL_COMPLEX128)
     return lnl_error(L, r.fname, "the factor is a complex value, but the "
                      "array is float64");
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   return 0;
 }
 
@@ -785,15 +637,15 @@ NumPy: `np.linalg.norm(x)` · Fortran: `nrm2(x)`, `norm2(x)`
 @usage print(numlu.blas.nrm2(numlu.array{3, 4})) --> 5.0
 */
 static int l_nrm2(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.nrm2", BOTH, NULL, 1, {{"x", 1, 0, NULL}}, doNrm2
+  static const lnl_Routine r = {
+    "numlu.blas.nrm2", LNL_BOTH, NULL, 1, {{"x", LNL_VECTOR, 0, NULL}}, doNrm2
   };
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_nothingAfter(L, r.fname, 1, "the vector");
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   lua_pushnumber(L, s.d);
   return 1;
 }
@@ -813,15 +665,15 @@ local z = numlu.array{numlu.complex.cmplx(3, 4)}
 print(numlu.blas.asum(z), z:abs():sum())      --> 7.0  5.0
 */
 static int l_asum(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.asum", BOTH, NULL, 1, {{"x", 1, 0, NULL}}, doAsum
+  static const lnl_Routine r = {
+    "numlu.blas.asum", LNL_BOTH, NULL, 1, {{"x", LNL_VECTOR, 0, NULL}}, doAsum
   };
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_nothingAfter(L, r.fname, 1, "the vector");
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   lua_pushnumber(L, s.d);
   return 1;
 }
@@ -842,15 +694,15 @@ NumPy: `np.argmax(np.abs(x)) + 1` for real `x` · Fortran: `iamax(x)`
 print(numlu.blas.iamax(A(":", 1)))   --> 2
 */
 static int l_iamax(lua_State *L) {
-  static const Routine r = {
-    "numlu.blas.iamax", BOTH, NULL, 1, {{"x", 1, 0, NULL}}, doIamax
+  static const lnl_Routine r = {
+    "numlu.blas.iamax", LNL_BOTH, NULL, 1, {{"x", LNL_VECTOR, 0, NULL}}, doIamax
   };
   lnl_Call call;
-  const nl_Array *a[MAXARRAYS];
-  Scalars s;
-  arrays(L, &call, &r, a);
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  lnl_routineArrays(L, &call, &r, a);
   lnl_nothingAfter(L, r.fname, 1, "the vector");
-  run(&call, &r, &s);
+  lnl_routineRun(&call, &r, &s);
   lua_pushinteger(L, (lua_Integer)s.k);
   return 1;
 }

@@ -129,6 +129,12 @@ The complete rules for the dtype of a result and for NaN are in
   prefix for the dtype and take the arrays first: `dgemm(2.0, a, b)` is
   `blas.gemm(A, B, C, {alpha = 2})`, where `C` exists already. `iamax`
   counts from 1.
+- **`numlu.lapack` writes into its arguments** in the same way, where
+  `scipy.linalg.lapack` returns copies: `lu, piv, x, info = dgesv(a, b)` is
+  `ipiv, info = lapack.gesv(A, B)`, with the factors in `A` and the solution
+  in `B`. Pivots count from 1. `uplo = "U"`, the upper triangle, is the
+  default, as in `dpotrf`; `np.linalg.cholesky` takes the lower one, which
+  is `lapack.potrf(A, {uplo = "L"})`.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
 - **Sums are pairwise along every axis**, and the elements are taken in the
@@ -355,6 +361,12 @@ matrices</td>
 <td><code>numlu.erf</code>, <code>numlu.erfc</code></td></tr>
 <tr><td><code>scipy.linalg.blas.dgemm</code>, <code>zgemm</code></td>
 <td><code>numlu.blas.gemm</code>, for both dtypes</td></tr>
+<tr><td><code>scipy.linalg.lu_factor(a)</code>,
+<code>lu_solve((lu, piv), b)</code></td>
+<td><code>numlu.lapack.getrf(A)</code>,
+<code>numlu.lapack.getrs(A, ipiv, B)</code></td></tr>
+<tr><td><code>scipy.linalg.cho_solve((c, False), b)</code></td>
+<td><code>numlu.lapack.potrs(A, B)</code></td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>

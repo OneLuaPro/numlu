@@ -6,8 +6,8 @@
 */
 
 /*
-** belapack.c - the workspace of LAPACK routines (task be-mkl; see
-** belapack.h)
+** belapack.c - LAPACK routines through the Fortran interface and their
+** workspace (tasks be-mkl and lapack-solve; see belapack.h)
 */
 
 #include "belapack.h"
@@ -15,7 +15,12 @@
 #include <math.h>
 #include <string.h>
 
+#include "bebase.h"
+#include "beblas.h"
+#include "bemkl.h"
 #include "nldtype.h"
+
+/* ---- The workspace ------------------------------------------------------ */
 
 int64_t be_workQuery(double q) {
   if (!(q < 0x1p63))            /* NaN too */
@@ -65,4 +70,292 @@ int be_workAlloc(be_Work *w, int dtype, int64_t lwork, int64_t lrwork,
 void be_workFree(be_Work *w) {
   nl_free(w->block, w->size);
   memset(w, 0, sizeof *w);
+}
+
+/* ---- Arguments ---------------------------------------------------------- */
+
+/* As in beblas.c: float32 and complex64 are storage types (#220) */
+static int computes(const nl_Array *a) {
+  return a->dtype == NL_FLOAT64 || a->dtype == NL_COMPLEX128;
+}
+
+static int isOp(int op) {
+  return op == BE_NOTRANS || op == BE_TRANS || op == BE_CONJTRANS;
+}
+
+static int isUplo(int uplo) {
+  return uplo == BE_UPPER || uplo == BE_LOWER;
+}
+
+/* The square matrix a and the right-hand sides b */
+static int linearSystem(const nl_Array *a, const nl_Array *b,
+                        be_Matrix *ma, be_Matrix *mb) {
+  int st;
+  if (!computes(a) || b->dtype != a->dtype)
+    return NL_EINVAL;
+  if ((st = be_matrix(a, ma, NULL)) != NL_OK
+      || (st = be_columns(b, mb, NULL)) != NL_OK)
+    return st;
+  return ma->m == ma->n && mb->m == ma->n ? NL_OK : NL_ESHAPE;
+}
+
+/* The n pivots of ipiv */
+static int pivots(const nl_Array *ipiv, int64_t n, MKL_INT **p) {
+  be_Matrix m;
+  int st;
+  if (ipiv->dtype != NL_INT64)
+    return NL_EINVAL;
+  if (ipiv->ndim != 1)
+    return NL_ESHAPE;
+  if ((st = be_columns(ipiv, &m, NULL)) != NL_OK)
+    return st;
+  *p = (MKL_INT *)m.p;
+  return m.m == n ? NL_OK : NL_ESHAPE;
+}
+
+/* Copies the n pivots at p, which other lanes may be writing, to w->iwork
+   and checks the copy, the one that LAPACK gets */
+static int checkedPivots(const MKL_INT *p, int64_t n, const be_Work *w,
+                         nl_BadIndex *bad) {
+  int64_t k;
+  for (k = 0; k < n; k++) {
+    const int64_t v = ((const volatile MKL_INT *)p)[k];
+    if (v < 1 || v > n) {
+      if (bad != NULL) {
+        bad->at = k + 1;
+        bad->value = v;
+      }
+      return NL_EINDEX;
+    }
+    w->iwork[k] = v;
+  }
+  return NL_OK;
+}
+
+/* ---- Linear systems ----------------------------------------------------- */
+
+int be_getrf(const nl_Array *a, const nl_Array *ipiv, int64_t *info) {
+  be_Matrix ma;
+  MKL_INT m, n, lda, inf = 0, *p;
+  int st;
+  *info = 0;
+  if (!computes(a))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK
+      || (st = pivots(ipiv, ma.m < ma.n ? ma.m : ma.n, &p)) != NL_OK)
+    return st;
+  be_threadArm();
+  m = ma.m;
+  n = ma.n;
+  lda = ma.ld;
+  if (a->dtype == NL_FLOAT64)
+    dgetrf(&m, &n, (double *)ma.p, &lda, p, &inf);
+  else
+    zgetrf(&m, &n, (MKL_Complex16 *)ma.p, &lda, p, &inf);
+  *info = inf;
+  return NL_OK;
+}
+
+int be_gesv(const nl_Array *a, const nl_Array *ipiv, const nl_Array *b,
+            int64_t *info) {
+  be_Matrix ma, mb;
+  MKL_INT n, nrhs, lda, ldb, inf = 0, *p;
+  int st;
+  *info = 0;
+  if ((st = linearSystem(a, b, &ma, &mb)) != NL_OK
+      || (st = pivots(ipiv, ma.n, &p)) != NL_OK)
+    return st;
+  be_threadArm();
+  n = ma.n;
+  nrhs = mb.n;
+  lda = ma.ld;
+  ldb = mb.ld;
+  if (a->dtype == NL_FLOAT64)
+    dgesv(&n, &nrhs, (double *)ma.p, &lda, p, (double *)mb.p, &ldb, &inf);
+  else
+    zgesv(&n, &nrhs, (MKL_Complex16 *)ma.p, &lda, p, (MKL_Complex16 *)mb.p,
+          &ldb, &inf);
+  *info = inf;
+  return NL_OK;
+}
+
+int be_getrs(int op, const nl_Array *a, const nl_Array *ipiv,
+             const nl_Array *b, const nl_LowMemory *lowMemory,
+             int64_t *info, nl_BadIndex *bad) {
+  const char trans = (char)op;
+  be_Matrix ma, mb;
+  be_Work w;
+  MKL_INT n, nrhs, lda, ldb, inf = 0, *p;
+  int st;
+  *info = 0;
+  if (!isOp(op))
+    return NL_EINVAL;
+  if ((st = linearSystem(a, b, &ma, &mb)) != NL_OK
+      || (st = pivots(ipiv, ma.n, &p)) != NL_OK
+      || (st = be_workAlloc(&w, a->dtype, 0, 0, ma.n, lowMemory)) != NL_OK)
+    return st;
+  if ((st = checkedPivots(p, ma.n, &w, bad)) == NL_OK) {
+    be_threadArm();
+    n = ma.n;
+    nrhs = mb.n;
+    lda = ma.ld;
+    ldb = mb.ld;
+    if (a->dtype == NL_FLOAT64)
+      dgetrs(&trans, &n, &nrhs, (const double *)ma.p, &lda,
+             (const MKL_INT *)w.iwork, (double *)mb.p, &ldb, &inf);
+    else
+      zgetrs(&trans, &n, &nrhs, (const MKL_Complex16 *)ma.p, &lda,
+             (const MKL_INT *)w.iwork, (MKL_Complex16 *)mb.p, &ldb, &inf);
+    *info = inf;
+  }
+  be_workFree(&w);
+  return st;
+}
+
+/* ?getri with the workspace work of lwork elements, or the query */
+static MKL_INT callGetri(const nl_Array *a, const be_Matrix *ma,
+                         const MKL_INT *p, void *work, MKL_INT lwork) {
+  const MKL_INT n = ma->n, lda = ma->ld;
+  MKL_INT inf = 0;
+  if (a->dtype == NL_FLOAT64)
+    dgetri(&n, (double *)ma->p, &lda, p, (double *)work, &lwork, &inf);
+  else
+    zgetri(&n, (MKL_Complex16 *)ma->p, &lda, p, (MKL_Complex16 *)work,
+           &lwork, &inf);
+  return inf;
+}
+
+int be_getri(const nl_Array *a, const nl_Array *ipiv,
+             const nl_LowMemory *lowMemory, int64_t *info,
+             nl_BadIndex *bad) {
+  be_Matrix ma;
+  be_Work w;
+  nl_Complex q = {0.0, 0.0};
+  MKL_INT *p;
+  int st;
+  *info = 0;
+  if (!computes(a))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK)
+    return st;
+  if (ma.m != ma.n)
+    return NL_ESHAPE;
+  if ((st = pivots(ipiv, ma.n, &p)) != NL_OK)
+    return st;
+  be_threadArm();
+  *info = callGetri(a, &ma, p, &q, -1);
+  if (*info != 0)
+    return NL_OK;
+  st = be_workAlloc(&w, a->dtype, be_workQuery(q.re), 0, ma.n, lowMemory);
+  if (st != NL_OK)
+    return st;
+  if ((st = checkedPivots(p, ma.n, &w, bad)) == NL_OK)
+    *info = callGetri(a, &ma, (const MKL_INT *)w.iwork, w.work, w.lwork);
+  be_workFree(&w);
+  return st;
+}
+
+int be_potrf(int uplo, const nl_Array *a, int64_t *info) {
+  const char ul = (char)uplo;
+  be_Matrix ma;
+  MKL_INT n, lda, inf = 0;
+  int st;
+  *info = 0;
+  if (!computes(a) || !isUplo(uplo))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK)
+    return st;
+  if (ma.m != ma.n)
+    return NL_ESHAPE;
+  be_threadArm();
+  n = ma.n;
+  lda = ma.ld;
+  if (a->dtype == NL_FLOAT64)
+    dpotrf(&ul, &n, (double *)ma.p, &lda, &inf);
+  else
+    zpotrf(&ul, &n, (MKL_Complex16 *)ma.p, &lda, &inf);
+  *info = inf;
+  return NL_OK;
+}
+
+int be_potrs(int uplo, const nl_Array *a, const nl_Array *b,
+             int64_t *info) {
+  const char ul = (char)uplo;
+  be_Matrix ma, mb;
+  MKL_INT n, nrhs, lda, ldb, inf = 0;
+  int st;
+  *info = 0;
+  if (!isUplo(uplo))
+    return NL_EINVAL;
+  if ((st = linearSystem(a, b, &ma, &mb)) != NL_OK)
+    return st;
+  be_threadArm();
+  n = ma.n;
+  nrhs = mb.n;
+  lda = ma.ld;
+  ldb = mb.ld;
+  if (a->dtype == NL_FLOAT64)
+    dpotrs(&ul, &n, &nrhs, (const double *)ma.p, &lda, (double *)mb.p, &ldb,
+           &inf);
+  else
+    zpotrs(&ul, &n, &nrhs, (const MKL_Complex16 *)ma.p, &lda,
+           (MKL_Complex16 *)mb.p, &ldb, &inf);
+  *info = inf;
+  return NL_OK;
+}
+
+int be_trtrs(int uplo, int op, int diag, const nl_Array *a,
+             const nl_Array *b, int64_t *info) {
+  const char ul = (char)uplo, trans = (char)op, unit = (char)diag;
+  be_Matrix ma, mb;
+  MKL_INT n, nrhs, lda, ldb, inf = 0;
+  int st;
+  *info = 0;
+  if (!isUplo(uplo) || !isOp(op) || (diag != BE_UNIT && diag != BE_NONUNIT))
+    return NL_EINVAL;
+  if ((st = linearSystem(a, b, &ma, &mb)) != NL_OK)
+    return st;
+  be_threadArm();
+  n = ma.n;
+  nrhs = mb.n;
+  lda = ma.ld;
+  ldb = mb.ld;
+  if (a->dtype == NL_FLOAT64)
+    dtrtrs(&ul, &trans, &unit, &n, &nrhs, (const double *)ma.p, &lda,
+           (double *)mb.p, &ldb, &inf);
+  else
+    ztrtrs(&ul, &trans, &unit, &n, &nrhs, (const MKL_Complex16 *)ma.p, &lda,
+           (MKL_Complex16 *)mb.p, &ldb, &inf);
+  *info = inf;
+  return NL_OK;
+}
+
+int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
+             double *r) {
+  const char which = (char)norm;
+  be_Matrix ma;
+  be_Work w;
+  MKL_INT m, n, lda;
+  double none = 0.0, *rwork = &none;
+  int st;
+  if (!computes(a)
+      || (norm != 'M' && norm != '1' && norm != 'I' && norm != 'F'))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK)
+    return st;
+  memset(&w, 0, sizeof w);
+  if (norm == 'I') {                            /* only it has a workspace */
+    if ((st = be_workAlloc(&w, NL_FLOAT64, 0, ma.m, 0, lowMemory)) != NL_OK)
+      return st;
+    rwork = w.rwork;
+  }
+  be_threadArm();
+  m = ma.m;
+  n = ma.n;
+  lda = ma.ld;
+  *r = a->dtype == NL_FLOAT64
+    ? dlange(&which, &m, &n, (const double *)ma.p, &lda, rwork)
+    : zlange(&which, &m, &n, (const MKL_Complex16 *)ma.p, &lda, rwork);
+  be_workFree(&w);
+  return NL_OK;
 }
