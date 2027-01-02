@@ -298,5 +298,5 @@ print(time(function() return (a + b) * c - a / 2 end, 1000))
 
 The times on this page come from
 [validation/bench](https://github.com/OneLuaPro/numlu/tree/main/validation/bench)
-in the repository of numlu, which measures 42 operations also against NumPy,
+in the repository of numlu, which measures 54 operations also against NumPy,
 and from the lines shown here.

@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 # See LICENSE for the full text.
 
-"""The operations of bench.lua with NumPy (task bench-basic, design #286).
+"""The operations of bench.lua with NumPy (tasks bench-basic and
+bench-linalg, design #286, #302).
 
     lua bench.lua > numlu.txt
     python bench.py numlu.txt
@@ -17,11 +18,18 @@ program ends with an error if one differs by more than rounding.
 
 NumPy counts from 0 and returns results in new arrays, whose memory it
 releases at once; there is no garbage collector that runs later.
+
+NumPy's linear algebra comes from OpenBLAS, which would use all processors;
+it gets one thread here, as numlu has (design #59). OPENBLAS_NUM_THREADS in
+the environment sets another number.
 """
 
+import os
 import sys
 import threading
 import time
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # before NumPy is loaded
 
 import numpy as np
 
@@ -52,18 +60,18 @@ def text(seconds):
     return f"{seconds * 1e3:.2f} ms"
 
 
-def report(name, seconds, check):
+def report(name, seconds, check, rtol=1e-12):
     if name not in LUA:
         return
     elements, lua, expected = LUA[name]
-    if not np.isclose(check, expected, rtol=1e-12, atol=0):
+    if not np.isclose(check, expected, rtol=rtol, atol=0):
         sys.exit(f"{name}: numlu has {expected!r}, NumPy {check!r}")
     print(f"| {name} | {elements} | {text(lua)} | {text(seconds)} "
           f"| {lua / elements * 1e9:.2f} | {seconds / elements * 1e9:.2f} "
           f"| {lua / seconds:.2f} |", flush=True)
 
 
-def bench(name, run, check=np.sum):
+def bench(name, run, check=np.sum, rtol=1e-12):
     if name not in LUA:
         return
     value = float(check(run()))
@@ -83,7 +91,7 @@ def bench(name, run, check=np.sum):
         for _ in range(count):
             run()
         rounds.append((time.perf_counter() - start) / count)
-    report(name, min(rounds), value)
+    report(name, min(rounds), value, rtol)
 
 
 def data(n):
@@ -234,3 +242,35 @@ for m, n in [(1000, 100), (1000, 1000), (1000, 2500), (1000, 10000),
     bench("sum(A)" + shape, lambda: S.sum())
     bench("sum(A, 1)" + shape, lambda: S.sum(axis=0))
     bench("sum(A, 2)" + shape, lambda: S.sum(axis=1))
+
+# ----------------------------------------------------------------------
+# Linear algebra. The limits of the comparison allow for the condition of
+# the systems (up to 1.3e5) and of the eigenvectors (up to 1200).
+
+
+def squares(first, last):
+    k = np.arange(float(first), last + 1)
+    y = k * k * 0.6180339887498949
+    return y - np.floor(y)
+
+
+def magnitudes(r):
+    return np.abs(r).sum()
+
+
+for n in (10, 100, 1000):
+    shape = f", {n} x {n}"
+    if not any(name.startswith("linalg.") and name.endswith(shape)
+               for name in LUA):
+        continue
+    S = squares(1, n * n).reshape(n, n, order="F")
+    T = squares(n * n + 1, 2 * n * n).reshape(n, n, order="F")
+    r = squares(2 * n * n + 1, 2 * n * n + n)
+    bench("linalg.matmul(A, B)" + shape, lambda: S @ T)
+    bench("linalg.solve(A, b)" + shape, lambda: np.linalg.solve(S, r),
+          magnitudes, 1e-9)
+    bench("linalg.svd(A)" + shape,
+          lambda: np.linalg.svd(S, full_matrices=False),
+          lambda result: result[1].sum())
+    bench("linalg.eig(A)" + shape, lambda: np.linalg.eig(S),
+          lambda result: magnitudes(result[0]), 1e-9)

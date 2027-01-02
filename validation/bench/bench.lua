@@ -4,16 +4,18 @@
 -- See LICENSE for the full text.
 
 -- bench.lua - run times of typical operations with the installed numlu
--- (task bench-basic, design #286). No test: it checks nothing and is not
--- registered in CTest. bench.py measures the same operations on the same
--- data with NumPy, bench.md holds the results.
+-- (tasks bench-basic and bench-linalg, design #286, #302). No test: it
+-- checks nothing and is not registered in CTest. bench.py measures the same
+-- operations on the same data with NumPy, bench.md holds the results.
 --
 -- Usage: lua bench.lua [<text>]
 -- with the interpreter of the install prefix, where numlu and lanes are
--- installed; <text> selects the operations whose name contains it. Takes
--- about 15 seconds, and 90 MB of memory. Prints a Markdown table:
+-- installed; <text> selects the operations whose name contains it, e.g.
+-- "linalg." those of linear algebra. Takes about half a minute, and 350 MB
+-- of memory. Prints a Markdown table:
 --
---   elements      how many elements one call works on
+--   elements      how many elements one call works on; for linear algebra
+--                 those of the matrix A
 --   time          of one call, the best of ROUNDS rounds
 --   ns/element    the same divided by the elements
 --   median        of the rounds, divided by the best one: far above 1.0
@@ -349,4 +351,50 @@ for _, shape in ipairs{{1000, 100}, {1000, 1000}, {1000, 2500},
       end)
       y:free()
    end
+end
+
+-- ------------------------------------------------------------------
+-- Linear algebra with n x n matrices. The matrices of data() would not do:
+-- their columns are shifted copies of each other, so they are singular.
+-- The fractional parts of the multiples of the golden ratio by the square
+-- numbers give matrices with condition numbers of 600 (n = 10) to 1.3e5
+-- (n = 1000); most of their eigenvalues are complex from n = 100 on. The
+-- numbers in the column "check" do not depend on the signs and the order
+-- that LAPACK gives to vectors and eigenvalues.
+-- ------------------------------------------------------------------
+
+local linalg = numlu.linalg
+
+local function squares(first, last)
+   local k = numlu.seq(first, last)
+   local y = k * k * 0.6180339887498949
+   return y - y:floor()
+end
+
+local function magnitudes(r)
+   return r:abs():sum()
+end
+
+for _, n in ipairs{10, 100, 1000} do
+   local text = string.format(", %d x %d", n, n)
+   local T = squares(1, n * n):reshape(n, n)
+   local S = squares(n * n + 1, 2 * n * n):reshape(n, n)
+   local b = squares(2 * n * n + 1, 2 * n * n + n)
+   bench("linalg.matmul(A, B)" .. text, n * n, function()
+      return linalg.matmul(T, S)
+   end)
+   bench("linalg.solve(A, b)" .. text, n * n, function()
+      return linalg.solve(T, b)
+   end, magnitudes)
+   bench("linalg.svd(A)" .. text, n * n, function()
+      local U, s, V = linalg.svd(T)
+      U:free()
+      V:free()
+      return s
+   end)
+   bench("linalg.eig(A)" .. text, n * n, function()
+      local w, V = linalg.eig(T)
+      V:free()
+      return w
+   end, magnitudes)
 end

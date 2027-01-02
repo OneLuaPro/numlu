@@ -1,6 +1,6 @@
 # Run times of numlu
 
-Results of `bench.lua` (numlu) and `bench.py` (the same operations with NumPy), task `bench-basic`, design #286. The times show where numlu is fast and where a closer look pays; they are no test, and no promise (design section 16).
+Results of `bench.lua` (numlu) and `bench.py` (the same operations with NumPy), tasks `bench-basic` and `bench-linalg`, design #286 and #302. The times show where numlu is fast and where a closer look pays; they are no test, and no promise (design section 16).
 
 ## How to measure
 
@@ -10,7 +10,7 @@ With the interpreter of the install prefix, where numlu and lanes are installed:
 lua validation/bench/bench.lua
 ```
 
-prints a Markdown table in about 15 seconds. An argument selects the operations whose name contains it, for example `sum(A, 2)`. On the Linux test stand NumPy is compared on the same machine:
+prints a Markdown table in about half a minute. An argument selects the operations whose name contains it, for example `sum(A, 2)`, or `linalg.` for the linear algebra alone. On the Linux test stand NumPy is compared on the same machine:
 
 ```
 . <root>/env.sh
@@ -21,7 +21,7 @@ python validation/bench/bench.py numlu.txt
 - The data are the same: the fractional parts of the multiples of the golden ratio, computed by the same formula on both sides, all matrices in column order. `bench.py` compares a number from every result with that of numlu and stops if one differs by more than rounding.
 - Every time is that of one call, the best of five rounds; a round repeats the call for 50 ms, so the resolution of the clock does not matter.
 - Results are released with `free()` after each call, so the next one can get memory that was used before (on Windows with large arrays only since `mem-keep`, see below). The rows "temporaries" leave that to the garbage collector, as most scripts do.
-- Both libraries use one thread. The rows with lanes give the time until the last lane has read all elements; Python uses threads there, which share its global lock.
+- Both libraries use one thread; `bench.py` sets `OPENBLAS_NUM_THREADS=1` for it unless the variable is set. The rows with lanes give the time until the last lane has read all elements; Python uses threads there, which share its global lock.
 - Compare the times of one table only. On the virtual machine of the test stand they change by up to 40 % from run to run, so a ratio between 0.7 and 1.4 says nothing.
 
 ## Linux test stand
@@ -121,6 +121,56 @@ python validation/bench/bench.py numlu.txt
 | sum(A), 10000 x 1000 | 10000000 | 9.207 ms | 0.921 | 1.01 |
 | sum(A, 1), 10000 x 1000 | 10000000 | 8.509 ms | 0.851 | 1.01 |
 | sum(A, 2), 10000 x 1000 | 10000000 | 8.856 ms | 0.886 | 1.01 |
+
+## Linear algebra
+
+Task `bench-linalg`, design #302. `A` and `B` are n × n matrices of float64, `b` is a vector; `svd` and `eig` compute the vectors too. numlu calls MKL 2026.1, NumPy 2.5.5 the OpenBLAS that comes with it.
+
+The matrices are not those of the other rows: with them every column is a shifted copy of the first one, so they are singular. Here the multiples of the golden ratio are those of the square numbers. That gives condition numbers of about 600, 1600 and 130,000 for n = 10, 100 and 1000; from n = 100 on most eigenvalues are complex, as in most matrices without symmetry. The numbers that `bench.py` compares do not depend on what LAPACK leaves open: the sum of the singular values, and the sums of the magnitudes of the solution and of the eigenvalues. For `solve` and `eig` it allows a relative difference of 1e-9, because the condition of the problem enlarges the rounding errors.
+
+### Linux test stand
+
+2027-01-02, virtual machine, Intel Xeon 2.30 GHz with AVX-512, gcc 13.3, one thread. Each time is the best of three runs of the scripts; the last column has the smallest and the largest ratio of the three.
+
+| operation | numlu | NumPy | numlu / NumPy | in the three runs |
+|---|---|---|---|---|
+| linalg.matmul(A, B), 10 x 10 | 0.67 µs | 0.73 µs | 0.92 | 0.91 to 0.92 |
+| linalg.solve(A, b), 10 x 10 | 1.63 µs | 3.84 µs | 0.42 | 0.43 |
+| linalg.svd(A), 10 x 10 | 13.60 µs | 16.90 µs | 0.80 | 0.78 to 1.10 |
+| linalg.eig(A), 10 x 10 | 11.07 µs | 20.67 µs | 0.54 | 0.36 to 0.76 |
+| linalg.matmul(A, B), 100 x 100 | 26.12 µs | 28.93 µs | 0.90 | 0.57 to 1.29 |
+| linalg.solve(A, b), 100 x 100 | 40.20 µs | 51.81 µs | 0.78 | 0.53 to 0.78 |
+| linalg.svd(A), 100 x 100 | 950.71 µs | 1.06 ms | 0.90 | 0.65 to 0.91 |
+| linalg.eig(A), 100 x 100 | 2.94 ms | 4.01 ms | 0.73 | 0.68 to 0.74 |
+| linalg.matmul(A, B), 1000 x 1000 | 23.22 ms | 26.52 ms | 0.88 | 0.86 to 1.14 |
+| linalg.solve(A, b), 1000 x 1000 | 13.61 ms | 17.00 ms | 0.80 | 0.68 to 1.16 |
+| linalg.svd(A), 1000 x 1000 | 366.44 ms | 415.40 ms | 0.88 | 0.88 to 1.19 |
+| linalg.eig(A), 1000 x 1000 | 586.36 ms | 696.71 ms | 0.84 | 0.84 to 0.86 |
+
+- **With one thread numlu is as fast as NumPy or faster.** `eig` and the smaller systems of `solve` are clearly faster in all three runs; the other differences are within the noise of this machine.
+- **numlu adds next to nothing to MKL.** With n = 1000 `matmul` takes the time of `numlu.blas.gemm`, and `solve`, which copies its arguments and looks for NaN and infinity, takes 13.7 ms against 13.3 ms for two copies and `numlu.lapack.gesv`. With n = 10 `matmul` takes 0.65 µs, of which 0.13 µs are the new array and the checks that `gemm` with a given result does not need.
+- **With several threads NumPy is faster on large matrices.** NumPy uses all processors unless it is told otherwise; numlu uses one, because MKL has no static library with threads for Windows (design section 2, #111). With four threads on the four processors of this machine NumPy needs for n = 1000: `matmul` 7.15 ms (numlu takes 3.2 times as long), `solve` 7.81 ms (1.7), `svd` 238 ms (1.5), `eig` 528 ms (1.1). In numlu several problems can be computed at the same time in lanes; a single one gets no faster.
+
+### Windows
+
+2027-01-02, the machine of the Windows table above (Intel64 Family 6 Model 158 Stepping 10), icx, MKL 2026.1, one thread. Each time is the best of three runs, which differ by at most 4 %. There is no NumPy on this machine, and the times are not compared with those of the test stand.
+
+| operation | time |
+|---|---|
+| linalg.matmul(A, B), 10 x 10 | 1.39 µs |
+| linalg.solve(A, b), 10 x 10 | 2.27 µs |
+| linalg.svd(A), 10 x 10 | 19.34 µs |
+| linalg.eig(A), 10 x 10 | 12.12 µs |
+| linalg.matmul(A, B), 100 x 100 | 42.93 µs |
+| linalg.solve(A, b), 100 x 100 | 47.13 µs |
+| linalg.svd(A), 100 x 100 | 965.76 µs |
+| linalg.eig(A), 100 x 100 | 3.05 ms |
+| linalg.matmul(A, B), 1000 x 1000 | 33.05 ms |
+| linalg.solve(A, b), 1000 x 1000 | 15.95 ms |
+| linalg.svd(A), 1000 x 1000 | 368.70 ms |
+| linalg.eig(A), 1000 x 1000 | 652.49 ms |
+
+Ten of the twelve numbers from the results are those of Linux in all 15 digits. Those of `solve` with n = 100 and 1000 differ by about 1e-14, which is rounding: MKL takes other code paths on another processor.
 
 ## What the times say
 
