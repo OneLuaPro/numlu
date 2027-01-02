@@ -3,15 +3,16 @@
 -- SPDX-License-Identifier: MIT
 -- See LICENSE for the full text.
 
--- lapack_spec.lua - numlu.lapack (tasks lapack-solve and lapack-eig; API
--- catalog section 11, design sections 5, 10 and 13, #31, #59, #93, #104,
--- #113, #157, #167, #234, #291, #293, #294): gesv, getrf, getrs, getri,
--- potrf, potrs, trtrs and lange on matrices made from factors with small
--- integers and powers of two, whose solutions are known, geev, syevd and
--- heevd on matrices with known eigenvalues, as blocks of larger matrices,
--- with every option, info of singular matrices, NaN and infinity, and every
--- message. The routines themselves are
--- tested at length in test/c/test_backend_lapack.c (lengths, leading
+-- lapack_spec.lua - numlu.lapack (tasks lapack-solve, lapack-eig and
+-- lapack-svd-qr; API catalog section 11, design sections 5, 10 and 13, #31,
+-- #59, #93, #104, #113, #157, #167, #234, #291, #293, #294, #295): gesv,
+-- getrf, getrs, getri, potrf, potrs, trtrs and lange on matrices made from
+-- factors with small integers and powers of two, whose solutions are known,
+-- geev, syevd and heevd on matrices with known eigenvalues, gesdd and gelsd
+-- with known singular values, geqrf with orgqr and ungqr by the product of
+-- the factors, as blocks of larger matrices, with every option, info of
+-- singular matrices, NaN and infinity, and every message. The routines
+-- themselves are tested at length in test/c/test_backend_lapack.c (lengths, leading
 -- dimensions, elements that must not be read); references and failed
 -- allocations in process/elem_spec.lua, received arrays in
 -- process/received_spec.lua.
@@ -377,7 +378,8 @@ local function scaled(V, w)
 end
 
 local function product(A, B, transa)
-   local C = numlu.zeros(A.shape[2], B.shape[2], {dtype = A.dtype})
+   local C = numlu.zeros(A.shape[transa and 2 or 1], B.shape[2],
+                         {dtype = A.dtype})
    numlu.blas.gemm(A, B, C, {transa = transa})
    return C
 end
@@ -566,6 +568,260 @@ describe("syevd and heevd", function()
    end)
 end)
 
+-- A matrix U diag(s) V^H with s = 7 and 4, 3 x 2 or, as its conjugate
+-- transpose, 2 x 3; the columns of U have the length 3, those of V 5
+local SV = {7, 4}
+local function singular(dtype, wide)
+   local i = dtype == "complex128" and cmplx(0, 1) or 1
+   local U, V = {{1, 2}, {2 * i, 1 * i}, {2, -2}}, {{3, 4 * i}, {4, -3 * i}}
+   local function a(r, c)
+      local sum = 0
+      for k = 1, 2 do
+         sum = sum + SV[k] / 15 * U[r][k] * conj(V[c][k])
+      end
+      return sum
+   end
+   return wide and function(r, c) return conj(a(c, r)) end or a
+end
+
+local function identity(Q, dtype)
+   near(numlu.eye(Q.shape[2], {dtype = dtype}), product(Q, Q, "C"))
+end
+
+describe("gesdd", function()
+   it("gives the singular values and vectors", function()
+      for _, dtype in ipairs(BOTH) do
+         for _, shape in ipairs{{3, 2}, {2, 3}} do
+            local m, n = shape[1], shape[2]
+            local a = singular(dtype, m < n)
+            local full = block(m, n, dtype, a)
+            for _, job in ipairs{"N", "S", "A"} do
+               local A, W = block(m, n, dtype, a)
+               local r = table.pack(lapack.gesdd(A, {jobz = job}))
+               local s, U, VT, info = table.unpack(r, 1, 4)
+               assert.equals(4, r.n)
+               assert.equals(0, info)
+               assert.equals("integer", math.type(info))
+               assert.equals("float64", s.dtype)
+               near(numlu.array(SV), s)
+               if job == "N" then
+                  assert.is_nil(U)
+                  assert.is_nil(VT)
+               else
+                  local all = job == "A"
+                  assert.same({m, all and m or 2}, U.shape)
+                  assert.same({all and n or 2, n}, VT.shape)
+                  assert.equals(dtype, U.dtype)
+                  assert.equals(dtype, VT.dtype)
+                  identity(U, dtype)
+                  identity(VT:adjoint(), dtype)
+                  near(full, product(scaled(U(":", {1, 2}), s),
+                                     VT({1, 2}, ":"):copy()))
+               end
+               bordered(W, A)
+            end
+         end
+      end
+   end)
+
+   it("computes no vectors unless asked", function()
+      local r = table.pack(lapack.gesdd(numlu.eye(2)))
+      assert.equals(4, r.n)
+      assert.array_equal(numlu.ones(2), r[1])
+      assert.same({nil, nil, 0}, {r[2], r[3], r[4]})
+   end)
+
+   it("has info -4 and only NaN for a NaN in the matrix", function()
+      for _, dtype in ipairs(BOTH) do
+         local A = numlu.ones(3, 2, {dtype = dtype})
+         A:set(2, 1, nan)
+         local before = A:copy()
+         local s, U, VT, info = lapack.gesdd(A, {jobz = "A"})
+         assert.equals(-4, info)
+         assert.is_true(s:isnan():all() and U:isnan():all()
+                           and VT:isnan():all())
+         assert.is_true(numlu.equal(before, A, {equal_nan = true}))
+         A = numlu.ones(3, 2, {dtype = dtype})
+         A:set(2, 1, inf)
+         s, U, VT, info = lapack.gesdd(A)
+         assert.is_true(info ~= 0 or s:isnan():any())
+         assert.same({nil, nil}, {U, VT})
+      end
+   end)
+end)
+
+describe("gelsd", function()
+   it("finds the best solution", function()
+      -- A = U diag(s) V^H: of a right-hand side A X + N, with N orthogonal
+      -- to the columns of A, X is left
+      for _, dtype in ipairs(BOTH) do
+         local i = dtype == "complex128" and cmplx(0, 1) or 1
+         local N = {2, -2 * i, 1}
+         local a = singular(dtype)
+         local rhs = times(a, "N", 2)
+         local function side(r, c) return rhs(r, c) + c * N[r] end
+         local A, WA = block(3, 2, dtype, a)
+         local B, WB = block(3, 2, dtype, side)
+         local r = table.pack(lapack.gelsd(A, B))
+         assert.equals(3, r.n)
+         near(numlu.array(SV), r[1])
+         assert.equals("float64", r[1].dtype)
+         assert.same({2, 0}, {r[2], r[3]})
+         assert.equals("integer", math.type(r[2]))
+         assert.equals("integer", math.type(r[3]))
+         near(block(2, 2, dtype, solution), B({1, 2}, ":"))
+         -- the residual: |c N| = 3 c
+         near(numlu.array{3, 6}, B(3, ":"):abs())
+         bordered(WA, A)
+         bordered(WB, B)
+         -- one right-hand side as a 1-D array
+         B, WB = block(3, 2, dtype, side)
+         lapack.gelsd(block(3, 2, dtype, a), B(":", 2))
+         near(block(2, 2, dtype, solution)(":", 2), B({1, 2}, 2))
+         B(":", 1):fill(0)
+         bordered(WB, B)
+      end
+   end)
+
+   it("finds the shortest of many solutions", function()
+      -- x = V (1, 2): a combination of the columns of V, which are the rows
+      -- of a wide matrix, conjugated
+      for _, dtype in ipairs(BOTH) do
+         local i = dtype == "complex128" and cmplx(0, 1) or 1
+         local x = numlu.array({5 / 3, 4 * i / 3, -2 / 3}, {dtype = dtype})
+         local A = block(2, 3, dtype, singular(dtype, true))
+         local b = numlu.full(3, 99, {dtype = dtype})
+         numlu.blas.gemv(A, x, b({1, 2}))
+         local s, rank, info = lapack.gelsd(A, b)
+         near(numlu.array(SV), s)
+         assert.same({2, 0}, {rank, info})
+         near(x, b)
+      end
+   end)
+
+   it("leaves small singular values out", function()
+      -- 1, 1e-3, 1e-15 and 1e-16 on the diagonal
+      local d = numlu.array{1, 1e-3, 1e-15, 1e-16}
+      for _, c in ipairs{{nil, 2}, {{}, 2}, {{rcond = 1e-2}, 1},
+                         {{rcond = 1e-4}, 2}, {{rcond = 5e-16}, 3},
+                         {{rcond = 0}, 3}, {{rcond = -1}, 3},
+                         {{rcond = -inf}, 3}, {{rcond = 1e-17}, 4}} do
+         local b = d:copy()
+         local s, rank, info = lapack.gelsd(numlu.diag(d), b, c[1])
+         near(d, s)
+         assert.same({c[2], 0}, {rank, info})
+         for k = 1, 4 do
+            assert.is_true(math.abs(b[k] - (k <= c[2] and 1 or 0)) < 1e-12)
+         end
+      end
+      -- the default is 2.2e-14, between the last two
+      local _, count = lapack.gelsd(numlu.diag(numlu.array{1, 3e-14, 1.5e-14}),
+                                    numlu.ones(3))
+      assert.equal(2, count)
+      local s, rank, info = lapack.gelsd(numlu.zeros(2, 2), numlu.ones(2))
+      assert.array_equal(numlu.zeros(2), s)
+      assert.same({0, 0}, {rank, info})
+   end)
+
+   it("names a wrong rcond", function()
+      local A, b = numlu.eye(2), numlu.ones(2)
+      for got, v in pairs{["1"] = 1, ["5.5"] = 5.5, inf = inf, nan = nan} do
+         usage("numlu.lapack.gelsd: option 'rcond' must be less than 1, got "
+                  .. got, lapack.gelsd, A, b, {rcond = v})
+      end
+      usage("numlu.lapack.gelsd: option 'rcond' must be a number, got string",
+            lapack.gelsd, A, b, {rcond = "0"})
+      assert.array_equal(numlu.ones(2), b)
+   end)
+
+   it("has a negative info for NaN and computes nothing", function()
+      for _, dtype in ipairs(BOTH) do
+         for k, want in ipairs{-4, -6} do
+            local o = {dtype = dtype}
+            local args = {numlu.ones(3, 2, o), numlu.ones(3, 2, o)}
+            args[k]:set(2, 1, nan)
+            local before = {args[1]:copy(), args[2]:copy()}
+            local s, rank, info = lapack.gelsd(args[1], args[2])
+            assert.is_true(s:isnan():all())
+            assert.same({0, want}, {rank, info})
+            for j = 1, 2 do
+               assert.is_true(numlu.equal(before[j], args[j],
+                                          {equal_nan = true}))
+            end
+         end
+      end
+   end)
+end)
+
+describe("geqrf, orgqr and ungqr", function()
+   it("give the factors", function()
+      for _, dtype in ipairs(BOTH) do
+         local f = dtype == "float64" and lapack.orgqr or lapack.ungqr
+         for _, shape in ipairs{{3, 2}, {2, 3}} do
+            local m, n = shape[1], shape[2]
+            local a = singular(dtype, m < n)
+            local full = block(m, n, dtype, a)
+            local A, W = block(m, n, dtype, a)
+            local tau, info = lapack.geqrf(A)
+            assert.equals(0, info)
+            assert.equals("integer", math.type(info))
+            assert.equals(dtype, tau.dtype)
+            assert.same({2}, tau.shape)
+            local R = A({1, 2}, ":"):triu()
+            local keep = tau:copy()
+            -- all columns of Q; those of the reflectors first
+            local Q = numlu.full(m, m, nan, {dtype = dtype})
+            Q(":", {1, 2}):assign(A(":", {1, 2}))
+            if m > 2 then
+               Q(":", 3):fill(5)
+            end
+            info = f(Q, tau)
+            assert.equals(0, info)
+            assert.equals("integer", math.type(info))
+            identity(Q, dtype)
+            near(full, product(Q(":", {1, 2}), R))
+            -- in place
+            f(A(":", {1, 2}), tau)
+            near(Q(":", {1, 2}), A(":", {1, 2}))
+            assert.array_equal(keep, tau)
+            bordered(W, A)
+         end
+      end
+   end)
+
+   it("take a part of the reflectors", function()
+      local A = numlu.array{{3, 3}, {4, 4}, {0, 2}}
+      local tau = lapack.geqrf(A)
+      local Q = A:copy()
+      lapack.orgqr(Q, tau)
+      local one = A:copy()
+      assert.equals(0, lapack.orgqr(one, tau({1, 1})))
+      near(Q(":", 1), one(":", 1))
+      identity(one, "float64")
+      -- none at all: the columns of the identity
+      assert.equals(0, lapack.orgqr(A, numlu.zeros(0)))
+      assert.array_equal(numlu.array{{1, 0}, {0, 1}, {0, 0}}, A)
+   end)
+
+   it("do not look for NaN", function()
+      local A = numlu.ones(3, 2)
+      A:set(1, 1, nan)
+      local tau, info = lapack.geqrf(A)
+      assert.equals(0, info)
+      assert.is_true(A:isnan():any())
+      assert.equals(0, lapack.orgqr(A, tau))
+   end)
+
+   it("name a matrix and a tau that do not fit", function()
+      for name, dtype in pairs{orgqr = "float64", ungqr = "complex128"} do
+         local o = {dtype = dtype}
+         usage("numlu.lapack." .. name .. ": A (3x1) takes at most 1 element "
+                  .. "in argument 2 (tau), got 2", lapack[name],
+               numlu.ones(3, 1, o), numlu.ones(2, o))
+      end
+   end)
+end)
+
 describe("lange", function()
    it("gives the four norms", function()
       local A = numlu.full(4, 5, 99)
@@ -629,6 +885,37 @@ it("empty matrices and no right-hand sides", function()
       r = table.pack(eigh(E, {jobz = "V"}))
       assert.same({0}, r[1].shape)
       assert.equals(0, r[2])
+      -- without an element the singular vectors are an identity, and the
+      -- shortest solution is 0
+      for _, shape in ipairs{{0, 3}, {3, 0}, {0, 0}} do
+         local m, n = shape[1], shape[2]
+         local s, U, VT, rank, tau
+         s, U, VT, info = lapack.gesdd(numlu.zeros(shape, o), {jobz = "A"})
+         assert.same({{0}, 0}, {s.shape, info})
+         assert.array_equal(numlu.eye(m, o), U)
+         assert.array_equal(numlu.eye(n, o), VT)
+         s, U, VT, info = lapack.gesdd(numlu.zeros(shape, o), {jobz = "S"})
+         assert.same({{0}, {m, 0}, {0, n}, 0},
+                     {s.shape, U.shape, VT.shape, info})
+         local B = numlu.full(math.max(m, n), 2, 7, o)
+         s, rank, info = lapack.gelsd(numlu.zeros(shape, o), B)
+         assert.same({{0}, 0, 0}, {s.shape, rank, info})
+         assert.array_equal(numlu.full(#B // 2, 2, m == 0 and 0 or 7, o), B)
+         tau, info = lapack.geqrf(numlu.zeros(shape, o))
+         assert.same({{0}, 0}, {tau.shape, info})
+         if m >= n then
+            local f = dtype == "float64" and lapack.orgqr or lapack.ungqr
+            assert.equals(0, f(numlu.zeros(shape, o), tau))
+         end
+      end
+      -- without a right-hand side: the singular values and the rank
+      for _, shape in ipairs{{3, 2}, {2, 3}} do
+         local s, rank
+         s, rank, info = lapack.gelsd(numlu.ones(shape, o),
+                                      numlu.zeros(3, 0, o))
+         near(numlu.array{math.sqrt(6), 0}, s)
+         assert.same({1, 0}, {rank, info})
+      end
       for _, shape in ipairs{{0, 3}, {3, 0}} do
          ipiv, info = lapack.getrf(numlu.zeros(shape, o))
          assert.equals(0, #ipiv)
@@ -647,7 +934,8 @@ it("empty matrices and no right-hand sides", function()
 end)
 
 -- Every routine with arguments that fit, for the rules they share: {name,
--- form, written}; the forms are A a matrix, B right-hand sides, p pivots;
+-- form, written}; the forms are A a matrix, B right-hand sides, p pivots, t
+-- the tau of a QR decomposition;
 -- dtype if there is only one, and the routine for the other
 local ROUTINES = {
    {"gesv", {"A", "A", true}, {"B", "B", true}},
@@ -661,6 +949,13 @@ local ROUTINES = {
    {"geev", {"A", "A", true}},
    {"syevd", {"A", "A", true}, dtype = "float64", other = "heevd"},
    {"heevd", {"A", "A", true}, dtype = "complex128", other = "syevd"},
+   {"gesdd", {"A", "A", true}},
+   {"gelsd", {"A", "A", true}, {"B", "B", true}},
+   {"geqrf", {"A", "A", true}},
+   {"orgqr", {"A", "A", true}, {"tau", "t"}, dtype = "float64",
+    other = "ungqr"},
+   {"ungqr", {"A", "A", true}, {"tau", "t"}, dtype = "complex128",
+    other = "orgqr"},
 }
 
 local function arguments(R, dtype)
@@ -670,6 +965,7 @@ local function arguments(R, dtype)
       local form = R[k][2]
       args[k - 1] = form == "A" and numlu.eye(2, {dtype = dtype})
          or form == "B" and numlu.ones(2, 2, {dtype = dtype})
+         or form == "t" and numlu.zeros(2, {dtype = dtype})
          or numlu.array({1, 2}, {dtype = "int64"})
    end
    if R[1] == "lange" then
@@ -697,6 +993,7 @@ describe("every routine", function()
    it("takes float64 and complex128", function()
       for _, R in ipairs(ROUTINES) do
          local f, fname = lapack[R[1]], "numlu.lapack." .. R[1]
+         local first = R.dtype or "float64"
          for _, dtype in ipairs(ALL) do
             for k = 1, #R - 1 do
                local args = arguments(R, "float64")
@@ -723,14 +1020,18 @@ describe("every routine", function()
                                    written and ", which then takes the "
                                       .. "result" or ""),
                         f, table.unpack(args))
-               elseif R.dtype and dtype ~= R.dtype then
+               elseif k == 1 and R.dtype and dtype ~= R.dtype then
                   usage(("%s: argument 1 (A) is %s; this routine is for %s, "
                             .. "use numlu.lapack.%s"):format(fname, dtype,
                                                             R.dtype, R.other),
                         f, table.unpack(args))
-               elseif k > 1 and dtype == "complex128" then
-                  usage(("%s: argument %d (%s) must be float64 like argument "
-                            .. "1 (A), got complex128"):format(fname, k, name),
+               elseif k > 1 and dtype ~= first then
+                  usage(("%s: argument %d (%s) must be %s like argument 1 "
+                            .. "(A), got %s%s"):format(
+                               fname, k, name, first, dtype,
+                               dtype == "float64"
+                                  and "; use tau:astype(\"complex128\")"
+                                  or ""),
                         f, table.unpack(args))
                end
             end
@@ -757,7 +1058,7 @@ describe("every routine", function()
                usage(text .. "4; A:expand(2) is a matrix with one column, "
                         .. "A:expand(1) one with one row", lapack[R[1]],
                      table.unpack(args))
-            elseif form == "p" then
+            elseif form == "p" or form == "t" then
                args[k] = good:reshape(2, 1)
                usage(text .. "2x1", lapack[R[1]], table.unpack(args))
             end
@@ -771,8 +1072,18 @@ describe("every routine", function()
          local f, fname = lapack[R[1]], "numlu.lapack." .. R[1]
          local args = arguments(R, "float64")
          args[1] = numlu.ones(2, 3, {dtype = args[1].dtype})
-         if R[1] == "getrf" or R[1] == "lange" then
+         if ({getrf = 1, lange = 1, gesdd = 1, geqrf = 1})[R[1]] then
             f(table.unpack(args))
+         elseif R[1] == "gelsd" then
+            local text = fname .. ": A (2x3) needs 3 %s in argument 2 (B), "
+               .. "got 2; B takes the solution, one row for every column of A"
+            usage(text:format("rows"), f, table.unpack(args))
+            args[2] = numlu.ones(2)
+            usage(text:format("elements"), f, table.unpack(args))
+         elseif R[3] and R[3][2] == "t" then
+            usage(fname .. ": argument 1 (A) must not have more columns than "
+                     .. "rows, got shape 2x3; Q has 2 columns: pass "
+                     .. "A(\":\", {1, 2})", f, table.unpack(args))
          else
             usage(fname .. ": argument 1 (A) must be square, got shape 2x3",
                   f, table.unpack(args))
@@ -784,6 +1095,10 @@ describe("every routine", function()
             if R[k + 1][2] == "p" then
                args[k] = numlu.array({1, 2, 3}, {dtype = "int64"})
                usage(text:format("pivots"), f, table.unpack(args))
+            elseif R[k + 1][2] == "t" then
+               args[k] = numlu.ones(3, {dtype = args[1].dtype})
+               usage(fname .. ": A (2x2) takes at most 2 elements in "
+                        .. "argument 2 (tau), got 3", f, table.unpack(args))
             else
                args[k] = b3
                usage(text:format("elements"), f, table.unpack(args))
@@ -805,6 +1120,7 @@ describe("every routine", function()
                local good, o = args[k], {dtype = args[1].dtype}
                local views = form == "p"
                   and {{numlu.array({2, 1}, {dtype = "int64"}):flip(), apart}}
+                  or form == "t" and {{numlu.ones(2, o):flip(), apart}}
                   or {{numlu.ones(4, 2, o)({1, 4, 2}, ":"), apart},
                       {numlu.ones(2, 2, o):flip(2),
                        "its columns are in reverse order in memory"},
@@ -860,7 +1176,7 @@ describe("every routine", function()
             local args = arguments(R, "float64")
             args[1] = M(":", {1, 2})
             args[last] = M(":", {2, 3})
-            usage(R[1] == "gesv"
+            usage(R[2][3]
                      and fname .. ": arguments 1 (A) and 2 (B) are both "
                      .. "written and share memory; pass T = B:copy(), which "
                      .. "then takes the result"
@@ -872,6 +1188,12 @@ describe("every routine", function()
             f(table.unpack(args))
             args[last] = M(":", 3)
             f(table.unpack(args))
+         elseif R[last + 1][2] == "t" then
+            local M = numlu.zeros(2, 3, {dtype = R.dtype})
+            usage(fname .. ": argument 1 (A) is written and shares memory "
+                     .. "with argument 2 (tau); use tau:copy()",
+                  f, M(":", {1, 2}), M(":", 2))
+            f(M(":", {1, 2}), M(":", 3))
          end
       end
    end)
@@ -895,10 +1217,14 @@ describe("every routine", function()
    it("refuses a further argument or an unknown option", function()
       local only = {gesv = "the matrix and the right-hand sides",
                     getrf = "the matrix",
-                    getri = "the factors and the pivots"}
+                    getri = "the factors and the pivots",
+                    geqrf = "the matrix",
+                    orgqr = "the reflectors and tau",
+                    ungqr = "the reflectors and tau"}
       local allowed = {getrs = "trans", potrf = "uplo", potrs = "uplo",
                        trtrs = "uplo, trans, diag", geev = "jobvl, jobvr",
-                       syevd = "jobz, uplo", heevd = "jobz, uplo"}
+                       syevd = "jobz, uplo", heevd = "jobz, uplo",
+                       gesdd = "jobz", gelsd = "rcond"}
       for _, R in ipairs(ROUTINES) do
          local args = arguments(R, "float64")
          args[#R] = {lower = true}
@@ -929,6 +1255,8 @@ it("the letters of the options are capitals", function()
          lapack.syevd, A, {jobz = "v"})
    usage("numlu.lapack.geev: option 'jobvl' must be 'N' or 'V', got 'L'",
          lapack.geev, A, {jobvl = "L"})
+   usage("numlu.lapack.gesdd: option 'jobz' must be 'N', 'S' or 'A', got 'O'",
+         lapack.gesdd, A, {jobz = "O"})
    usage("numlu.lapack.geev: unknown option 'check_finite' (allowed: jobvl, "
             .. "jobvr)", lapack.geev, A, {check_finite = false})
 end)
@@ -937,7 +1265,9 @@ it("names of Fortran lead to the routine", function()
    for _, c in ipairs{{"dgesv", "gesv"}, {"zpotrf", "potrf"},
                       {"dlange", "lange"}, {"dtrtrs", "trtrs"},
                       {"dgeev", "geev"}, {"dsyevd", "syevd"},
-                      {"zheevd", "heevd"}} do
+                      {"zheevd", "heevd"}, {"dgesdd", "gesdd"},
+                      {"zgelsd", "gelsd"}, {"dgeqrf", "geqrf"},
+                      {"dorgqr", "orgqr"}, {"zungqr", "ungqr"}} do
       usage(("numlu.lapack.%s does not exist; did you mean numlu.lapack.%s?")
                :format(c[1], c[2]),
             function() return lapack[c[1]] end)

@@ -8,14 +8,15 @@
 /*
 ** lnllapack.c - the submodule numlu.lapack: gesv, getrf, getrs, getri,
 ** potrf, potrs, trtrs, lange (task lapack-solve), geev, syevd, heevd (task
-** lapack-eig; design sections 4, 5, 10 and 13, #31, #58, #59, #93, #104,
-** #113, #157, #167, #223, #234, #291, #293, #294; G59, G121, G122, G123,
-** G124)
+** lapack-eig), gesdd, gelsd, geqrf, orgqr, ungqr (task lapack-svd-qr;
+** design sections 4, 5, 10 and 13, #31, #58, #59, #93, #104, #113, #157,
+** #167, #223, #234, #291, #293, #294, #295; G59, G121, G122, G123, G124,
+** G125)
 **
 ** A routine is an lnl_Routine (lnlroutine.h), the table of its array
 ** arguments, with a function that makes the one call of belapack.h. The
 ** function returns the arrays that LAPACK writes into arguments of their
-** own (ipiv, w), then info, as LAPACK gave it. Nothing is converted or
+** own (ipiv, w, s, tau), then info, as LAPACK gave it. Nothing is converted or
 ** copied, and only geev looks for NaN and infinity.
 */
 
@@ -52,7 +53,8 @@ of one matrix may be arguments of one call.
 went well, `i > 0` for a numerical result such as an exactly singular matrix;
 each function says what `i` means. It is no error, so a script has to look at
 it. Wrong arguments, for which LAPACK has a negative `info`, raise an
-`error()` before anything is computed.
+`error()` before anything is computed. Only `gesdd` and `gelsd` can return a
+negative `info`: LAPACK gives it for a NaN in their data.
 
 NaN and infinity are not looked for: `getrf`, `gesv` and `syevd` can return
 `info = 0` and NaN in the results, and `potrf` calls such a matrix not
@@ -63,6 +65,7 @@ it would crash, and returns `nil` and a message. An empty matrix is no error.
 
 #include "lnlmodule.h"
 
+#include <float.h>
 #include <stdint.h>
 
 #include "belapack.h"
@@ -79,6 +82,7 @@ it would crash, and returns `nil` and a message. An empty matrix is no error.
 static const char *const uploNames[] = {"U", "L", NULL};
 static const char *const diagNames[] = {"N", "U", NULL};
 static const char *const jobNames[] = {"N", "V", NULL};
+static const char *const jobzNames[] = {"N", "S", "A", NULL};
 
 static int uploOption(const lnl_OptValue *v) {
   return v->type != 0 && v->i == 1 ? BE_LOWER : BE_UPPER;
@@ -101,16 +105,23 @@ static int64_t checkSquare(lua_State *L, const lnl_Routine *r,
   return n[0];
 }
 
-/* The right-hand sides b at argument k must have as many rows as the square
-   matrix a */
+/* The right-hand sides b at argument k must have n rows; why, which may be
+   empty, ends the message */
+static void checkSides(lua_State *L, const lnl_Routine *r, int k,
+                       const nl_Array *b, const nl_Array *a, int64_t n,
+                       const char *why) {
+  const int64_t got = nl_arrayShape(b)[0];
+  if (got != n)
+    lnl_error(L, r->fname, "A (%s) needs %I %s in argument %d (%s), got "
+              "%I%s", lnl_pushShape(L, 2, nl_arrayShape(a)), (LUAI_UACINT)n,
+              b->ndim == 1 ? "elements" : "rows", k + 1, r->args[k].name,
+              (LUAI_UACINT)got, why);
+}
+
+/* As many rows as the square matrix a */
 static void checkRows(lua_State *L, const lnl_Routine *r, int k,
                       const nl_Array *b, const nl_Array *a) {
-  const int64_t n = checkSquare(L, r, a), got = nl_arrayShape(b)[0];
-  if (got != n)
-    lnl_error(L, r->fname, "A (%s) needs %I %s in argument %d (%s), got %I",
-              lnl_pushShape(L, 2, nl_arrayShape(a)), (LUAI_UACINT)n,
-              b->ndim == 1 ? "elements" : "rows", k + 1, r->args[k].name,
-              (LUAI_UACINT)got);
+  checkSides(L, r, k, b, a, checkSquare(L, r, a), "");
 }
 
 static void checkPivotCount(lua_State *L, const lnl_Routine *r,
@@ -741,6 +752,353 @@ static int l_heevd(lua_State *L) {
   return hermitian(L, &r);
 }
 
+/* ---- Singular values ---------------------------------------------------- */
+
+static int doGesdd(nl_Array *const a[], lnl_Scalars *s) {
+  return be_gesdd(s->jobz, a[0], s->out[0], s->out[1], s->out[2],
+                  s->lowMemory, &s->k);
+}
+
+/***
+Singular values of a matrix and, if asked for, its singular vectors:
+`A = U S VT`.
+`s` has the `k = min(m, n)` singular values of the `m x n` matrix `A` in
+descending order, a new float64 array; `S` is the matrix with them on its
+diagonal. `jobz` says what else is computed:
+
+- `"N"` (default): nothing, `U` and `VT` are `nil`
+- `"S"`: the first `k` singular vectors, `U` is `m x k` and `VT` is `k x n`
+- `"A"`: all of them, `U` is `m x m` and `VT` is `n x n`
+
+The columns of `U` are the left singular vectors. `VT` is the transposed, for
+complex128 the conjugate transposed matrix `V`: the right singular vectors
+are its rows, for complex128 their conjugates. `numlu.linalg.svd` returns `V`
+itself. `A` is overwritten with numbers of no use.
+
+`info = i > 0`: the algorithm did not converge, there is no result.
+`info = -4`: `A` has a NaN; it is unchanged, and the results are all NaN. An
+infinity in `A` gives `info = 0` and NaN in the results.
+
+LAPACK's `"O"`, which puts one of the two matrices into `A`, is not there.
+LAPACK: `dgesdd`, `zgesdd` · NumPy: `np.linalg.svd(a)`,
+`scipy.linalg.lapack.dgesdd` (computes `"A"` unless told otherwise) ·
+Fortran: `call gesdd(a, s, u, vt, jobz, info)`
+@function gesdd
+@param A a matrix (`numlu.array`), overwritten
+@tparam[opt] table opts `jobz`: `"N"` (default), `"S"` or `"A"`
+@return the singular values `s`
+@return `U`, or `nil`
+@return `VT`, or `nil`
+@treturn integer `info`
+@raise an `error()` for an `A` that does not lie in memory as LAPACK needs it
+or is read-only, and a dtype other than float64 and complex128
+@usage local A = numlu.array{{0, 2}, {3, 0}, {0, 0}}
+local s, U, VT, info = numlu.lapack.gesdd(A, {jobz = "S"})
+print(s[1], s[2], info)        --> 3.0  2.0  0
+-- the signs of a pair of singular vectors are arbitrary
+print(U:abs())
+--> numlu.array<float64>(3, 2)
+-->   0.0  1.0
+-->   1.0  0.0
+-->   0.0  0.0
+print(VT:abs())
+--> numlu.array<float64>(2, 2)
+-->   1.0  0.0
+-->   0.0  1.0
+*/
+static int l_gesdd(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.gesdd", LNL_BOTH, NULL, 1, {{"A", LNL_MATRIX, 1, NULL}},
+    doGesdd
+  };
+  static const lnl_Option opts[] = {
+    {"jobz", LNL_OPT_STRING, jobzNames},
+    {NULL, 0, NULL}
+  };
+  static const int jobs[] = {BE_NOVECTORS, BE_ECONOMY, BE_ALLVECTORS};
+  lnl_Call call;
+  lnl_OptValue v[1];
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  int64_t n[2], k, shape[2];
+  int dtype;
+  lnl_routineArrays(L, &call, &r, a);
+  lnl_checkOptions(L, 2, r.fname, opts, v);
+  s.jobz = v[0].type == 0 ? BE_NOVECTORS : jobs[v[0].i];
+  dtype = a[0]->dtype;
+  n[0] = nl_arrayShape(a[0])[0];
+  n[1] = nl_arrayShape(a[0])[1];
+  k = n[0] < n[1] ? n[0] : n[1];
+  s.out[0] = lnl_newArray(&call, NL_FLOAT64, 1, &k, 0);
+  s.out[1] = s.out[2] = NULL;
+  if (s.jobz == BE_NOVECTORS) {
+    lua_pushnil(L);
+    lua_pushnil(L);
+  } else {
+    shape[0] = n[0];
+    shape[1] = s.jobz == BE_ALLVECTORS ? n[0] : k;
+    s.out[1] = lnl_newArray(&call, dtype, 2, shape, 0);
+    shape[0] = s.jobz == BE_ALLVECTORS ? n[1] : k;
+    shape[1] = n[1];
+    s.out[2] = lnl_newArray(&call, dtype, 2, shape, 0);
+  }
+  lnl_routineRun(&call, &r, &s);
+  return 3 + pushInfo(L, &s);
+}
+
+/* ---- Least squares ------------------------------------------------------ */
+
+static int doGelsd(nl_Array *const a[], lnl_Scalars *s) {
+  return be_gelsd(a[0], a[1], s->out[0], s->rcond, s->lowMemory, &s->rank,
+                  &s->k);
+}
+
+/* The option rcond; LAPACK takes the machine precision for a value >= 1 and
+   for NaN, without a word */
+static double rcondOption(lua_State *L, const lnl_Routine *r,
+                          const lnl_OptValue *v) {
+  const double rcond = v->type == 0 ? 100.0 * DBL_EPSILON : v->n;
+  if (!(rcond < 1.0))
+    lnl_error(L, r->fname, "option 'rcond' must be less than 1, got %s",
+              lnl_pushNumber(L, rcond));
+  return rcond;
+}
+
+/***
+Least-squares solution of `A X = B` for a matrix of any shape and rank.
+For every column `b` of `B` it finds the `x` with the smallest `|A x - b|`,
+and if there are many, the shortest of them. It uses the singular values of
+`A`.
+
+`A` is `m x n` and **`B` has `max(m, n)` rows**, since it takes the solution
+as well: the right-hand sides stand in the first `m` rows, the solution
+afterwards in the first `n`. With `m > n` and `rank == n` the rows `n + 1` to
+`m` tell how good the fit is: the sum of their squares (for complex128 of
+their squared magnitudes) is `|A x - b|^2`. `A` is overwritten with numbers of
+no use.
+
+`rank` is the number of singular values greater than `rcond` times the
+largest one; the others count as 0. Without the option `rcond` is 100 times
+the machine precision, 2.2e-14, as in the Fortran 95 interface; 0 or a
+negative number stands for the machine precision, 2.2e-16.
+
+`info = i > 0`: the algorithm did not converge, there is no result.
+`info = -4`: `A` has a NaN, `info = -6`: `B` has one; `A` and `B` are
+unchanged then, `s` is NaN and `rank` 0. An infinity gives NaN in the
+solution.
+LAPACK: `dgelsd`, `zgelsd` · NumPy: `np.linalg.lstsq(a, b)` (its `rcond` is
+`max(m, n)` times the machine precision), `scipy.linalg.lapack.dgelsd` ·
+Fortran: `call gelsd(a, b, rank, s, rcond, info)`
+@function gelsd
+@param A a matrix (`numlu.array`), overwritten
+@param B the right-hand sides, a matrix with `max(m, n)` rows or a 1-D array
+with as many elements, overwritten with the solution
+@tparam[opt] table opts `rcond`: a number less than 1
+@return the singular values, descending, a new float64 array
+@treturn integer the rank
+@treturn integer `info`
+@raise an `error()` for shapes that do not fit, different dtypes, an array
+that does not lie in memory as LAPACK needs it or is read-only, and an `A`
+and a `B` that share memory
+@usage -- the line c1 + c2 x through four points
+local A = numlu.array{{1, 0}, {1, 1}, {1, 2}, {1, 3}}
+local b = numlu.array{1, 3, 4, 4}
+local s, rank, info = numlu.lapack.gelsd(A, b)
+print(rank, info)                        --> 2  0
+print(b({1, 2}))
+--> numlu.array<float64>(2)
+-->   1.5  1.0
+-- the sum of the squared distances
+print(("%.3f"):format(b({3, 4}):pow(2):sum())) --> 1.000
+*/
+static int l_gelsd(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.gelsd", LNL_BOTH, NULL, 2,
+    {{"A", LNL_MATRIX, 1, NULL}, {"B", LNL_COLUMNS, 1, NULL}}, doGelsd
+  };
+  static const lnl_Option opts[] = {
+    {"rcond", LNL_OPT_NUMBER, NULL},
+    {NULL, 0, NULL}
+  };
+  lnl_Call call;
+  lnl_OptValue v[1];
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  int64_t m, n;
+  lnl_routineArrays(L, &call, &r, a);
+  lnl_checkOptions(L, 3, r.fname, opts, v);
+  s.rcond = rcondOption(L, &r, &v[0]);
+  m = nl_arrayShape(a[0])[0];
+  n = nl_arrayShape(a[0])[1];
+  checkSides(L, &r, 1, a[1], a[0], m > n ? m : n, m < n
+             ? "; B takes the solution, one row for every column of A"
+             : "");
+  if (n > m)
+    n = m;
+  s.out[0] = lnl_newArray(&call, NL_FLOAT64, 1, &n, 0);
+  lnl_routineRun(&call, &r, &s);
+  lua_pushinteger(L, (lua_Integer)s.rank);
+  return 2 + pushInfo(L, &s);
+}
+
+/* ---- QR decomposition --------------------------------------------------- */
+
+static int doGeqrf(nl_Array *const a[], lnl_Scalars *s) {
+  return be_geqrf(a[0], s->out[0], s->lowMemory, &s->k);
+}
+
+static int doOrgqr(nl_Array *const a[], lnl_Scalars *s) {
+  return be_orgqr(a[0], a[1], s->lowMemory, &s->k);
+}
+
+/***
+QR decomposition `A = Q R`, `Q` with orthonormal columns, `R` upper
+triangular.
+`A` takes `R` in the upper triangle with the diagonal: `A:triu()` is `R`, or
+its rows 1 to `n` if `A` has more rows than columns. Below the diagonal and in
+`tau` stand the reflectors that make up `Q`; `orgqr` (`ungqr` for complex128)
+turns them into the matrix. The diagonal of `R` can have negative elements.
+`info` is always 0. NaN and infinity in `A` give NaN in the results.
+LAPACK: `dgeqrf`, `zgeqrf` · NumPy: `np.linalg.qr(a, mode="raw")` (returns the
+transposed matrix), `scipy.linalg.lapack.dgeqrf` · Fortran:
+`call geqrf(a, tau, info)`
+@function geqrf
+@param A a matrix (`numlu.array`), overwritten
+@return `tau`, a new array with the dtype of `A`, as long as its shorter side
+@treturn integer `info`
+@raise an `error()` for a dtype other than float64 and complex128 and an `A`
+that does not lie in memory as LAPACK needs it or is read-only
+@usage local lapack = numlu.lapack
+local A = numlu.array{{3, 3}, {4, 4}, {0, 2}}
+local tau, info = lapack.geqrf(A)
+local R = A({1, 2}, ":"):triu()
+lapack.orgqr(A, tau)                     -- A is Q now
+-- the signs of a column of Q and its row of R belong together
+print(A:abs())
+--> numlu.array<float64>(3, 2)
+-->   0.6  0.0
+-->   0.8  0.0
+-->   0.0  1.0
+print(R:abs())
+--> numlu.array<float64>(2, 2)
+-->   5.0  5.0
+-->   0.0  2.0
+*/
+static int l_geqrf(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.geqrf", LNL_BOTH, NULL, 1, {{"A", LNL_MATRIX, 1, NULL}},
+    doGeqrf
+  };
+  lnl_Call call;
+  const nl_Array *a[LNL_MAXARRAYS];
+  const int64_t *n;
+  lnl_Scalars s;
+  int64_t k;
+  lnl_routineArrays(L, &call, &r, a);
+  lnl_nothingAfter(L, r.fname, 1, "the matrix");
+  n = nl_arrayShape(a[0]);
+  k = n[0] < n[1] ? n[0] : n[1];
+  s.out[0] = lnl_newArray(&call, a[0]->dtype, 1, &k, 0);
+  lnl_routineRun(&call, &r, &s);
+  return 1 + pushInfo(L, &s);
+}
+
+/* orgqr and ungqr: the same but for the dtype */
+static int columnsOfQ(lua_State *L, const lnl_Routine *r) {
+  lnl_Call call;
+  const nl_Array *a[LNL_MAXARRAYS];
+  lnl_Scalars s;
+  const int64_t *n;
+  int64_t k;
+  lnl_routineArrays(L, &call, r, a);
+  lnl_nothingAfter(L, r->fname, 2, "the reflectors and tau");
+  n = nl_arrayShape(a[0]);
+  k = nl_arrayShape(a[1])[0];
+  if (n[0] < n[1])
+    lnl_error(L, r->fname, "argument 1 (A) must not have more columns than "
+              "rows, got shape %s; Q has %I columns: pass A(\":\", {1, %I})",
+              lnl_pushShape(L, 2, n), (LUAI_UACINT)n[0], (LUAI_UACINT)n[0]);
+  if (k > n[1])
+    lnl_error(L, r->fname, "A (%s) takes at most %I element%s in argument 2 "
+              "(tau), got %I", lnl_pushShape(L, 2, n), (LUAI_UACINT)n[1],
+              n[1] == 1 ? "" : "s", (LUAI_UACINT)k);
+  lnl_routineRun(&call, r, &s);
+  return pushInfo(L, &s);
+}
+
+/***
+The matrix `Q` of a QR decomposition from the reflectors of `geqrf`.
+For float64; the routine for complex128 is `ungqr`. `A`, an `m x n` matrix
+with `m >= n`, takes the first `n` columns of `Q`, which are orthonormal.
+
+To get `Q` as `geqrf` leaves it, call it with the same `A` and `tau`. If `A`
+has more columns than rows, `Q` is square and its reflectors are in the
+first `m` columns: pass `A(":", {1, m})`. For all `m` columns of `Q` of a
+matrix with more rows than columns, copy `A` into the first columns of an
+`m x m` matrix and pass that; the content of its other columns does not
+matter.
+
+`info` is always 0.
+LAPACK: `dorgqr` · NumPy: `np.linalg.qr(a)` computes `Q` at once,
+`scipy.linalg.lapack.dorgqr` · Fortran: `call orgqr(a, tau, info)`
+@function orgqr
+@param A the matrix from `geqrf` (`numlu.array`), float64, overwritten
+@param tau the array from `geqrf`, or its first elements; at most `n`
+@treturn integer `info`
+@raise an `error()` for an `A` with more columns than rows, a `tau` that is
+too long, a dtype other than float64, an array that does not lie in memory as
+LAPACK needs it, and an `A` that is read-only or shares memory with `tau`
+@usage local lapack = numlu.lapack
+local A = numlu.array{{3}, {0}, {4}}
+local tau = lapack.geqrf(A)
+-- all three columns of Q
+local Q = numlu.zeros(3, 3)
+Q(":", {1, 1}):assign(A)
+print(lapack.orgqr(Q, tau))              --> 0
+print(Q:abs())
+--> numlu.array<float64>(3, 3)
+-->   0.6  0.0  0.8
+-->   0.0  1.0  0.0
+-->   0.8  0.0  0.6
+*/
+static int l_orgqr(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.orgqr", LNL_REAL, "numlu.lapack.ungqr", 2,
+    {{"A", LNL_MATRIX, 1, NULL}, {"tau", LNL_TAU, 0, NULL}}, doOrgqr
+  };
+  return columnsOfQ(L, &r);
+}
+
+/***
+The matrix `Q` of a QR decomposition from the reflectors of `geqrf`.
+For complex128, otherwise like `orgqr`.
+LAPACK: `zungqr` · NumPy: `np.linalg.qr(a)` computes `Q` at once,
+`scipy.linalg.lapack.zungqr` · Fortran: `call ungqr(a, tau, info)`
+@function ungqr
+@param A the matrix from `geqrf` (`numlu.array`), complex128, overwritten
+@param tau the array from `geqrf`, or its first elements; at most as many as
+`A` has columns
+@treturn integer `info`, always 0
+@raise an `error()` for an `A` with more columns than rows, a `tau` that is
+too long, a dtype other than complex128, an array that does not lie in memory
+as LAPACK needs it, and an `A` that is read-only or shares memory with `tau`
+@usage local i = numlu.complex.cmplx(0, 1)
+local A = numlu.array{{3 * i}, {4}}
+local tau = numlu.lapack.geqrf(A)
+numlu.lapack.ungqr(A, tau)
+print(A:abs())
+--> numlu.array<float64>(2, 1)
+-->   0.6
+-->   0.8
+*/
+static int l_ungqr(lua_State *L) {
+  static const lnl_Routine r = {
+    "numlu.lapack.ungqr", LNL_CPLX, "numlu.lapack.orgqr", 2,
+    {{"A", LNL_MATRIX, 1, NULL}, {"tau", LNL_TAU, 0, NULL}}, doOrgqr
+  };
+  return columnsOfQ(L, &r);
+}
+
 /* ---- Norms -------------------------------------------------------------- */
 
 static int doLange(nl_Array *const a[], lnl_Scalars *s) {
@@ -814,16 +1172,21 @@ static int l_lange(lua_State *L) {
 
 const luaL_Reg lnl_lapackFuncs[] = {
   {"geev", l_geev},
+  {"gelsd", l_gelsd},
+  {"geqrf", l_geqrf},
+  {"gesdd", l_gesdd},
   {"gesv", l_gesv},
   {"getrf", l_getrf},
   {"getri", l_getri},
   {"getrs", l_getrs},
   {"heevd", l_heevd},
   {"lange", l_lange},
+  {"orgqr", l_orgqr},
   {"potrf", l_potrf},
   {"potrs", l_potrs},
   {"syevd", l_syevd},
   {"trtrs", l_trtrs},
+  {"ungqr", l_ungqr},
   {NULL, NULL}
 };
 

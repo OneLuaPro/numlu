@@ -7,8 +7,8 @@
 
 /*
 ** lnlroutine.c - the checks of the arrays of numlu.blas and numlu.lapack
-** and the call of the backend (tasks blas-routines and lapack-solve; see
-** lnlroutine.h)
+** and the call of the backend (tasks blas-routines, lapack-solve and
+** lapack-svd-qr; see lnlroutine.h)
 */
 
 #include "lnlroutine.h"
@@ -83,6 +83,7 @@ static int fits(const lnl_Routine *r, const lnl_Arg *arg, const nl_Array *a,
   case LNL_COLUMNS:
     return be_columns(a, &m, why);
   case LNL_PIVOTS:
+  case LNL_TAU:
     if (a->ndim == 1)
       return be_columns(a, &m, why);
     *why = "it must have 1 axis";

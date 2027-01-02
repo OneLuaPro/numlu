@@ -13,7 +13,7 @@
 -- masks of assign and fill (select_spec.lua, write_spec.lua, task
 -- sel-index), references of numlu.blas (blas_spec.lua, task
 -- blas-routines), and both of numlu.lapack (lapack_spec.lua, tasks
--- lapack-solve and lapack-eig). Runs against the test copy of the module,
+-- lapack-solve, lapack-eig and lapack-svd-qr). Runs against the test copy of the module,
 -- which counts references and makes allocations fail, in a process of its
 -- own. The expected dtypes are the rows of the API catalog, section 21, the
 -- expected values what Lua and lcomplex compute.
@@ -1069,11 +1069,13 @@ describe("numlu.lapack", function()
 
    -- The name, what the call allocates in this order, the arguments
    local function calls()
-      local A, C = numlu.eye(3), numlu.eye(3, {dtype = "complex128"})
+      local CPLX = {dtype = "complex128"}
+      local A, C = numlu.eye(3), numlu.eye(3, CPLX)
       local b, p = numlu.ones(3), numlu.array({1, 2, 3}, INT)
       local work = "the workspace of the routine"
       local i, d, z = "an array of shape 3 of int64",
          "an array of shape 3 of float64", "an array of shape 3 of complex128"
+      local zz = "an array of shape 3x3 of complex128"
       return {{"gesv", {i}, A, b}, {"getrf", {i}, A},
               {"getrs", {work}, A, p, b}, {"getri", {work}, A, p},
               {"potrf", {}, A}, {"potrs", {}, A, b}, {"trtrs", {}, A, b},
@@ -1081,7 +1083,15 @@ describe("numlu.lapack", function()
               {"geev", {d, d, "an array of shape 3x3 of float64", work}, A,
                {jobvr = "V"}},
               {"geev", {z, work}, C}, {"syevd", {d, work}, A, {jobz = "V"}},
-              {"heevd", {d, work}, C}}
+              {"heevd", {d, work}, C},
+              -- these change A, so each has its own
+              {"gesdd", {d, work}, numlu.eye(3)},
+              {"gesdd", {d, zz, zz, work}, numlu.eye(3, CPLX),
+               {jobz = "S"}},
+              {"gelsd", {d, work}, numlu.eye(3), b},
+              {"geqrf", {z, work}, numlu.eye(3, CPLX)},
+              {"orgqr", {work}, numlu.eye(3), numlu.zeros(3)},
+              {"ungqr", {work}, numlu.eye(3, CPLX), numlu.zeros(3, CPLX)}}
    end
 
    local function released(c)

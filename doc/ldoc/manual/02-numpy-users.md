@@ -140,6 +140,13 @@ The complete rules for the dtype of a result and for NaN are in
   compute them by default. `syevd` and `heevd` take the upper triangle, as
   SciPy's do; `np.linalg.eigh` takes the lower one. The eigenvectors replace
   the matrix.
+- **`lapack.gesdd` computes singular vectors only when asked**, with
+  `{jobz = "S"}` or `{jobz = "A"}`; SciPy's `dgesdd` computes all of them by
+  default. It returns `s, U, VT, info`, where SciPy has `u, s, vt, info`, and
+  `VT` is NumPy's `Vh`, not the `V` of `linalg.svd`.
+- **`lapack.gelsd` needs a `B` with as many rows as the longer side of `A`**
+  and writes the solution into its first rows. Its `rcond` is 2.2e-14 by
+  default; `np.linalg.lstsq` takes max(m, n) times 2.2e-16.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
 - **Sums are pairwise along every axis**, and the elements are taken in the
@@ -378,6 +385,13 @@ matrices</td>
 <code>zheevd(a)</code></td>
 <td><code>numlu.lapack.syevd(A, {jobz = "V"})</code>,
 <code>numlu.lapack.heevd(A, {jobz = "V"})</code></td></tr>
+<tr><td><code>scipy.linalg.lapack.dgesdd(a, full_matrices=0)</code></td>
+<td><code>numlu.lapack.gesdd(A, {jobz = "S"})</code></td></tr>
+<tr><td><code>scipy.linalg.lapack.dgeqrf(a)</code>,
+<code>dorgqr(qr, tau)</code>, <code>zungqr(qr, tau)</code></td>
+<td><code>numlu.lapack.geqrf(A)</code>,
+<code>numlu.lapack.orgqr(A, tau)</code>,
+<code>numlu.lapack.ungqr(A, tau)</code></td></tr>
 <tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>

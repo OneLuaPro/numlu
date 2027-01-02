@@ -7,7 +7,8 @@
 
 /*
 ** belapack.c - LAPACK routines through the Fortran interface and their
-** workspace (tasks be-mkl, lapack-solve and lapack-eig; see belapack.h)
+** workspace (tasks be-mkl, lapack-solve, lapack-eig and lapack-svd-qr; see
+** belapack.h)
 */
 
 #include "belapack.h"
@@ -131,6 +132,37 @@ static int checkedPivots(const MKL_INT *p, int64_t n, const be_Work *w,
     w->iwork[k] = v;
   }
   return NL_OK;
+}
+
+/* The n elements of a vector of LAPACK (w, s, tau), an array with one axis
+   and step 1 */
+static int vectorArg(const nl_Array *w, int dtype, int64_t n, void **p) {
+  be_Matrix m;
+  int st;
+  if (w->dtype != dtype)
+    return NL_EINVAL;
+  if (w->ndim != 1)
+    return NL_ESHAPE;
+  if ((st = be_columns(w, &m, NULL)) != NL_OK)
+    return st;
+  *p = m.p;
+  return m.m == n ? NL_OK : NL_ESHAPE;
+}
+
+/* The m x n matrix v that takes a result; without one (v is NULL) LAPACK
+   still wants a leading dimension */
+static int resultArg(const nl_Array *v, int dtype, int64_t m, int64_t n,
+                     be_Matrix *mv) {
+  int st;
+  memset(mv, 0, sizeof *mv);
+  mv->ld = 1;
+  if (v == NULL)
+    return NL_OK;
+  if (v->dtype != dtype)
+    return NL_EINVAL;
+  if ((st = be_matrix(v, mv, NULL)) != NL_OK)
+    return st;
+  return mv->m == m && mv->n == n ? NL_OK : NL_ESHAPE;
 }
 
 /* ---- Linear systems ----------------------------------------------------- */
@@ -363,36 +395,6 @@ int be_lange(int norm, const nl_Array *a, const nl_LowMemory *lowMemory,
 
 /* ---- Eigenvalues -------------------------------------------------------- */
 
-/* The n eigenvalues, or their parts, go into the vector w of dtype */
-static int eigenvalues(const nl_Array *w, int dtype, int64_t n, void **p) {
-  be_Matrix m;
-  int st;
-  if (w->dtype != dtype)
-    return NL_EINVAL;
-  if (w->ndim != 1)
-    return NL_ESHAPE;
-  if ((st = be_columns(w, &m, NULL)) != NL_OK)
-    return st;
-  *p = m.p;
-  return m.m == n ? NL_OK : NL_ESHAPE;
-}
-
-/* The n x n matrix for eigenvectors; without one (v is NULL) LAPACK still
-   wants a leading dimension */
-static int eigenvectors(const nl_Array *v, int dtype, int64_t n,
-                        be_Matrix *m) {
-  int st;
-  memset(m, 0, sizeof *m);
-  m->ld = 1;
-  if (v == NULL)
-    return NL_OK;
-  if (v->dtype != dtype)
-    return NL_EINVAL;
-  if ((st = be_matrix(v, m, NULL)) != NL_OK)
-    return st;
-  return m->m == n && m->n == n ? NL_OK : NL_ESHAPE;
-}
-
 /* NL_ENOTFINITE, and where, if the matrix has NaN or an infinity */
 static int checkFinite(const be_Matrix *m, int dtype, be_NotFinite *bad) {
   const int64_t parts = dtype == NL_COMPLEX128 ? 2 : 1;
@@ -456,11 +458,11 @@ int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
     return st;
   if (g.a.m != g.a.n)
     return NL_ESHAPE;
-  if ((st = eigenvalues(w, a->dtype, g.a.n, &g.w)) != NL_OK
+  if ((st = vectorArg(w, a->dtype, g.a.n, &g.w)) != NL_OK
       || (wi != NULL
-          && (st = eigenvalues(wi, NL_FLOAT64, g.a.n, &g.wi)) != NL_OK)
-      || (st = eigenvectors(vl, a->dtype, g.a.n, &g.vl)) != NL_OK
-      || (st = eigenvectors(vr, a->dtype, g.a.n, &g.vr)) != NL_OK)
+          && (st = vectorArg(wi, NL_FLOAT64, g.a.n, &g.wi)) != NL_OK)
+      || (st = resultArg(vl, a->dtype, g.a.n, g.a.n, &g.vl)) != NL_OK
+      || (st = resultArg(vr, a->dtype, g.a.n, g.a.n, &g.vr)) != NL_OK)
     return st;
   be_threadArm();
   *info = callGeev(&g, &q, -1, &rq);
@@ -511,7 +513,7 @@ int be_syevd(int uplo, int vectors, const nl_Array *a, const nl_Array *w,
     return st;
   if (ma.m != ma.n)
     return NL_ESHAPE;
-  if ((st = eigenvalues(w, NL_FLOAT64, ma.n, &pw)) != NL_OK)
+  if ((st = vectorArg(w, NL_FLOAT64, ma.n, &pw)) != NL_OK)
     return st;
   be_threadArm();
   memset(&wk, 0, sizeof wk);
@@ -527,6 +529,306 @@ int be_syevd(int uplo, int vectors, const nl_Array *a, const nl_Array *w,
   if (st != NL_OK)
     return st;
   *info = callSyevd(jobz, ul, a->dtype, &ma, (double *)pw, &wk);
+  be_workFree(&wk);
+  return NL_OK;
+}
+
+/* ---- Singular values ---------------------------------------------------- */
+
+static int64_t smaller(int64_t m, int64_t n) {
+  return m < n ? m : n;
+}
+
+static int64_t larger(int64_t m, int64_t n) {
+  return m > n ? m : n;
+}
+
+/* Every element of a result is NaN: LAPACK has refused the data and left
+   the new array with whatever was in its memory */
+static void noResult(double *p, int64_t m, int64_t n, int64_t ld, int dtype) {
+  const int64_t parts = dtype == NL_COMPLEX128 ? 2 : 1;
+  int64_t j, k;
+  for (j = 0; j < n; j++)
+    for (k = 0; k < m * parts; k++)
+      p[j * ld * parts + k] = NAN;
+}
+
+/* The identity, for the factors of a matrix without elements */
+static void identity(const be_Matrix *v, int dtype) {
+  const int64_t parts = dtype == NL_COMPLEX128 ? 2 : 1;
+  int64_t j;
+  for (j = 0; j < v->n; j++) {
+    double *p = (double *)v->p + j * v->ld * parts;
+    memset(p, 0, (size_t)(v->m * parts) * sizeof(double));
+    p[j * parts] = 1.0;
+  }
+}
+
+/* What ?gesdd takes, checked */
+typedef struct Gesdd {
+  int dtype;
+  char jobz;
+  be_Matrix a, u, vt;
+  void *s;
+} Gesdd;
+
+/* ?gesdd with the workspace wk, whose lwork is -1 for the query */
+static MKL_INT callGesdd(const Gesdd *g, const be_Work *wk) {
+  const MKL_INT m = g->a.m, n = g->a.n, lda = g->a.ld, lwork = wk->lwork;
+  const MKL_INT ldu = g->u.ld, ldvt = g->vt.ld;
+  MKL_INT inf = 0;
+  if (g->dtype == NL_FLOAT64)
+    dgesdd(&g->jobz, &m, &n, (double *)g->a.p, &lda, (double *)g->s,
+           (double *)g->u.p, &ldu, (double *)g->vt.p, &ldvt,
+           (double *)wk->work, &lwork, (MKL_INT *)wk->iwork, &inf);
+  else
+    zgesdd(&g->jobz, &m, &n, (MKL_Complex16 *)g->a.p, &lda, (double *)g->s,
+           (MKL_Complex16 *)g->u.p, &ldu, (MKL_Complex16 *)g->vt.p, &ldvt,
+           (MKL_Complex16 *)wk->work, &lwork, wk->rwork,
+           (MKL_INT *)wk->iwork, &inf);
+  return inf;
+}
+
+/* The length of rwork for zgesdd, which its query does not give */
+static int64_t gesddRwork(char jobz, int64_t lo, int64_t hi) {
+  return lo * (jobz == BE_NOVECTORS ? 7
+               : larger(5 * lo + 7, 2 * hi + 2 * lo + 1));
+}
+
+int be_gesdd(int jobz, const nl_Array *a, const nl_Array *s,
+             const nl_Array *u, const nl_Array *vt,
+             const nl_LowMemory *lowMemory, int64_t *info) {
+  const int vectors = jobz != BE_NOVECTORS, full = jobz == BE_ALLVECTORS;
+  Gesdd g;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  double rq = 0.0;
+  int64_t iq = 0, k;
+  int st;
+  *info = 0;
+  if (!computes(a) || (vectors && !full && jobz != BE_ECONOMY)
+      || (u != NULL) != vectors || (vt != NULL) != vectors)
+    return NL_EINVAL;
+  g.dtype = a->dtype;
+  g.jobz = (char)jobz;
+  if ((st = be_matrix(a, &g.a, NULL)) != NL_OK)
+    return st;
+  k = smaller(g.a.m, g.a.n);
+  if ((st = vectorArg(s, NL_FLOAT64, k, &g.s)) != NL_OK
+      || (st = resultArg(u, a->dtype, g.a.m, full ? g.a.m : k, &g.u))
+         != NL_OK
+      || (st = resultArg(vt, a->dtype, full ? g.a.n : k, g.a.n, &g.vt))
+         != NL_OK)
+    return st;
+  if (k == 0) {                 /* LAPACK returns at once: no U and no VT */
+    if (full) {
+      identity(&g.u, a->dtype);
+      identity(&g.vt, a->dtype);
+    }
+    return NL_OK;
+  }
+  be_threadArm();
+  memset(&wk, 0, sizeof wk);
+  wk.work = &q;
+  wk.rwork = &rq;
+  wk.iwork = &iq;
+  wk.lwork = -1;
+  *info = callGesdd(&g, &wk);
+  if (*info == 0) {
+    st = be_workAlloc(&wk, a->dtype, be_workQuery(q.re),
+                      a->dtype == NL_COMPLEX128
+                      ? gesddRwork(g.jobz, k, larger(g.a.m, g.a.n)) : 0,
+                      8 * k, lowMemory);
+    if (st != NL_OK)
+      return st;
+    *info = callGesdd(&g, &wk);
+    be_workFree(&wk);
+  }
+  if (*info < 0) {
+    noResult((double *)g.s, k, 1, k, NL_FLOAT64);
+    noResult((double *)g.u.p, g.u.m, g.u.n, g.u.ld, a->dtype);
+    noResult((double *)g.vt.p, g.vt.m, g.vt.n, g.vt.ld, a->dtype);
+  }
+  return NL_OK;
+}
+
+/* ---- Least squares ------------------------------------------------------ */
+
+/* What ?gelsd takes, checked */
+typedef struct Gelsd {
+  int dtype;
+  be_Matrix a, b;
+  void *s;
+  double rcond;
+  MKL_INT rank;
+} Gelsd;
+
+/* ?gelsd with the workspace wk, whose lwork is -1 for the query */
+static MKL_INT callGelsd(Gelsd *g, const be_Work *wk) {
+  const MKL_INT m = g->a.m, n = g->a.n, nrhs = g->b.n, lda = g->a.ld;
+  const MKL_INT ldb = g->b.ld, lwork = wk->lwork;
+  MKL_INT inf = 0;
+  if (g->dtype == NL_FLOAT64)
+    dgelsd(&m, &n, &nrhs, (double *)g->a.p, &lda, (double *)g->b.p, &ldb,
+           (double *)g->s, &g->rcond, &g->rank, (double *)wk->work, &lwork,
+           (MKL_INT *)wk->iwork, &inf);
+  else
+    zgelsd(&m, &n, &nrhs, (MKL_Complex16 *)g->a.p, &lda,
+           (MKL_Complex16 *)g->b.p, &ldb, (double *)g->s, &g->rcond,
+           &g->rank, (MKL_Complex16 *)wk->work, &lwork, wk->rwork,
+           (MKL_INT *)wk->iwork, &inf);
+  return inf;
+}
+
+int be_gelsd(const nl_Array *a, const nl_Array *b, const nl_Array *s,
+             double rcond, const nl_LowMemory *lowMemory, int64_t *rank,
+             int64_t *info) {
+  Gelsd g;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  double rq = 0.0;
+  int64_t iq = 0, k, rows, extra = 0;
+  int st;
+  *info = 0;
+  *rank = 0;
+  if (!computes(a) || b->dtype != a->dtype || !(rcond < 1.0))  /* NaN too */
+    return NL_EINVAL;
+  g.dtype = a->dtype;
+  g.rcond = rcond;
+  g.rank = 0;
+  if ((st = be_matrix(a, &g.a, NULL)) != NL_OK
+      || (st = be_columns(b, &g.b, NULL)) != NL_OK)
+    return st;
+  k = smaller(g.a.m, g.a.n);
+  rows = larger(g.a.m, g.a.n);
+  if (g.b.m != rows)
+    return NL_ESHAPE;
+  if ((st = vectorArg(s, NL_FLOAT64, k, &g.s)) != NL_OK)
+    return st;
+  if (k == 0) {                 /* LAPACK returns at once, also without X */
+    if (g.a.m == 0) {
+      const size_t es = nl_dtype(a->dtype)->size;
+      int64_t j;
+      for (j = 0; j < g.b.n; j++)
+        memset((char *)g.b.p + (size_t)(j * g.b.ld) * es, 0,
+               (size_t)rows * es);
+    }
+    return NL_OK;
+  }
+  if (g.b.n == 0) {             /* LAPACK refuses it after half the work */
+    extra = rows;
+    g.b.n = 1;
+    g.b.ld = rows;
+  }
+  be_threadArm();
+  memset(&wk, 0, sizeof wk);
+  wk.work = &q;
+  wk.rwork = &rq;
+  wk.iwork = &iq;
+  wk.lwork = -1;
+  *info = callGelsd(&g, &wk);
+  if (*info == 0) {
+    const int64_t lwork = be_workQuery(q.re);
+    st = be_workAlloc(&wk, a->dtype, lwork < INT64_MAX - extra
+                      ? lwork + extra : INT64_MAX, be_workQuery(rq), iq,
+                      lowMemory);
+    if (st != NL_OK)
+      return st;
+    if (extra > 0) {                            /* a right-hand side of 0 */
+      const size_t es = nl_dtype(a->dtype)->size;
+      wk.lwork = lwork;
+      g.b.p = (char *)wk.work + (size_t)lwork * es;
+      memset(g.b.p, 0, (size_t)extra * es);
+    }
+    *info = callGelsd(&g, &wk);
+    be_workFree(&wk);
+  }
+  if (*info < 0)
+    noResult((double *)g.s, k, 1, k, NL_FLOAT64);
+  else
+    *rank = g.rank;
+  return NL_OK;
+}
+
+/* ---- QR decomposition --------------------------------------------------- */
+
+/* ?geqrf with the workspace work of lwork elements, or the query */
+static MKL_INT callGeqrf(int dtype, const be_Matrix *ma, void *tau,
+                         void *work, MKL_INT lwork) {
+  const MKL_INT m = ma->m, n = ma->n, lda = ma->ld;
+  MKL_INT inf = 0;
+  if (dtype == NL_FLOAT64)
+    dgeqrf(&m, &n, (double *)ma->p, &lda, (double *)tau, (double *)work,
+           &lwork, &inf);
+  else
+    zgeqrf(&m, &n, (MKL_Complex16 *)ma->p, &lda, (MKL_Complex16 *)tau,
+           (MKL_Complex16 *)work, &lwork, &inf);
+  return inf;
+}
+
+int be_geqrf(const nl_Array *a, const nl_Array *tau,
+             const nl_LowMemory *lowMemory, int64_t *info) {
+  be_Matrix ma;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  void *pt;
+  int st;
+  *info = 0;
+  if (!computes(a))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK
+      || (st = vectorArg(tau, a->dtype, smaller(ma.m, ma.n), &pt)) != NL_OK)
+    return st;
+  be_threadArm();
+  *info = callGeqrf(a->dtype, &ma, pt, &q, -1);
+  if (*info != 0)
+    return NL_OK;
+  st = be_workAlloc(&wk, a->dtype, be_workQuery(q.re), 0, 0, lowMemory);
+  if (st != NL_OK)
+    return st;
+  *info = callGeqrf(a->dtype, &ma, pt, wk.work, wk.lwork);
+  be_workFree(&wk);
+  return NL_OK;
+}
+
+/* dorgqr or zungqr for k reflectors, as callGeqrf */
+static MKL_INT callOrgqr(int dtype, const be_Matrix *ma, MKL_INT k,
+                         const void *tau, void *work, MKL_INT lwork) {
+  const MKL_INT m = ma->m, n = ma->n, lda = ma->ld;
+  MKL_INT inf = 0;
+  if (dtype == NL_FLOAT64)
+    dorgqr(&m, &n, &k, (double *)ma->p, &lda, (const double *)tau,
+           (double *)work, &lwork, &inf);
+  else
+    zungqr(&m, &n, &k, (MKL_Complex16 *)ma->p, &lda,
+           (const MKL_Complex16 *)tau, (MKL_Complex16 *)work, &lwork, &inf);
+  return inf;
+}
+
+int be_orgqr(const nl_Array *a, const nl_Array *tau,
+             const nl_LowMemory *lowMemory, int64_t *info) {
+  const int64_t k = nl_arrayShape(tau)[0];
+  be_Matrix ma;
+  be_Work wk;
+  nl_Complex q = {0.0, 0.0};
+  void *pt;
+  int st;
+  *info = 0;
+  if (!computes(a))
+    return NL_EINVAL;
+  if ((st = be_matrix(a, &ma, NULL)) != NL_OK
+      || (st = vectorArg(tau, a->dtype, k, &pt)) != NL_OK)
+    return st;
+  if (ma.m < ma.n || k > ma.n)
+    return NL_ESHAPE;
+  be_threadArm();
+  *info = callOrgqr(a->dtype, &ma, k, pt, &q, -1);
+  if (*info != 0)
+    return NL_OK;
+  st = be_workAlloc(&wk, a->dtype, be_workQuery(q.re), 0, 0, lowMemory);
+  if (st != NL_OK)
+    return st;
+  *info = callOrgqr(a->dtype, &ma, k, pt, wk.work, wk.lwork);
   be_workFree(&wk);
   return NL_OK;
 }

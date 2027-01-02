@@ -8,8 +8,9 @@
 /*
 ** lnlroutine.h - what the functions of numlu.blas and numlu.lapack share:
 ** the checks of their arrays and the call of the backend (tasks
-** blas-routines, lapack-solve and lapack-eig; design sections 5 and 10,
-** #31, #59, #93, #167, #291, #292, #293, #294; G121, G122, G123, G124)
+** blas-routines, lapack-solve, lapack-eig and lapack-svd-qr; design
+** sections 5 and 10, #31, #59, #93, #167, #291, #292, #293, #294, #295;
+** G121, G122, G123, G124, G125)
 **
 ** A routine is an lnl_Routine, the table of its array arguments, and a
 ** function compute that makes the one call of beblas.h or belapack.h. The
@@ -60,6 +61,8 @@
                                      column: right-hand sides */
 #define LNL_PIVOTS  4             /* int64, 1-D with step 1; never the
                                      first argument and never written */
+#define LNL_TAU     5             /* 1-D with step 1, of the dtype of the
+                                     matrix: tau */
 
 /* An array argument */
 typedef struct lnl_Arg {
@@ -79,6 +82,8 @@ typedef struct lnl_Scalars {
   nl_Complex alpha, beta;         /* alpha also the a of axpy and scal */
   int isReal;                     /* scal: a was a Lua number */
   int vectors;                    /* syevd, heevd: {jobz = "V"} */
+  int jobz;                       /* gesdd: BE_NOVECTORS ... */
+  double rcond;                   /* gelsd */
   const nl_Array *out[LNL_MAXOUT]; /* the new arrays for the routine to
                                      fill, as the function orders them;
                                      NULL for one that is not wanted */
@@ -86,6 +91,7 @@ typedef struct lnl_Scalars {
   nl_Complex z;                   /* results */
   double d;
   int64_t k;                      /* an index, or info */
+  int64_t rank;                   /* gelsd */
   nl_BadIndex bad;                /* a wrong pivot; at is 0 if there is
                                      none */
   be_NotFinite notFinite;         /* geev: NaN or an infinity in the matrix;

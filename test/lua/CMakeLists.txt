@@ -28,15 +28,7 @@
 # module numlu in the directory <cmod> and numlu/testing.lua under
 # <lmod>. A run without a success or with a pending test fails
 # (NUMLU_BUSTED_FAIL); exit code 77 is a skipped test.
-# Under TSan a process gets slower with every error numlu raised in it:
-# the error leaves the C functions by a jump that TSan does not see, their
-# frames stay in its call stack, and it walks that stack at every
-# allocation (measured with gcc 13, design #262). The main suite raises
-# thousands of errors, so the tests get more time there.
 set(NUMLU_BUSTED_TIMEOUT 120)
-if("thread" IN_LIST NUMLU_SANITIZE)
-  set(NUMLU_BUSTED_TIMEOUT 600)
-endif()
 # The specs that depend on the sanitizers (gc_spec.lua, lanes_long_spec.lua)
 # get their list with commas, because ENVIRONMENT is a list
 list(JOIN NUMLU_SANITIZE "," NUMLU_SANITIZE_COMMAS)
@@ -57,10 +49,43 @@ function(numlu_busted_test name spec cmod lmod)
     ENVIRONMENT "${env}" ENVIRONMENT_MODIFICATION "${NUMLU_LUA_UNSET}")
 endfunction()
 
+# numlu_busted_main(<names> <name> <cmod> <lmod>): the main suite against
+# the module in <cmod>; stores the names of its tests in <names>. It is the
+# one test <name>, a process in which all specs run one after another. Under
+# TSan every spec is a test of its own, <name>_arith for arith_spec.lua
+# (lapack-svd-qr, design #295): there a process gets slower with every error
+# numlu raised in it, because the error leaves the C functions by a jump
+# that TSan does not see, their frames stay in its call stack, and it walks
+# that stack at every allocation (measured with gcc 13, design #262). The
+# suite raises thousands of errors; in one process it took up to 506 s, in
+# one per spec the slowest takes 6 s.
+function(numlu_busted_main names name cmod lmod)
+  if("thread" IN_LIST NUMLU_SANITIZE)
+    set(tests "")
+    file(GLOB specs CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/*_spec.lua")
+    foreach(spec IN LISTS specs)
+      get_filename_component(topic "${spec}" NAME_WE)
+      string(REGEX REPLACE "_spec$" "" topic "${topic}")
+      numlu_busted_test(${name}_${topic} "${spec}" "${cmod}" "${lmod}")
+      list(APPEND tests ${name}_${topic})
+    endforeach()
+  else()
+    numlu_busted_test(${name} "${CMAKE_CURRENT_SOURCE_DIR}" "${cmod}"
+      "${lmod}")
+    set(tests ${name})
+  endif()
+  set(${names} ${tests} PARENT_SCOPE)
+endfunction()
+
 set(dir "$<TARGET_FILE_DIR:numlu>")
 set(lmod "${PROJECT_SOURCE_DIR}/lua")
 set(proc "${CMAKE_CURRENT_SOURCE_DIR}/process")
-numlu_busted_test(test_busted "${CMAKE_CURRENT_SOURCE_DIR}" ${dir} ${lmod})
+if("thread" IN_LIST NUMLU_SANITIZE)
+  numlu_busted_main(tests test_busted_main ${dir} ${lmod})
+else()
+  numlu_busted_main(tests test_busted ${dir} ${lmod})
+endif()
 numlu_busted_test(test_busted_subfirst "${proc}/subfirst_spec.lua" ${dir}
   ${lmod})
 numlu_busted_test(test_busted_foreign "${proc}/foreign_spec.lua" ${dir}
@@ -266,10 +291,10 @@ add_test(NAME test_install
 set_tests_properties(test_install PROPERTIES LABELS install TIMEOUT 120
   FIXTURES_SETUP numlu_installed
   ENVIRONMENT_MODIFICATION "DESTDIR=unset:")
-numlu_busted_test(test_busted_installed "${CMAKE_CURRENT_SOURCE_DIR}"
+numlu_busted_main(tests test_busted_installed
   "${NUMLU_INSTALL_CHECK_DIR}/lib/lua/5.5"
   "${NUMLU_INSTALL_CHECK_DIR}/share/lua/5.5")
-set_tests_properties(test_busted_installed PROPERTIES LABELS "lua;install"
+set_tests_properties(${tests} PROPERTIES LABELS "lua;install"
   FIXTURES_REQUIRED numlu_installed)
 
 # The documentation (doc-base, design #250): test_doc checks the pages

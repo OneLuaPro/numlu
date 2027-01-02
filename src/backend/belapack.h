@@ -7,8 +7,9 @@
 
 /*
 ** belapack.h - the LAPACK routines of the backend and what each of them
-** needs (tasks be-mkl, lapack-solve and lapack-eig; design section 10, #59,
-** #68, #104, #115, #164, #234, #291, #293, #294; G121, G123, G124)
+** needs (tasks be-mkl, lapack-solve, lapack-eig and lapack-svd-qr; design
+** section 10, #59, #68, #104, #115, #164, #234, #291, #293, #294, #295;
+** G121, G123, G124, G125)
 **
 ** LAPACK is called through its Fortran interface (dgetri), never through
 ** LAPACKE, which allocates the workspace itself and has a switch for the
@@ -91,7 +92,8 @@ void be_workFree(be_Work *w);
 ** BE_CONJTRANS (beblas.h).
 **
 ** They return NL_OK once LAPACK has run, and then *info is its info: 0, or
-** i > 0 for what the routine says about the element i. Otherwise nothing
+** i > 0 for what the routine says about the element i; a negative one only
+** where the function says so, for a NaN in the data. Otherwise nothing
 ** was computed or written and *info is 0: NL_EINVAL for a dtype, a letter or
 ** a layout that does not fit, NL_ESHAPE for lengths that do not belong
 ** together, and where the function says so NL_ENOMEM, NL_EINDEX and
@@ -189,6 +191,62 @@ int be_geev(const nl_Array *a, const nl_Array *w, const nl_Array *wi,
    orthonormal eigenvectors. NL_ENOMEM as in be_geev. info i: did not
    converge, w and a have no result. */
 int be_syevd(int uplo, int vectors, const nl_Array *a, const nl_Array *w,
+             const nl_LowMemory *lowMemory, int64_t *info);
+
+/* -- Singular values -- */
+
+#define BE_NOVECTORS  'N'       /* jobz: s alone */
+#define BE_ECONOMY    'S'       /* the first min(m, n) singular vectors */
+#define BE_ALLVECTORS 'A'       /* all of them: U and VT are square */
+
+/* a = U diag(s) VT for an m x n matrix, which is overwritten, with k =
+   min(m, n): the float64 array s takes the k singular values, descending;
+   VT has the conjugated right singular vectors as rows. For BE_NOVECTORS u
+   and vt are NULL, for BE_ECONOMY they are m x k and k x n, for
+   BE_ALLVECTORS m x m and n x n. NL_ENOMEM without room for the workspace;
+   nothing was written then.
+
+   A matrix without elements has none, and for BE_ALLVECTORS U and VT are
+   identities, which LAPACK does not write. info -4: a has a NaN and is
+   unchanged, s, u and vt are all NaN. info i: did not converge, they have
+   no result. */
+int be_gesdd(int jobz, const nl_Array *a, const nl_Array *s,
+             const nl_Array *u, const nl_Array *vt,
+             const nl_LowMemory *lowMemory, int64_t *info);
+
+/* -- Least squares -- */
+
+/* The x of smallest length among those with the smallest |a x - b|, for
+   every column of b and an m x n matrix a of any rank; a is overwritten. b
+   has max(m, n) rows: the first m are the right-hand side, the first n
+   become x. If m > n and *rank is n, the squares of the rows n + 1 to m add
+   up to the squared length of the residual. s as in be_gesdd; *rank is the
+   number of singular values above rcond s(1), with the machine precision
+   in place of an rcond <= 0. An rcond >= 1 or NaN is NL_EINVAL: LAPACK
+   would take the machine precision for it, too, and not say so. NL_ENOMEM
+   as in be_gesdd.
+
+   Without elements in a x is 0, which LAPACK does not write; without a
+   column in b s and *rank are computed, which LAPACK refuses. info -4: a
+   has a NaN, -6: b has one; a and b are unchanged, s is NaN and *rank 0.
+   info i: did not converge, there is no result. */
+int be_gelsd(const nl_Array *a, const nl_Array *b, const nl_Array *s,
+             double rcond, const nl_LowMemory *lowMemory, int64_t *rank,
+             int64_t *info);
+
+/* -- QR decomposition -- */
+
+/* a = Q R in place for an m x n matrix: R in the upper triangle with the
+   diagonal, below it and in tau, which takes min(m, n) elements of the
+   dtype of a, the reflectors that make Q. info is always 0. NL_ENOMEM as in
+   be_gesdd. */
+int be_geqrf(const nl_Array *a, const nl_Array *tau,
+             const nl_LowMemory *lowMemory, int64_t *info);
+
+/* a := the first n columns of Q (orgqr, ungqr) for an m x n matrix, m >= n,
+   whose first k columns have the reflectors of be_geqrf; k <= n is the
+   length of tau. info and NL_ENOMEM as in be_geqrf. */
+int be_orgqr(const nl_Array *a, const nl_Array *tau,
              const nl_LowMemory *lowMemory, int64_t *info);
 
 #endif /* BELAPACK_H */

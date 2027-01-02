@@ -18,10 +18,11 @@ which can leave out NaN or masked elements, the cumulative functions
 `cumsum` and `cumprod`, sorting and searching (`sort`, `argsort`, `unique`,
 `searchsorted`), `diff`, selecting by indices and masks (`take`, `put`,
 `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared
-between lanes, the routines of BLAS (`numlu.blas`), the LAPACK routines that
-solve linear systems and compute eigenvalues (`numlu.lapack`), and the C API.
-Still to come: the other parts of linear algebra (singular values,
-`numlu.linalg`), random numbers, statistics, file formats and FFT.
+between lanes, the routines of BLAS (`numlu.blas`), the LAPACK routines for
+linear systems, least squares, eigenvalues, singular values and QR
+(`numlu.lapack`), and the C API. Still to come: the convenient functions of
+linear algebra (`numlu.linalg`), random numbers, statistics, file formats and
+FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file
