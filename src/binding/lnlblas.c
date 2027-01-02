@@ -25,8 +25,8 @@ Loaded with `require "numlu"` (field `numlu.blas`) or
 
 The functions are for those who know BLAS and want its routines on memory
 of their own: they write into an argument, make no array and convert
-nothing. The matrix product as a method, with a new array as its result, is
-the task of `numlu.linalg`.
+nothing. `numlu.linalg.matmul` is the matrix product with a new array as its
+result.
 
 **Names and arguments** are those of the Fortran 95 interface of BLAS: one
 name for float64 and complex128 (`gemm` is `dgemm` or `zgemm`), lengths,

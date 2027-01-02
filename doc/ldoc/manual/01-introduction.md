@@ -20,9 +20,10 @@ which can leave out NaN or masked elements, the cumulative functions
 `pack`, `nonzero`, `{mask = M}` of `assign` and `fill`), arrays shared
 between lanes, the routines of BLAS (`numlu.blas`), the LAPACK routines for
 linear systems, least squares, eigenvalues, singular values and QR
-(`numlu.lapack`), and the C API. Still to come: the convenient functions of
-linear algebra (`numlu.linalg`), random numbers, statistics, file formats and
-FFT.
+(`numlu.lapack`), the products of `numlu.linalg` (`matmul`, `dot`, `vdot`,
+`outer`, `cross`, `trace`), and the C API. Still to come: the other functions
+of `numlu.linalg` (`solve`, `eig`, `svd` and more), random numbers,
+statistics, file formats and FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file
@@ -110,7 +111,8 @@ print(U:max(2))                       -- the largest sample of each channel
 --   1.2  0.0  0.6
 ```
 
-With `numlu.linalg`, which is still to come:
+With `numlu.linalg`, whose `solve` and the method `A:matmul` are still to
+come; `linalg.matmul(A, x)` works today:
 
 ```lua
 local linalg = numlu.linalg

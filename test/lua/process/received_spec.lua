@@ -19,7 +19,8 @@
 -- api-views, #262), of the copies (task api-copy, #263), of concat,
 -- stack, triu, tril and adjoint (task api-join, #264), of take, put,
 -- pack, nonzero and masks (task sel-index, #284), of numlu.blas (task
--- blas-routines, #292) and of numlu.lapack (task lapack-solve, #293).
+-- blas-routines, #292), of numlu.lapack (task lapack-solve, #293) and of
+-- numlu.linalg (task linalg-products, #296).
 -- Not under ThreadSanitizer (test/lua/CMakeLists.txt);
 -- exit code 77 (skipped) if lanes is not installed next to the
 -- interpreter.
@@ -255,6 +256,18 @@ describe("the charge of a received array", function()
                   {charged("nl.lapack.trtrs(nl.zeros(1000, 1000), B)",
                            "nl.lapack.trtrs(nl.zeros(1000, 1000), B)")})
    end)
+
+   it("is charged by the products of numlu.linalg, its copy is not",
+      function()
+         assert.same({charge(1000), 0},
+                     {charged("nl.linalg.dot(B, B)", "nl.linalg.dot(B, B)")})
+         -- B as the second array is converted; the new array has 1 element
+         assert.same({2 * charge(1000) + charge(1),
+                      charge(1000) + charge(1)},
+                     {charged("nl.linalg.matmul(nl.ones(1, 1000), B)",
+                              "nl.linalg.matmul(nl.ones(1, 1000), B)",
+                              "int64")})
+      end)
 
    it("is charged as the operand and as {out} of an elementwise function",
       function()

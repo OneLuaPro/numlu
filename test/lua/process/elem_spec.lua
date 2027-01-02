@@ -12,11 +12,12 @@
 -- (sort_spec.lua, task sel-sort) and of take, put, pack, nonzero and the
 -- masks of assign and fill (select_spec.lua, write_spec.lua, task
 -- sel-index), references of numlu.blas (blas_spec.lua, task
--- blas-routines), and both of numlu.lapack (lapack_spec.lua, tasks
--- lapack-solve, lapack-eig and lapack-svd-qr). Runs against the test copy of the module,
--- which counts references and makes allocations fail, in a process of its
--- own. The expected dtypes are the rows of the API catalog, section 21, the
--- expected values what Lua and lcomplex compute.
+-- blas-routines), both of numlu.lapack (lapack_spec.lua, tasks
+-- lapack-solve, lapack-eig and lapack-svd-qr) and of numlu.linalg
+-- (linalg_spec.lua, task linalg-products). Runs against the test copy of
+-- the module, which counts references and makes allocations fail, in a
+-- process of its own. The expected dtypes are the rows of the API catalog,
+-- section 21, the expected values what Lua and lcomplex compute.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -1194,5 +1195,99 @@ describe("numlu.lapack", function()
          failAlloc(1)
          assert.equals(0, lapack[name](A, p, name == "getrs" and b or nil))
       end
+   end)
+end)
+
+describe("numlu.linalg", function()
+   local linalg, refs = numlu.linalg, numlu.__testrefs
+   local INT, CPLX = {dtype = "int64"}, {dtype = "complex128"}
+   after_each(function()
+      failAlloc(0)
+      collectgarbage("restart")
+      collectgarbage()
+   end)
+
+   local copy = "a copy of an argument"
+   local function new(shape, dtype)
+      return ("an array of shape %s of %s"):format(shape, dtype)
+   end
+
+   -- The name, what the call allocates in this order, the arguments: an
+   -- array that lies well and has the dtype is not copied
+   local function calls()
+      local A, E, C = numlu.eye(3), numlu.eye(3, INT), numlu.eye(3, CPLX)
+      local x, i, c = numlu.seq(1, 3), numlu.ones(3, INT),
+         numlu.ones(3, CPLX)
+      local f33, z33 = new("3x3", "float64"), new("3x3", "complex128")
+      local f3, z3 = new("3", "float64"), new("3", "complex128")
+      return {{"matmul", {f33}, A, A}, {"matmul", {f33, copy}, A, E},
+              {"matmul", {f33, copy, copy}, E, A:transpose()},
+              {"matmul", {z33, copy}, A, C},
+              {"matmul", {f3}, A, x:flip()},
+              {"matmul", {z3, copy, copy}, i, C:transpose()},
+              {"dot", {}, x, x:flip()}, {"dot", {copy, copy}, i, i},
+              {"vdot", {copy}, c, x},
+              {"outer", {f33}, x, A(2, ":")}, {"outer", {z33, copy}, c, i},
+              {"cross", {f3}, x, x}, {"cross", {z3, copy}, x, c},
+              {"trace", {}, A:transpose()}, {"trace", {}, C},
+              {"trace", {copy}, E}}
+   end
+
+   it("gives its references and its copies back", function()
+      collectgarbage()
+      collectgarbage("stop")
+      for _, c in ipairs(calls()) do
+         local before, held = numlu.memstats(), {}
+         for k = 3, #c do
+            held[k] = refs(c[k])
+         end
+         local r = linalg[c[1]](table.unpack(c, 3))
+         if numlu.isarray(r) then
+            assert.equals(1, refs(r))
+            r:free()
+         end
+         assert.equals(before.live_bytes, numlu.memstats().live_bytes)
+         assert.equals(before.live_buffers, numlu.memstats().live_buffers)
+         for k = 3, #c do
+            assert.equals(held[k], refs(c[k]))
+         end
+      end
+   end)
+
+   it("says so if there is no memory", function()
+      for _, c in ipairs(calls()) do
+         local f = linalg[c[1]]
+         for n = 1, #c[2] + 1 do
+            setmetatable({}, {__gc = function() failAlloc(1) end})
+            failAlloc(n)
+            local ok, msg = pcall(f, table.unpack(c, 3))
+            collectgarbage()                    -- runs what has not run yet
+            failAlloc(0)
+            assert.equals(n > #c[2], ok, msg)   -- no allocation more
+            if not ok then
+               assert.equals(("numlu.linalg.%s: not enough memory for %s")
+                                :format(c[1], c[2][n]), msg)
+            end
+         end
+         -- one failed attempt alone is made up for by a collection
+         for n = 1, #c[2] + 1 do
+            failAlloc(n)
+            f(table.unpack(c, 3))
+            failAlloc(0)
+         end
+      end
+      collectgarbage()
+      local before = numlu.memstats().live_bytes
+      collectgarbage()
+      assert.equals(before, numlu.memstats().live_bytes)
+   end)
+
+   it("refuses an argument that a finalizer releases", function()
+      local A = numlu.eye(3)
+      setmetatable({}, {__gc = function() A:free() end})
+      failAlloc(1)                              -- for the new array
+      usage("numlu.linalg.matmul: argument #1 is an array that has been "
+               .. "released (A:free(), <close> or its finalizer)",
+            linalg.matmul, A, numlu.eye(3))
    end)
 end)

@@ -164,6 +164,35 @@ describe("the elements of a foreign array", function()
                                             offset = 1}))
    end)
 
+   it("are copied by numlu.linalg if several share memory", function()
+      local linalg = numlu.linalg
+      local function same(name, a, b)           -- as with own memory
+         local want, r = linalg[name](a:copy(), b:copy()), linalg[name](a, b)
+         if numlu.isarray(want) then
+            want, r = want:totable(), r:totable()
+         end
+         assert.same(want, r)
+      end
+      local x = own.make{shape = {3}, strides = {0}, offset = 1,
+                         flags = READONLY}
+      local A = own.make{shape = {3, 3}, strides = {8, 8}, flags = READONLY}
+      local y = numlu.seq(1, 3)
+      for _, name in ipairs{"dot", "vdot", "outer", "cross"} do
+         same(name, x, y)
+         same(name, y, x)
+      end
+      same("matmul", x, A)
+      same("matmul", A, y)
+      same("matmul", A, A)
+      assert.equals(linalg.trace(A:copy()), linalg.trace(A))
+      -- trace converts only the diagonal: a copy of 2^58 elements would fail
+      local opts = {dtype = 7, shape = {1}, strides = {8}}      -- int64
+      local one = own.make(opts)[1]
+      opts.shape, opts.strides = {1 << 10, 1 << 48}, {0, 0}
+      opts.flags = READONLY
+      assert.equals(1024.0 * one, linalg.trace(own.make(opts)))
+   end)
+
    it("have every dtype, bool from any byte", function()
       for code, d in ipairs(dtypes) do
          local A = own.make{dtype = code - 1, shape = {2, 3},

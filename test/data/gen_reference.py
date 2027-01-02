@@ -809,9 +809,63 @@ def select_files(out):
             save(os.path.join(d, name + part + ".npy"), r)
 
 
+# ----------------------------------------------------------------------
+# linalg/: the products (task linalg-products, linalg_spec.lua)
+
+def linalg_files(out):
+    """Random values of magnitudes 2^-6 ... 2^6, per kind (float, complex)
+    the matrices a (23 x 17) and b (17 x 19) and the vectors x (23),
+    y (17), u and v (3), with the results: a_b, a_y and x_a of matmul, x_y
+    of outer, u_v of cross, and the values.npy of dot(y, b[:, 0]),
+    vdot(y, b[:, 0]) and trace(a). matmul, dot and vdot are computed in
+    long double and then rounded, without BLAS, and the complex products of
+    outer and cross are written out, because NumPy computes them with FMA
+    where the processor has it: the files do not depend on the
+    processor."""
+    d = os.path.join(out, "linalg")
+    rng = np.random.Generator(np.random.PCG64(296))
+
+    def real(*shape):
+        x = (0.5 + rng.random(shape)) * 2.0**rng.integers(-6, 7, shape)
+        return np.where(rng.random(shape) < 0.5, -x, x)
+
+    for name, dtype, wide in (("float", np.float64, np.longdouble),
+                              ("complex", np.complex128, np.clongdouble)):
+        def some(*shape):
+            x = real(*shape)
+            return x + 1j * real(*shape) if dtype == np.complex128 else x
+
+        def exact(fn, p, q):
+            return np.asarray(fn(p.astype(wide), q.astype(wide)),
+                              dtype=dtype)
+
+        def times(p, q):
+            if dtype != np.complex128:
+                return p * q
+            return (p.real * q.real - p.imag * q.imag
+                    + 1j * (p.real * q.imag + p.imag * q.real))
+
+        a, b = some(23, 17), some(17, 19)
+        x, y, u, v = some(23), some(17), some(3), some(3)
+        u_v = (times(np.roll(u, -1), np.roll(v, -2))
+               - times(np.roll(u, -2), np.roll(v, -1)))
+        assert np.allclose(np.outer(x, y), times(x[:, None], y), 1e-15)
+        assert np.allclose(np.cross(u, v), u_v, 1e-13)
+        values = [exact(np.dot, y, b[:, 0]), exact(np.vdot, y, b[:, 0]),
+                  np.trace(a)]
+        for part, r in (("a", a), ("b", b), ("x", x), ("y", y), ("u", u),
+                        ("v", v), ("a_b", exact(np.matmul, a, b)),
+                        ("a_y", exact(np.matmul, a, y)),
+                        ("x_a", exact(np.matmul, x, a)),
+                        ("x_y", times(x[:, None], y)), ("u_v", u_v),
+                        ("values", np.array(values))):
+            save(os.path.join(d, "%s_%s.npy" % (name, part)),
+                 np.asfortranarray(r))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
-          omit_files, sort_files, select_files]
+          omit_files, sort_files, select_files, linalg_files]
 
 
 # ----------------------------------------------------------------------

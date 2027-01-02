@@ -107,8 +107,9 @@ The complete rules for the dtype of a result and for NaN are in
 - **`bool + bool` gives int64** (NumPy: logical or). `diff` on a bool array
   gives int64 (NumPy: XOR, bool), and so do `minimum`, `maximum` and `clip`
   (NumPy: bool). `conj` on bool stays bool (NumPy: int8).
-- **`matmul` on int64 gives float64**: numlu's linear algebra computes in
-  float64 (NumPy keeps int64).
+- **`matmul` on int64 gives float64**, as do `dot`, `vdot`, `outer`, `cross`
+  and `trace`: numlu's linear algebra computes in float64 (NumPy keeps
+  int64).
 - **A complex power differs from repeated multiplication** in the last
   digits, also for whole-number exponents, and `(0 + 0i) ^ 0` is NaN, as is
   the power 0 of a base with an infinite or NaN part (NumPy: 1).
@@ -291,6 +292,12 @@ supported and ends with the error of <code>A[#A + 1]</code></td></tr>
   last two axes of any array.
 - **`matmul` of two 1-D arrays is an error** with a hint to `dot`. One 1-D
   operand is a row on the left and a column on the right.
+- **`dot`, `vdot`, `outer` and `cross` take only 1-D arrays**: `np.dot` of two
+  matrices is `matmul`. `np.vdot` and `np.outer` make a matrix 1-D first, row
+  by row, which is `A:transpose():ravel()`. `cross` needs length 3.
+- **There are no stacked matrices**: an array with three or more axes is an
+  error in `numlu.linalg`. Loop over the last axis with `A(":", ":", k)`.
+- **`trace` takes no offset**: `np.trace(a, 1)` is `A:diagonal(1):sum()`.
 - **There are no 0-D arrays**: a reduction over all elements returns a Lua
   value (`A:sum()` is a number, `M:any()` a Boolean).
 - **A reduction takes one axis**, not a tuple, and by position:
@@ -392,7 +399,12 @@ matrices</td>
 <td><code>numlu.lapack.geqrf(A)</code>,
 <code>numlu.lapack.orgqr(A, tau)</code>,
 <code>numlu.lapack.ungqr(A, tau)</code></td></tr>
-<tr><td><code>a @ b</code></td><td><code>A:matmul(B)</code></td></tr>
+<tr><td><code>a @ b</code></td><td><code>numlu.linalg.matmul(A, B)</code>;
+the method <code>A:matmul(B)</code> is still to come</td></tr>
+<tr><td><code>np.dot</code>, <code>np.vdot</code>, <code>np.outer</code>,
+<code>np.cross</code>, <code>np.trace</code></td>
+<td><code>numlu.linalg.dot</code>, <code>vdot</code>, <code>outer</code>,
+<code>cross</code>, <code>trace</code></td></tr>
 <tr><td><code>a.T</code></td><td><code>A:transpose()</code></td></tr>
 <tr><td><code>np.transpose(a, (2, 0, 1))</code></td>
 <td><code>A:permute(3, 1, 2)</code></td></tr>
