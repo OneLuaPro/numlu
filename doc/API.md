@@ -187,7 +187,7 @@ Options of all checking functions: `{check_finite = false}` (not for `eig`, #234
 
 ## 11. `numlu.blas` and `numlu.lapack` (phase 3)
 
-In place, generic names as in BLAS95/LAPACK95, no check for NaN/Inf except `lapack.geev` (#31, #59, #93, #113). LAPACK: `info` as the last return value. BLAS has no `info`: routines that overwrite an argument return nothing; `dot`/`dotu`/`dotc`, `nrm2` and `asum` return a Lua value, `iamax` a 1-based index (as in Fortran BLAS, not 0-based as in CBLAS; 0 for an empty vector; for a view with a negative stride the last of equal magnitudes, NumPy's `argmax` takes the first, #59, #225).
+In place, generic names as in BLAS95/LAPACK95, no check for NaN/Inf except `lapack.geev` (#31, #59, #93, #113). LAPACK: `info` as the last return value. BLAS has no `info`: routines that overwrite an argument return nothing; `dot`/`dotu`/`dotc`, `nrm2` and `asum` return a Lua value, `iamax` a 1-based index (as in Fortran BLAS, not 0-based as in CBLAS; 0 for an empty vector; for a view with a negative stride the last of equal magnitudes, NumPy's `argmax` takes the first, #59, #225). A vector with stride 0 is an error; if A has no elements, `gemv` computes `y := beta y` as `gemm` does, where BLAS leaves y unchanged (#291).
 
 | Module | Routines (calling form) |
 |---|---|

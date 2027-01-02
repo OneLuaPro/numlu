@@ -14,9 +14,11 @@
 # iterator, the status codes, the complex structs), which brings the
 # portability layer (the once function and the thread-exit hook). The
 # block functions that call VML come from the kernel generator
-# (numlu_gen_BACKEND, tables in bevml.h; gen-math, #270).
-add_library(numlu_backend STATIC bebase.c bebase.h bemkl.h bevml.c bevml.h
-  bevmlgen.h ${numlu_gen_BACKEND})
+# (numlu_gen_BACKEND, tables in bevml.h; gen-math, #270). beblas and
+# belapack carry BLAS and the helpers for LAPACK (be-mkl, #291).
+add_library(numlu_backend STATIC bebase.c bebase.h beblas.c beblas.h
+  belapack.c belapack.h bemkl.h bevml.c bevml.h bevmlgen.h
+  ${numlu_gen_BACKEND})
 add_library(numlu::backend ALIAS numlu_backend)
 add_dependencies(numlu_backend numlu_gen)
 target_link_libraries(numlu_backend PRIVATE numlu::layer_backend)

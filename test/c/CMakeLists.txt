@@ -286,6 +286,18 @@ set_tests_properties(test_backend_xerbla_default PROPERTIES
 numlu_c_test(test_backend_vml SOURCES test_backend_vml.c
   LIBS numlu::layer_backend numlu::backend Threads::Threads)
 
+# BLAS and the helpers for LAPACK (be-mkl): views as vectors and matrices
+# against the definition of increment and leading dimension, every BLAS
+# routine against its formula in random lengths and strides, what is
+# refused, the workspace, LAPACK routines with one to three workspaces
+numlu_c_test(test_backend_blas SOURCES test_backend_blas.c
+  LIBS numlu::layer_backend numlu::backend Threads::Threads)
+set_property(TEST test_backend_blas PROPERTY FAIL_REGULAR_EXPRESSION
+  "${NUMLU_MKL_XERBLA_RE}")
+set_property(TEST test_backend_blas APPEND PROPERTY ENVIRONMENT
+  "ASAN_OPTIONS=allocator_may_return_null=1"
+  "TSAN_OPTIONS=allocator_may_return_null=1")
+
 # The backend in a module built like numlu.so (G56): bemod.c on the
 # binding layer, which sees no MKL, the backend and the backend half
 # bemodbe.c as static libraries; one NL_EXPORT function, nothing of the
@@ -310,8 +322,8 @@ if(NOT WIN32)
     TIMEOUT 120)
 endif()
 
-# bebase.h and bevml.h stand alone without MKL's include path, as the
-# binding sees them
+# The headers of the backend, except bemkl.h, stand alone without MKL's
+# include path, as the binding sees them
 if(NUMLU_MSVC_SYNTAX)
   set(NUMLU_SYNTAX_BACKEND "/I${NUMLU_INC_BACKEND}")
 else()
