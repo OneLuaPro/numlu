@@ -8,7 +8,8 @@
 -- #28, #93, #94, #115, #141, #149, #164, #296): against their formulas on
 -- small integers, whose results are exact, for every layout of the
 -- arguments; against NumPy (test/data/linalg); NaN and infinity; every
--- message. References and failed allocations are in process/elem_spec.lua,
+-- message. solve, lstsq and the other functions on LAPACK are in
+-- solve_spec.lua; references and failed allocations in process/elem_spec.lua,
 -- received arrays in process/received_spec.lua, stride 0 in
 -- process/capi_foreign_spec.lua.
 
@@ -26,6 +27,8 @@ local COMPUTING = {"bool", "int64", "float64", "complex128"}
 local STORAGE = {"int8", "uint8", "int16", "uint16", "int32", "uint32",
                  "float32", "complex64"}
 local NAMES = {"cross", "dot", "matmul", "outer", "trace", "vdot"}
+-- the functions of solve_spec.lua
+local OTHERS = {"det", "inv", "lstsq", "matrix_power", "pinv", "solve"}
 
 -- f(...) must raise an error with the position of this file and exactly
 -- this text; the name in Lua's own "bad argument #1 to '...'" is that of
@@ -508,7 +511,10 @@ describe("the products", function()
          names[#names + 1] = name
       end
       table.sort(names)
-      assert.same(NAMES, names)
+      local all = table.move(OTHERS, 1, #OTHERS, #NAMES + 1,
+                             table.move(NAMES, 1, #NAMES, 1, {}))
+      table.sort(all)
+      assert.same(all, names)
       usage("numlu.matmul does not exist; did you mean numlu.linalg.matmul?",
             function() return numlu.matmul end)
    end)

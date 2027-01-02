@@ -150,6 +150,15 @@ The complete rules for the dtype of a result and for NaN are in
   default; `np.linalg.lstsq` takes max(m, n) times 2.2e-16.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
+- **`solve`, `inv`, `det`, `pinv` and `lstsq` look for NaN and infinity**
+  first and return `nil, "input A contains NaN at (2, 3)"`; NumPy computes
+  on and returns NaN or nonsense. `{check_finite = false}` switches the
+  check off, as in SciPy, and `{overwrite = true}` is its `overwrite_a`.
+- **`lstsq` returns a number as the sum of squares** if `b` is a vector, and
+  `nil` where NumPy returns an empty array (rank below n, or no more rows
+  than columns). The order is the same: `x, res, rank, s`.
+- **`solve` takes one matrix and one vector or matrix `b`**, nothing stacked,
+  and a matrix without elements is an error, also in `inv` and `det`.
 - **Sums are pairwise along every axis**, and the elements are taken in the
   order of their index, whatever the layout is. For 1-D and contiguous
   arrays `sum`, `prod` and `mean` have NumPy's bits. Along an axis that is

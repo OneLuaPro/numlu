@@ -187,11 +187,33 @@ local function checkBlas(numlu)
    end
 end
 
+-- A linear system solved by LAPACK, and a singular one (#298)
+local function checkSolve(numlu)
+   local A = numlu.array{{0, 2, 1}, {4, 0, 0}, {0, 2, 3}}
+   local x, msg = numlu.linalg.solve(A, numlu.array{7, 4, 13})
+   if not x then
+      fail("numlu.linalg.solve failed: %s", tostring(msg))
+   end
+   for k, want in ipairs{1, 2, 3} do            -- exact in every order
+      if x[k] ~= want then
+         fail("element %d of numlu.linalg.solve is %s, expected %s", k, x[k],
+              want)
+      end
+   end
+   local info
+   x, msg, info = numlu.linalg.solve(numlu.ones(2, 2), numlu.ones(2))
+   if x ~= nil or msg ~= "singular matrix: U(2,2) = 0" or info ~= 2 then
+      fail("numlu.linalg.solve with a singular matrix returns %s, %s, %s",
+           tostring(x), tostring(msg), tostring(info))
+   end
+end
+
 --- Checks that numlu and numlu/testing.lua are found in the install
 -- prefix, loads numlu with req (require, or lanes.require) and checks
 -- _VERSION, _BACKEND, numlu.complex, the function table of the C API, two
 -- small arrays, complex products and quotients, a subnormal number,
--- isnan, a sum and a matrix product of numlu.blas.
+-- isnan, a sum, a matrix product of numlu.blas and a linear system of
+-- numlu.linalg.
 -- @return numlu
 -- @return the lines of a report: where numlu, numlu.testing and
 -- lcomplex were found, _VERSION and _BACKEND
@@ -246,6 +268,7 @@ function smokecheck.load(req)
    checkNan(numlu)
    checkSum(numlu)
    checkBlas(numlu)
+   checkSolve(numlu)
 
    return numlu, {
       "numlu          " .. cmod,

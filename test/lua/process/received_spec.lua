@@ -269,6 +269,14 @@ describe("the charge of a received array", function()
                               "int64")})
       end)
 
+   it("is charged by the functions of numlu.linalg on LAPACK", function()
+      -- B has one axis, so it is the right-hand side; x has 1 element, s too
+      assert.same({2 * charge(1000) + 2 * charge(1),
+                   charge(1000) + 2 * charge(1)},
+                  {charged("nl.linalg.lstsq(nl.ones(1000, 1), B)",
+                           "nl.linalg.lstsq(nl.ones(1000, 1), B)")})
+   end)
+
    it("is charged as the operand and as {out} of an elementwise function",
       function()
          assert.same({charge(1000), 0},

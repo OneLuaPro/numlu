@@ -185,6 +185,17 @@ describe("the elements of a foreign array", function()
       same("matmul", A, y)
       same("matmul", A, A)
       assert.equals(linalg.trace(A:copy()), linalg.trace(A))
+      -- and by the functions on LAPACK, also with {overwrite = true}
+      local over, R = {overwrite = true}, numlu.array{{2, 1, 0}, {0, 1, 0},
+                                                      {1, 0, 1}}
+      same("solve", R, x)
+      same("lstsq", R, x)
+      same("lstsq", A, y)
+      assert.same(linalg.pinv(A:copy()):totable(),
+                  linalg.pinv(A, over):totable())
+      assert.equals(linalg.det(A:copy()), linalg.det(A, over))
+      assert.same(linalg.matrix_power(A:copy(), 3):totable(),
+                  linalg.matrix_power(A, 3):totable())
       -- trace converts only the diagonal: a copy of 2^58 elements would fail
       local opts = {dtype = 7, shape = {1}, strides = {8}}      -- int64
       local one = own.make(opts)[1]

@@ -863,9 +863,76 @@ def linalg_files(out):
                  np.asfortranarray(r))
 
 
+def solve_files(out):
+    """Linear systems (task linalg-solve, solve_spec.lua), per kind (float,
+    complex): square (12 x 12) and sides (12 x 3) with the solution square_x,
+    the inverse square_inv, the determinant square_det and the third power
+    square_cube; tall (20 x 6) and tall_sides (20 x 2) with the least-squares
+    solution tall_x, the sums of the squared deviations tall_res and the
+    pseudoinverse tall_pinv. Computed by elimination in long double and then
+    rounded, without LAPACK, whose last digits depend on the processor, and
+    compared with NumPy's results here."""
+    d = os.path.join(out, "linalg")
+    rng = np.random.Generator(np.random.PCG64(298))
+
+    def eliminate(a, b):
+        """The solution of a x = b and the determinant of a."""
+        a, b, n, det = a.copy(), b.copy(), len(a), 1
+        for k in range(n):
+            p = k + np.argmax(np.abs(a[k:, k]))
+            if p != k:
+                a[[k, p]], b[[k, p]], det = a[[p, k]], b[[p, k]], -det
+            det = det * a[k, k]
+            b[k], a[k] = b[k] / a[k, k], a[k] / a[k, k]
+            for i in range(n):
+                if i != k:
+                    b[i], a[i] = b[i] - a[i, k] * b[k], a[i] - a[i, k] * a[k]
+        return b, det
+
+    for name, dtype, wide in (("float", np.float64, np.longdouble),
+                              ("complex", np.complex128, np.clongdouble)):
+        def some(*shape):
+            x = rng.integers(-999, 1000, shape) / 128
+            if dtype == np.complex128:
+                x = x + 1j * rng.integers(-999, 1000, shape) / 128
+            return x.astype(wide)
+
+        a, b = some(12, 12), some(12, 3)
+        t, u = some(20, 6), some(20, 2)
+        x, det = eliminate(a, b)
+        inv = eliminate(a, np.eye(12, dtype=wide))[0]
+        th = t.conj().T
+        gram = np.matmul(th, t)
+        fit = eliminate(gram, np.matmul(th, u))[0]
+        off = np.matmul(t, fit) - u
+        parts = {
+            "square": a, "sides": b, "square_x": x, "square_inv": inv,
+            "square_det": np.array([det]),
+            "square_cube": np.matmul(np.matmul(a, a), a), "tall": t,
+            "tall_sides": u, "tall_x": fit,
+            "tall_res": np.sum(off.real**2 + off.imag**2, axis=0),
+            "tall_pinv": eliminate(gram, th)[0]}
+        parts = {k: v.astype(np.float64 if k == "tall_res" else dtype)
+                 for k, v in parts.items()}
+        a, t = parts["square"], parts["tall"]
+        theirs = np.linalg.lstsq(t, parts["tall_sides"], rcond=None)
+        for part, r in (
+                ("square_x", np.linalg.solve(a, parts["sides"])),
+                ("square_inv", np.linalg.inv(a)),
+                ("square_det", [np.linalg.det(a)]),
+                ("square_cube", np.linalg.matrix_power(a, 3)),
+                ("tall_x", theirs[0]), ("tall_res", theirs[1]),
+                ("tall_pinv", np.linalg.pinv(t))):
+            assert np.allclose(parts[part], r, 1e-10, 1e-12), part
+        for part, r in parts.items():
+            save(os.path.join(d, "%s_%s.npy" % (name, part)),
+                 np.asfortranarray(r))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
-          omit_files, sort_files, select_files, linalg_files]
+          omit_files, sort_files, select_files, linalg_files,
+          solve_files]
 
 
 # ----------------------------------------------------------------------

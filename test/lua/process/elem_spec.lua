@@ -14,7 +14,8 @@
 -- sel-index), references of numlu.blas (blas_spec.lua, task
 -- blas-routines), both of numlu.lapack (lapack_spec.lua, tasks
 -- lapack-solve, lapack-eig and lapack-svd-qr) and of numlu.linalg
--- (linalg_spec.lua, task linalg-products). Runs against the test copy of
+-- (linalg_spec.lua and solve_spec.lua, tasks linalg-products and
+-- linalg-solve). Runs against the test copy of
 -- the module, which counts references and makes allocations fail, in a
 -- process of its own. The expected dtypes are the rows of the API catalog,
 -- section 21, the expected values what Lua and lcomplex compute.
@@ -1207,7 +1208,7 @@ describe("numlu.linalg", function()
       collectgarbage()
    end)
 
-   local copy = "a copy of an argument"
+   local copy, work = "a copy of an argument", "the workspace"
    local function new(shape, dtype)
       return ("an array of shape %s of %s"):format(shape, dtype)
    end
@@ -1218,6 +1219,8 @@ describe("numlu.linalg", function()
       local A, E, C = numlu.eye(3), numlu.eye(3, INT), numlu.eye(3, CPLX)
       local x, i, c = numlu.seq(1, 3), numlu.ones(3, INT),
          numlu.ones(3, CPLX)
+      local O, N, OVER = numlu.zeros(3, 3), numlu.full({3, 3}, numlu.nan),
+         {overwrite = true}
       local f33, z33 = new("3x3", "float64"), new("3x3", "complex128")
       local f3, z3 = new("3", "float64"), new("3", "complex128")
       return {{"matmul", {f33}, A, A}, {"matmul", {f33, copy}, A, E},
@@ -1230,7 +1233,44 @@ describe("numlu.linalg", function()
               {"outer", {f33}, x, A(2, ":")}, {"outer", {z33, copy}, c, i},
               {"cross", {f3}, x, x}, {"cross", {z3, copy}, x, c},
               {"trace", {}, A:transpose()}, {"trace", {}, C},
-              {"trace", {copy}, E}}
+              {"trace", {copy}, E},
+              -- on LAPACK: the results, then the pivots, the copy of the
+              -- matrix, LAPACK's workspace
+              {"solve", {f3, work, work}, A, x},
+              {"solve", {f3, work, work}, E, i:flip()},
+              {"solve", {z33, work, work}, A, C},
+              {"solve", {f3, work}, A, x, OVER},
+              {"solve", {f3, work, work}, A:transpose(), x, OVER},
+              {"solve", {f3, work, work}, E, x, OVER},
+              {"lstsq", {f3, f3, work, work}, A, x},
+              {"lstsq", {f33, f3, work}, A, E, OVER},
+              {"lstsq", {new("2x3", "float64"), new("2", "float64"), f3,
+                         work, work, work}, A(":", {1, 2}), E},
+              {"lstsq", {z3, new("2", "float64"), work, work},
+               C({1, 2}, ":"), c({1, 2})},
+              {"lstsq", {new("1", "float64"), new("1", "float64"), work,
+                         work, work}, A(":", {1, 1}), x},
+              {"inv", {f33, work, work}, A}, {"inv", {z33, work, work}, C},
+              {"inv", {f33, work, work}, A, OVER},
+              {"pinv", {f33, work, work, work, work, work}, E},
+              {"pinv", {z33, work, work, work, work}, C, OVER},
+              {"det", {work, work}, A}, {"det", {work}, C, OVER},
+              {"matrix_power", {f33}, A, 0}, {"matrix_power", {f33}, E, 1},
+              {"matrix_power", {f33}, A, 2},
+              {"matrix_power", {f33, work}, A:transpose(), 2},
+              {"matrix_power", {z33, work}, C, 3},
+              {"matrix_power", {f33, work, work}, E, 5},
+              {"matrix_power", {f33, work, work}, E, -1},
+              {"matrix_power", {f33, work, work, work}, A, -2},
+              {"matrix_power", {z33, work, work, work, work}, C, -5},
+              -- with errors in the data, before the last workspace
+              {"solve", {f33, work, work}, O, A},
+              {"solve", {f3, work, work}, N, x},
+              {"lstsq", {f3, f3, work}, A, x * numlu.nan},
+              {"inv", {f33, work}, O}, {"inv", {f33, work}, N},
+              {"pinv", {f33, work, work, work, work}, N},
+              {"det", {work, work}, O}, {"det", {work, work}, N},
+              {"matrix_power", {f33, work, work}, O, -5}}
    end
 
    it("gives its references and its copies back", function()
@@ -1239,17 +1279,19 @@ describe("numlu.linalg", function()
       for _, c in ipairs(calls()) do
          local before, held = numlu.memstats(), {}
          for k = 3, #c do
-            held[k] = refs(c[k])
+            held[k] = numlu.isarray(c[k]) and refs(c[k]) or nil
          end
-         local r = linalg[c[1]](table.unpack(c, 3))
-         if numlu.isarray(r) then
-            assert.equals(1, refs(r))
-            r:free()
+         -- x, res and s of lstsq; what an error left is released at once
+         for _, r in pairs{linalg[c[1]](table.unpack(c, 3))} do
+            if numlu.isarray(r) then
+               assert.equals(1, refs(r))
+               r:free()
+            end
          end
          assert.equals(before.live_bytes, numlu.memstats().live_bytes)
          assert.equals(before.live_buffers, numlu.memstats().live_buffers)
          for k = 3, #c do
-            assert.equals(held[k], refs(c[k]))
+            assert.equals(held[k], held[k] and refs(c[k]))
          end
       end
    end)
