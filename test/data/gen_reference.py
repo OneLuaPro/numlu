@@ -34,6 +34,7 @@ import warnings
 
 import numpy as np
 import scipy
+import scipy.linalg
 import scipy.special
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -929,10 +930,55 @@ def solve_files(out):
                  np.asfortranarray(r))
 
 
+def factor_files(out):
+    """Decompositions (task linalg-factor, factor_spec.lua) of the matrices
+    tall of solve_files, per kind: tall_p, tall_l and tall_u with
+    tall = P L U; gram = tall^H tall, exact in float64, and gram_chol, its
+    lower Cholesky factor, whose conjugate transpose is the R of tall with a
+    positive diagonal. Computed in long double like solve_files and compared
+    with the results of SciPy and NumPy here."""
+    d = os.path.join(out, "linalg")
+    for name, dtype, wide in (("float", np.float64, np.longdouble),
+                              ("complex", np.complex128, np.clongdouble)):
+        t = np.load(os.path.join(d, name + "_tall.npy"))
+        m, n = t.shape
+        a, p = t.astype(wide), np.arange(m)
+        for k in range(n):
+            # LAPACK takes the largest |re| + |im|
+            size = np.abs(a[k:, k].real) + np.abs(a[k:, k].imag)
+            i = k + np.argmax(size)
+            assert np.sum(size == size[i - k]) == 1
+            a[[k, i]], p[[k, i]] = a[[i, k]], p[[i, k]]
+            a[k + 1:, k] = a[k + 1:, k] / a[k, k]
+            a[k + 1:, k + 1:] -= np.multiply.outer(a[k + 1:, k], a[k, k + 1:])
+        lower = np.tril(a, -1) + np.eye(m, n, dtype=wide)
+        upper = np.triu(a[:n])
+        g = np.matmul(t.conj().T.astype(wide), t.astype(wide))
+        chol = np.zeros((n, n), wide)
+        for j in range(n):
+            rest = g[j:, j] - np.matmul(chol[j:, :j], chol[j, :j].conj())
+            chol[j:, j] = rest / np.sqrt(rest[0].real)
+        parts = {"tall_p": np.eye(m)[:, p],
+                 "tall_l": lower.astype(dtype), "tall_u": upper.astype(dtype),
+                 "gram": g.astype(dtype), "gram_chol": chol.astype(dtype)}
+        assert np.array_equal(parts["gram"].astype(wide), g)
+        for part, r in zip(("tall_p", "tall_l", "tall_u"),
+                           scipy.linalg.lu(t)):
+            assert np.allclose(parts[part], r, 1e-10, 1e-12), part
+        r = np.linalg.cholesky(parts["gram"])
+        assert np.allclose(parts["gram_chol"], r, 1e-10, 1e-12)
+        r = np.linalg.qr(t)[1]
+        r = r * (np.abs(np.diag(r)) / np.diag(r))[:, None]
+        assert np.allclose(parts["gram_chol"].conj().T, r, 1e-10, 1e-12)
+        for part, r in parts.items():
+            save(os.path.join(d, "%s_%s.npy" % (name, part)),
+                 np.asfortranarray(r))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
           omit_files, sort_files, select_files, linalg_files,
-          solve_files]
+          solve_files, factor_files]
 
 
 # ----------------------------------------------------------------------

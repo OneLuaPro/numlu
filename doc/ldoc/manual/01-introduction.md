@@ -21,10 +21,10 @@ which can leave out NaN or masked elements, the cumulative functions
 between lanes, the routines of BLAS (`numlu.blas`), the LAPACK routines for
 linear systems, least squares, eigenvalues, singular values and QR
 (`numlu.lapack`), the products of `numlu.linalg` (`matmul`, `dot`, `vdot`,
-`outer`, `cross`, `trace`, `matrix_power`) and its solvers (`solve`, `lstsq`,
-`inv`, `pinv`, `det`), and the C API. Still to come: the factorizations of
-`numlu.linalg` (`eig`, `svd`, `qr` and more), random numbers, statistics,
-file formats and FFT.
+`outer`, `cross`, `trace`, `matrix_power`), its solvers (`solve`, `lstsq`,
+`inv`, `pinv`, `det`) and factorizations (`lu`, `qr`, `cholesky`), and the C
+API. Still to come: `eig`, `svd` and `norm` of `numlu.linalg`, random
+numbers, statistics, file formats and FFT.
 The manual describes numlu as it is designed, so some examples use functions
 that do not exist yet; the reference (the modules in the index) lists only
 what exists today. The file

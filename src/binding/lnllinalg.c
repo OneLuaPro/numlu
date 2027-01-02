@@ -8,9 +8,10 @@
 /*
 ** lnllinalg.c - the submodule numlu.linalg: the products matmul, dot, vdot,
 ** outer, cross and trace (task linalg-products), solve, lstsq, inv, pinv,
-** det and matrix_power (task linalg-solve; design sections 4, 5, 10 and 13,
-** #22, #28, #29, #58, #68, #93, #94, #104, #110, #115, #123, #141, #149,
-** #164, #223, #234, #291, #296, #297, #298; G59, G121, G126, G127, G128).
+** det and matrix_power (task linalg-solve), lu, qr and cholesky (task
+** linalg-factor; design sections 4, 5, 10 and 13, #22, #28, #29, #30, #58,
+** #68, #93, #94, #104, #110, #115, #123, #141, #149, #157, #164, #223,
+** #234, #291, #296, #297, #298, #299; G59, G121, G126, G127, G128, G129).
 ** The other functions come with their tasks (PLAN.md, phase 3).
 **
 ** Every function runs in this order: the checks, the new arrays, then the
@@ -26,8 +27,8 @@ numlu.linalg: convenient linear algebra.
 
 Loaded with `require "numlu"` (field `numlu.linalg`) or
 `require "numlu.linalg"`; both give the same table. Working today are the
-products, `solve`, `lstsq`, `inv`, `pinv`, `det` and `matrix_power`; the
-factorizations, `eig`, `svd`, `norm` and the others are still to come.
+products, `solve`, `lstsq`, `inv`, `pinv`, `det`, `matrix_power`, `lu`, `qr`
+and `cholesky`; `eig`, `svd`, `norm` and the others are still to come.
 
 The functions return new arrays and leave their arguments as they are. They
 take arrays of every memory layout, views too. An array whose elements BLAS
@@ -51,8 +52,8 @@ matrix. Wrap the call in `assert` to stop there:
 
 **NaN and infinity** go through the products as IEEE 754 says: a NaN in `A`
 is in every element of the result that `A` contributes to, also where it
-meets a 0. `solve`, `lstsq`, `inv`, `pinv` and `det` look for them before
-they compute and return `nil` and a message such as
+meets a 0. `solve`, `lstsq`, `inv`, `pinv`, `det`, `lu`, `qr` and `cholesky`
+look for them before they compute and return `nil` and a message such as
 `input contains NaN at (2, 3)`, the first place in column order;
 `{check_finite = false}` leaves that out and gives what LAPACK makes of
 them: NaN, an error or, for an infinity, even numbers that look right.
@@ -65,6 +66,7 @@ them: NaN, an error or, for an infinity, even numbers that look right.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "bebase.h"
 #include "beblas.h"
@@ -571,9 +573,10 @@ static int l_trace(lua_State *L) {
 }
 
 /* ---- Functions on LAPACK ------------------------------------------------
-** solve, lstsq, inv, pinv, det and matrix_power: they have options, check
-** their arguments for NaN and infinity (not matrix_power with n >= 0) and
-** return nil, a message and info where the data give no result. Each one
+** solve, lstsq, inv, pinv, det, matrix_power, lu, qr and cholesky: they
+** have options, check their arguments for NaN and infinity (not
+** matrix_power with n >= 0) and return nil, a message and info where the
+** data give no result. Each one
 ** creates its results, holds the arguments and then works on matrices of
 ** its own, which LAPACK may overwrite; nothing up to lnl_callDrop raises an
 ** error (G31). failed() says afterwards what went wrong. */
@@ -583,6 +586,8 @@ typedef struct Options {
   int unchecked;                /* {check_finite = false} */
   int overwrite;                /* {overwrite = true}: A may be used as the
                                    matrix that LAPACK overwrites */
+  int full;                     /* {full = true} of qr */
+  int upper;                    /* {upper = true} of cholesky */
   double rcond;                 /* -1 if it is not given */
 } Options;
 
@@ -601,6 +606,36 @@ static const lnl_Option checkOption[] = {
   {"check_finite", LNL_OPT_BOOLEAN, NULL},
   {NULL, 0, NULL}
 };
+static const lnl_Option fullOptions[] = {
+  {"check_finite", LNL_OPT_BOOLEAN, NULL},
+  {"full", LNL_OPT_BOOLEAN, NULL},
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {NULL, 0, NULL}
+};
+static const lnl_Option upperOptions[] = {
+  {"check_finite", LNL_OPT_BOOLEAN, NULL},
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {"upper", LNL_OPT_BOOLEAN, NULL},
+  {NULL, 0, NULL}
+};
+#define MOST_OPTIONS 3          /* in one of the lists */
+
+/* The value of the option name among those read with list, or NULL if it is
+   not given or not in the list */
+static const lnl_OptValue *given(const lnl_Option *list,
+                                 const lnl_OptValue *v, const char *name) {
+  for (; list->name != NULL; list++, v++)
+    if (strcmp(list->name, name) == 0)
+      return v->type != 0 ? v : NULL;
+  return NULL;
+}
+
+/* The same for an option that is true or false, otherwise if not given */
+static int flag(const lnl_Option *list, const lnl_OptValue *v,
+                const char *name, int otherwise) {
+  const lnl_OptValue *o = given(list, v, name);
+  return o != NULL ? o->b : otherwise;
+}
 
 /* Reads the options table at argument arg. rcond is the part of the largest
    singular value up to which one counts as 0: LAPACK takes another number
@@ -608,14 +643,18 @@ static const lnl_Option checkOption[] = {
    machine precision (#295). */
 static void readOptions(lua_State *L, int arg, const char *fname,
                         const lnl_Option *list, Options *o) {
-  lnl_OptValue v[3] = {{0}, {0}, {0}};
+  lnl_OptValue v[MOST_OPTIONS] = {{0}, {0}, {0}};
+  const lnl_OptValue *rcond;
   lnl_checkOptions(L, arg, fname, list, v);
-  o->unchecked = v[0].type != 0 && !v[0].b;
-  o->overwrite = v[1].type != 0 && v[1].b;
-  o->rcond = v[2].type != 0 ? v[2].n : -1.0;
-  if (v[2].type != 0 && !(v[2].n >= 0.0 && v[2].n < 1.0))
+  o->unchecked = !flag(list, v, "check_finite", 1);
+  o->overwrite = flag(list, v, "overwrite", 0);
+  o->full = flag(list, v, "full", 0);
+  o->upper = flag(list, v, "upper", 0);
+  rcond = given(list, v, "rcond");
+  o->rcond = rcond != NULL ? rcond->n : -1.0;
+  if (rcond != NULL && !(rcond->n >= 0.0 && rcond->n < 1.0))
     lnl_error(L, fname, "option 'rcond' must be at least 0 and less than 1, "
-              "got %s", lnl_pushNumber(L, v[2].n));
+              "got %s", lnl_pushNumber(L, rcond->n));
 }
 
 /* The factor of the largest singular value for an m x n matrix: the
@@ -710,6 +749,8 @@ static int failed(lnl_Call *call, const Outcome *e, int top,
 
 #define SINGULAR "singular matrix: U(%I,%I) = 0"
 #define NOSVD "the singular values did not converge (info = %I)"
+#define INDEFINITE "not positive definite: the leading minor of order %I " \
+  "is not positive"
 
 /* to := from, with the check for NaN and infinity. Returns NL_OK or
    NL_ENOTFINITE. */
@@ -1388,18 +1429,358 @@ static int l_matrix_power(lua_State *L) {
   return k > 0 ? k : 1;
 }
 
+/* ---- lu, qr, cholesky --------------------------------------------------- */
+
+/* LAPACK leaves two factors in one matrix. That matrix is always one of the
+   results, so that the only copy of the argument is the one that the
+   function returns. The matrices here are new, in column order. */
+
+/* The element (i, j), from 0 */
+static char *element(const nl_Array *a, int64_t i, int64_t j) {
+  const int64_t *s = nl_arrayStrides(a);
+  return nl_arrayData(a) + i * s[0] + j * s[1];
+}
+
+/* The rows from ... to - 1 of column j of the matrix r become 0 */
+static void clear(const nl_Array *r, int64_t from, int64_t to, int64_t j) {
+  if (from < to)
+    memset(element(r, from, j), 0,
+           (size_t)(to - from) * nl_dtype(r->dtype)->size);
+}
+
+/* The same rows of a, copied to their place in r */
+static void copyRows(const nl_Array *r, const nl_Array *a, int64_t from,
+                     int64_t to, int64_t j) {
+  if (from < to)
+    memcpy(element(r, from, j), element(a, from, j),
+           (size_t)(to - from) * nl_dtype(r->dtype)->size);
+}
+
+/* Takes the matrix a of getrf or geqrf apart, which is one of the two
+   results: copies the elements on and above its diagonal to upper, or those
+   below it to lower, which may have fewer columns than a. */
+static void split(const nl_Array *a, const nl_Array *lower,
+                  const nl_Array *upper) {
+  const int64_t m = nl_arrayShape(a)[0], n = nl_arrayShape(a)[1];
+  const int64_t rows = nl_arrayShape(upper)[0];
+  const int64_t columns = nl_arrayShape(lower)[1];
+  int64_t j;
+  if (nl_arrayData(a) == nl_arrayData(upper))
+    for (j = 0; j < columns; j++)
+      copyRows(lower, a, j + 1, m, j);
+  else
+    for (j = 0; j < n; j++)
+      copyRows(upper, a, 0, j < rows ? j + 1 : rows, j);
+}
+
+/* The elements of r below its diagonal become 0 */
+static void clearBelow(const nl_Array *r) {
+  const int64_t m = nl_arrayShape(r)[0], n = nl_arrayShape(r)[1];
+  int64_t j;
+  for (j = 0; j < n; j++)
+    clear(r, j + 1, m, j);
+}
+
+/* Those above the diagonal of r, which has no more columns than rows */
+static void clearAbove(const nl_Array *r) {
+  const int64_t n = nl_arrayShape(r)[1];
+  int64_t j;
+  for (j = 1; j < n; j++)
+    clear(r, 0, j, j);
+}
+
+/* The diagonal of r, as before, becomes 1 */
+static void unitDiagonal(const nl_Array *r) {
+  const nl_Complex e = {1.0, 0.0};              /* or the double 1.0 */
+  const int64_t n = nl_arrayShape(r)[1];
+  int64_t j;
+  for (j = 0; j < n; j++)
+    memcpy(element(r, j, j), &e, nl_dtype(r->dtype)->size);
+}
+
+/* p := the permutation matrix P of A = P L U; p is float64, m x m and 0.
+   getrf exchanged the rows k and ipiv(k) for k = 1, 2, ... in this order;
+   row is space for m numbers. */
+static void permutation(const nl_Array *p, const nl_Array *ipiv,
+                        const nl_Array *row) {
+  const int64_t m = nl_arrayShape(p)[0], n = nl_arrayShape(ipiv)[0];
+  const int64_t *with = (const int64_t *)(const void *)nl_arrayData(ipiv);
+  int64_t *from = (int64_t *)(void *)nl_arrayData(row);
+  int64_t k;
+  for (k = 0; k < m; k++)
+    from[k] = k;
+  for (k = 0; k < n; k++) {
+    const int64_t i = with[k] - 1, old = from[k];
+    if (i > k && i < m) {       /* never beyond m, but it is an address */
+      from[k] = from[i];
+      from[i] = old;
+    }
+  }
+  /* row k of L U is the row from[k] of A */
+  for (k = 0; k < m; k++)
+    *(double *)(void *)element(p, from[k], k) = 1.0;
+}
+
+/***
+LU decomposition with row exchanges: `A = P L U`.
+For an m × n matrix and k = min(m, n), `P` is an m × m permutation matrix,
+`L` an m × k matrix with ones on the diagonal and zeros above it, and `U` a
+k × n matrix with zeros below the diagonal. No element of `L` is larger than
+1 in magnitude (for complex128: than √2).
+
+A singular matrix has a decomposition too, so there is no error: an element
+on the diagonal of `U` is 0 then or, because of rounding, a small number.
+
+To solve systems with the factors, use `numlu.lapack.getrf` and `getrs`,
+which keep both in one matrix and the row exchanges in a short array. That is
+also the way for a matrix with very many rows, because `P` has m² elements.
+LAPACK: `dgetrf`, `zgetrf` · NumPy: `scipy.linalg.lu(a)` · MATLAB:
+`[L, U, P] = lu(A)`, whose `P` is the transposed one (`P*A = L*U`)
+@function lu
+@param A a matrix (`numlu.array`)
+@tparam[opt] table opts `check_finite` and `overwrite` as in `solve`; the
+factors are computed in the new arrays, so `overwrite` saves nothing here
+@return `P`, a new float64 array; or `nil`
+@return `L`, a new array, float64 or complex128. If `P` is `nil`, a message:
+where `A` has a NaN or an infinity
+@return `U`, a new array of the same dtype
+@raise an `error()` for an array that is no matrix, one without elements, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+local P, L, U = assert(linalg.lu(numlu.array{{1, 3}, {2, 4}}))
+print(P)
+--> numlu.array<float64>(2, 2)
+-->   0.0  1.0
+-->   1.0  0.0
+print(L)
+--> numlu.array<float64>(2, 2)
+-->   1.0  0.0
+-->   0.5  1.0
+print(U)
+--> numlu.array<float64>(2, 2)
+-->   2.0  4.0
+-->   0.0  1.0
+*/
+static int l_lu(lua_State *L) {
+  static const char fname[] = "numlu.linalg.lu";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *p, *lower, *upper;
+  nl_ArrayStore held, ipiv, row;
+  nl_Array *const ops[1] = {&held.a};
+  int64_t m, n, k, shape[2];
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, bothOptions, &o);
+  checkMatrix(L, fname, a, NULL);
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  m = nl_arrayShape(a)[0];
+  n = nl_arrayShape(a)[1];
+  k = m < n ? m : n;
+  top = lua_gettop(L);
+  shape[0] = shape[1] = m;
+  p = lnl_newArray(&call, NL_FLOAT64, 2, shape, 1);
+  shape[1] = k;
+  lower = lnl_newArray(&call, dtype, 2, shape, 0);
+  shape[0] = k;
+  shape[1] = n;
+  upper = lnl_newArray(&call, dtype, 2, shape, 0);
+  ipiv.a.buffer = row.a.buffer = NULL;
+  lnl_callHold(&call, 1, &arg, ops);
+  e.rc = nl_arrayNew(&ipiv.a, NL_INT64, 1, &k, 0, &call.lowMemory);
+  if (e.rc == NL_OK)
+    e.rc = nl_arrayNew(&row.a, NL_INT64, 1, &m, 0, &call.lowMemory);
+  a = m < n ? upper : lower;                    /* the one as large as A */
+  if (e.rc == NL_OK)
+    e.rc = load(&call, &o, a, ops[0], &e.bad);
+  if (e.rc == NL_OK)
+    e.rc = be_getrf(a, &ipiv.a, &e.info);
+  if (e.rc == NL_OK && e.info >= 0) {
+    e.info = 0;                 /* a 0 on the diagonal of U is no error */
+    split(a, lower, upper);
+    clearAbove(lower);
+    unitDiagonal(lower);
+    clearBelow(upper);
+    permutation(p, &ipiv.a, &row.a);
+  }
+  drop(&ipiv.a);
+  drop(&row.a);
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype, "getrf", SINGULAR);
+  return count > 0 ? count : 3;
+}
+
+/***
+QR decomposition: `A = Q R` with orthonormal columns in `Q` and zeros below
+the diagonal of `R`.
+For an m × n matrix and k = min(m, n), `Q` is m × k and `R` is k × n. With
+`{full = true}` `Q` is m × m and `R` m × n; the further columns of `Q`
+complete the basis and the further rows of `R` are 0. For m <= n both are the
+same.
+
+The columns of `Q` are an orthonormal basis of what the columns of `A` span,
+if these are independent. The signs are those of LAPACK, as in NumPy: an
+element on the diagonal of `R` can be negative.
+LAPACK: `dgeqrf` with `dorgqr`, `zgeqrf` with `zungqr` · NumPy:
+`np.linalg.qr(a)`, `np.linalg.qr(a, mode="complete")` for the full form ·
+MATLAB: `[Q, R] = qr(A, "econ")`, without `"econ"` the full form
+@function qr
+@param A a matrix (`numlu.array`)
+@tparam[opt] table opts `full = true` gives the square `Q`; `check_finite`
+and `overwrite` as in `solve`; the factors are computed in the new arrays, so
+`overwrite` saves nothing here
+@return `Q`, a new array, float64 or complex128; or `nil`
+@return `R`, a new array of the same dtype. If `Q` is `nil`, a message: where
+`A` has a NaN or an infinity
+@raise an `error()` for an array that is no matrix, one without elements, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+local A = numlu.array{{3, 1}, {4, 2}, {0, 2}}
+local Q, R = assert(linalg.qr(A))
+print(Q.shape[1], Q.shape[2], R.shape[1], R.shape[2])    --> 3  2  2  2
+print(numlu.allclose(linalg.matmul(Q, R), A))            --> true
+print(linalg.qr(A, {full = true}).shape[2])              --> 3
+*/
+static int l_qr(lua_State *L) {
+  static const char fname[] = "numlu.linalg.qr";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *q, *r;
+  nl_ArrayStore held, tau, columns;
+  nl_Array *const ops[1] = {&held.a};
+  int64_t m, n, k, shape[2];
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, fullOptions, &o);
+  checkMatrix(L, fname, a, NULL);
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  m = nl_arrayShape(a)[0];
+  n = nl_arrayShape(a)[1];
+  k = m < n ? m : n;
+  top = lua_gettop(L);
+  shape[0] = m;
+  shape[1] = o.full ? m : k;
+  q = lnl_newArray(&call, dtype, 2, shape, 0);
+  shape[0] = shape[1];
+  shape[1] = n;
+  r = lnl_newArray(&call, dtype, 2, shape, 0);
+  tau.a.buffer = columns.a.buffer = NULL;
+  lnl_callHold(&call, 1, &arg, ops);
+  e.rc = nl_arrayNew(&tau.a, dtype, 1, &k, 0, &call.lowMemory);
+  a = r;                                        /* as large as A */
+  if (e.rc == NL_OK && m >= n) {
+    e.rc = part(&columns.a, q, 2, 0, m, 0, n);  /* so are these of Q */
+    a = &columns.a;
+  }
+  if (e.rc == NL_OK)
+    e.rc = load(&call, &o, a, ops[0], &e.bad);
+  if (e.rc == NL_OK)
+    e.rc = be_geqrf(a, &tau.a, &call.lowMemory, &e.info);
+  if (e.rc == NL_OK && e.info == 0) {
+    split(a, q, r);
+    clearBelow(r);
+    e.rc = be_orgqr(q, &tau.a, &call.lowMemory, &e.info);
+  }
+  drop(&tau.a);
+  drop(&columns.a);
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype, "geqrf", "");
+  return count > 0 ? count : 2;
+}
+
+/***
+Cholesky decomposition of a symmetric or Hermitian matrix that is positive
+definite: `A = L Lᴴ` with a lower triangular matrix `L`, whose diagonal is
+positive.
+With `{upper = true}` the result is the upper triangular `U` of `A = Uᴴ U`.
+
+Only one triangle of `A` is read, the lower one or, with `{upper = true}`,
+the upper one; the other is taken as its mirror image, without a check. The
+same holds for an imaginary part on the diagonal, which counts as 0. NaN and
+infinity are looked for in the whole matrix.
+
+If the matrix is not positive definite, the function returns `nil`, a message
+and the order of the first leading block whose determinant is not positive.
+This is also the usual test for "positive definite". A covariance matrix of
+columns that depend on each other is on the border, and rounding decides.
+
+To solve systems with the factor, use `numlu.lapack.potrf` and `potrs`; their
+default is the upper triangle.
+LAPACK: `dpotrf`, `zpotrf` · NumPy: `np.linalg.cholesky(a)` (raises
+`LinAlgError`; the keyword `upper` exists too) · MATLAB: `chol(A)` gives the
+upper factor, `chol(A, "lower")` the lower one
+@function cholesky
+@param A a square matrix (`numlu.array`)
+@tparam[opt] table opts `upper = true` reads and returns the upper triangle;
+`check_finite` and `overwrite` as in `solve`; the factor is computed in the
+new array, so `overwrite` saves nothing here
+@return the factor, a new array, float64 or complex128; or `nil`
+@treturn string with `nil`: what is wrong with the data
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array that is no square matrix, one without
+elements, a storage type and wrong options
+@usage local linalg = numlu.linalg
+print(assert(linalg.cholesky(numlu.array{{4, 2}, {2, 10}})))
+--> numlu.array<float64>(2, 2)
+-->   2.0  0.0
+-->   1.0  3.0
+print(linalg.cholesky(numlu.array{{1, 2}, {2, 1}}))
+--> nil  not positive definite: the leading minor of order 2 is not positive  2
+*/
+static int l_cholesky(lua_State *L) {
+  static const char fname[] = "numlu.linalg.cholesky";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *r;
+  nl_ArrayStore held;
+  nl_Array *const ops[1] = {&held.a};
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, upperOptions, &o);
+  checkMatrix(L, fname, a, "");
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  top = lua_gettop(L);
+  r = lnl_newArray(&call, dtype, 2, nl_arrayShape(a), 0);
+  lnl_callHold(&call, 1, &arg, ops);
+  e.rc = load(&call, &o, r, ops[0], &e.bad);
+  if (e.rc == NL_OK)
+    e.rc = be_potrf(o.upper ? BE_UPPER : BE_LOWER, r, &e.info);
+  if (e.rc == NL_OK && e.info == 0) {
+    if (o.upper)
+      clearBelow(r);
+    else
+      clearAbove(r);
+  }
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype, "potrf", INDEFINITE);
+  return count > 0 ? count : 1;
+}
+
 /* ---- The submodule ------------------------------------------------------ */
 
 const luaL_Reg lnl_linalgFuncs[] = {
+  {"cholesky", l_cholesky},
   {"cross", l_cross},
   {"det", l_det},
   {"dot", l_dot},
   {"inv", l_inv},
   {"lstsq", l_lstsq},
+  {"lu", l_lu},
   {"matmul", l_matmul},
   {"matrix_power", l_matrix_power},
   {"outer", l_outer},
   {"pinv", l_pinv},
+  {"qr", l_qr},
   {"solve", l_solve},
   {"trace", l_trace},
   {"vdot", l_vdot},

@@ -14,8 +14,8 @@
 -- sel-index), references of numlu.blas (blas_spec.lua, task
 -- blas-routines), both of numlu.lapack (lapack_spec.lua, tasks
 -- lapack-solve, lapack-eig and lapack-svd-qr) and of numlu.linalg
--- (linalg_spec.lua and solve_spec.lua, tasks linalg-products and
--- linalg-solve). Runs against the test copy of
+-- (linalg_spec.lua, solve_spec.lua and factor_spec.lua, tasks
+-- linalg-products, linalg-solve and linalg-factor). Runs against the test copy of
 -- the module, which counts references and makes allocations fail, in a
 -- process of its own. The expected dtypes are the rows of the API catalog,
 -- section 21, the expected values what Lua and lcomplex compute.
@@ -1263,6 +1263,21 @@ describe("numlu.linalg", function()
               {"matrix_power", {f33, work, work}, E, -1},
               {"matrix_power", {f33, work, work, work}, A, -2},
               {"matrix_power", {z33, work, work, work, work}, C, -5},
+              -- the matrix is computed in one of the results: no copy; lu
+              -- needs the pivots and the order of the rows, qr tau and two
+              -- workspaces of LAPACK
+              {"lu", {f33, f33, f33, work, work}, E:transpose()},
+              {"lu", {f33, new("3x2", "complex128"),
+                      new("2x2", "complex128"), work, work},
+               C(":", {1, 2}), OVER},
+              {"lu", {new("2x2", "float64"), new("2x2", "float64"),
+                      new("2x3", "float64"), work, work}, A({1, 2}, ":")},
+              {"qr", {f33, f33, work, work, work}, A, OVER},
+              {"qr", {new("3x2", "float64"), new("2x2", "float64"), work,
+                      work, work}, E(":", {1, 2})},
+              {"qr", {z33, new("3x2", "complex128"), work, work, work},
+               C(":", {1, 2}), {full = true}},
+              {"cholesky", {f33}, E}, {"cholesky", {z33}, C, {upper = true}},
               -- with errors in the data, before the last workspace
               {"solve", {f33, work, work}, O, A},
               {"solve", {f3, work, work}, N, x},
@@ -1270,7 +1285,11 @@ describe("numlu.linalg", function()
               {"inv", {f33, work}, O}, {"inv", {f33, work}, N},
               {"pinv", {f33, work, work, work, work}, N},
               {"det", {work, work}, O}, {"det", {work, work}, N},
-              {"matrix_power", {f33, work, work}, O, -5}}
+              {"matrix_power", {f33, work, work}, O, -5},
+              {"lu", {f33, f33, f33, work, work}, O},
+              {"lu", {f33, f33, f33, work, work}, N},
+              {"qr", {f33, f33, work}, N}, {"cholesky", {f33}, O},
+              {"cholesky", {f33}, N}}
    end
 
    it("gives its references and its copies back", function()
