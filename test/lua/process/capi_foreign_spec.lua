@@ -196,7 +196,7 @@ describe("the elements of a foreign array", function()
       assert.equals(linalg.det(A:copy()), linalg.det(A, over))
       assert.same(linalg.matrix_power(A:copy(), 3):totable(),
                   linalg.matrix_power(A, 3):totable())
-      for _, name in ipairs{"lu", "qr"} do
+      for _, name in ipairs{"lu", "qr", "svd", "eig", "eigh"} do
          local want, got = {linalg[name](A:copy())}, {linalg[name](A, over)}
          assert.equals(#want, #got)
          for k = 1, #want do

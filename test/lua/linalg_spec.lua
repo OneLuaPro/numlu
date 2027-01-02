@@ -9,9 +9,9 @@
 -- small integers, whose results are exact, for every layout of the
 -- arguments; against NumPy (test/data/linalg); NaN and infinity; every
 -- message. solve, lstsq and the other functions on LAPACK are in
--- solve_spec.lua and factor_spec.lua; references and failed allocations in process/elem_spec.lua,
--- received arrays in process/received_spec.lua, stride 0 in
--- process/capi_foreign_spec.lua.
+-- solve_spec.lua, factor_spec.lua and eigen_spec.lua; references and failed
+-- allocations in process/elem_spec.lua, received arrays in
+-- process/received_spec.lua, stride 0 in process/capi_foreign_spec.lua.
 
 require "nlspec"
 local npy = require "npy"
@@ -27,9 +27,9 @@ local COMPUTING = {"bool", "int64", "float64", "complex128"}
 local STORAGE = {"int8", "uint8", "int16", "uint16", "int32", "uint32",
                  "float32", "complex64"}
 local NAMES = {"cross", "dot", "matmul", "outer", "trace", "vdot"}
--- the functions of solve_spec.lua and factor_spec.lua
-local OTHERS = {"cholesky", "det", "inv", "lstsq", "lu", "matrix_power",
-                "pinv", "qr", "solve"}
+-- the functions of solve_spec.lua, factor_spec.lua and eigen_spec.lua
+local OTHERS = {"cholesky", "det", "eig", "eigh", "inv", "lstsq", "lu",
+                "matrix_power", "pinv", "qr", "solve", "svd"}
 
 -- f(...) must raise an error with the position of this file and exactly
 -- this text; the name in Lua's own "bad argument #1 to '...'" is that of

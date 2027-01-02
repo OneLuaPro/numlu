@@ -121,9 +121,16 @@ The complete rules for the dtype of a result and for NaN are in
 ### Linear algebra and statistics
 
 - **`svd` returns `V`, not NumPy's `Vh`**: `A = U·diag(s)·Vᴴ`. Carried-over
-  `U * s @ Vh` silently computes a wrong result.
-- **`eig` of a real matrix always returns complex128 eigenvalues**, also
-  when all are real; NumPy's result type depends on the values.
+  `U * s @ Vh` silently computes a wrong result; write
+  `linalg.matmul(U * s:expand(1), V:adjoint())`.
+- **`svd` gives the economy form**; NumPy's default is the full one, here
+  `{full = true}`. `{vectors = false}` is `compute_uv=False`.
+- **`eig` of a real matrix always returns complex128 eigenvalues** and
+  eigenvectors, also when all are real; NumPy's result type depends on the
+  values.
+- **`eig` and `eigh` return `w, V`**, as NumPy does. There is no `eigvals`
+  and no `eigvalsh`, but the option `{vectors = false}`. `eigh` reads the
+  lower triangle, with `{upper = true}` the upper (`UPLO="U"`).
 - **`numlu.blas` never copies and never converts**: `scipy.linalg.blas`
   copies an array that does not fit, and then writes into the copy;
   `numlu.blas` raises an error that says what to do. Its functions have no
@@ -150,11 +157,12 @@ The complete rules for the dtype of a result and for NaN are in
   default; `np.linalg.lstsq` takes max(m, n) times 2.2e-16.
 - **`pinv` cuts singular values below eps · max(m, n) times the largest**
   (NumPy: 1e-15 times the largest).
-- **`solve`, `inv`, `det`, `pinv`, `lstsq`, `lu`, `qr` and `cholesky` look for
-  NaN and infinity** first and return `nil` and a message such as
-  `input A contains NaN at (2, 3)`; NumPy computes
-  on and returns NaN or nonsense. `{check_finite = false}` switches the
-  check off, as in SciPy, and `{overwrite = true}` is its `overwrite_a`.
+- **The functions of `numlu.linalg` that solve or decompose look for NaN and
+  infinity** first and return `nil` and a message such as
+  `input A contains NaN at (2, 3)`; NumPy raises an error in `eig` and
+  otherwise computes on and returns NaN or nonsense. `{check_finite = false}`
+  switches the check off, as in SciPy (not in `eig`), and
+  `{overwrite = true}` is its `overwrite_a`.
 - **`lstsq` returns a number as the sum of squares** if `b` is a vector, and
   `nil` where NumPy returns an empty array (rank below n, or no more rows
   than columns). The order is the same: `x, res, rank, s`.
@@ -401,6 +409,17 @@ matrices</td>
 <td><code>numlu.linalg.lu(A)</code></td></tr>
 <tr><td><code>np.linalg.qr(a, mode="complete")</code></td>
 <td><code>numlu.linalg.qr(A, {full = true})</code></td></tr>
+<tr><td><code>np.linalg.svd(a, full_matrices=False)</code>,
+<code>np.linalg.svd(a)</code></td>
+<td><code>numlu.linalg.svd(A)</code>,
+<code>numlu.linalg.svd(A, {full = true})</code>, with <code>V</code> in place
+of <code>Vh</code></td></tr>
+<tr><td><code>np.linalg.svdvals(a)</code></td>
+<td><code>numlu.linalg.svd(A, {vectors = false})</code></td></tr>
+<tr><td><code>np.linalg.eigvals(a)</code>,
+<code>np.linalg.eigvalsh(a)</code></td>
+<td><code>numlu.linalg.eig(A, {vectors = false})</code>,
+<code>numlu.linalg.eigh(A, {vectors = false})</code></td></tr>
 <tr><td><code>scipy.linalg.lu_factor(a)</code>,
 <code>lu_solve((lu, piv), b)</code></td>
 <td><code>numlu.lapack.getrf(A)</code>,

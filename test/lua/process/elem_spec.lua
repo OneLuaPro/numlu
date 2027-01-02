@@ -14,11 +14,12 @@
 -- sel-index), references of numlu.blas (blas_spec.lua, task
 -- blas-routines), both of numlu.lapack (lapack_spec.lua, tasks
 -- lapack-solve, lapack-eig and lapack-svd-qr) and of numlu.linalg
--- (linalg_spec.lua, solve_spec.lua and factor_spec.lua, tasks
--- linalg-products, linalg-solve and linalg-factor). Runs against the test copy of
--- the module, which counts references and makes allocations fail, in a
--- process of its own. The expected dtypes are the rows of the API catalog,
--- section 21, the expected values what Lua and lcomplex compute.
+-- (linalg_spec.lua, solve_spec.lua, factor_spec.lua and eigen_spec.lua,
+-- tasks linalg-products, linalg-solve, linalg-factor and linalg-eig-svd).
+-- Runs against the test copy of the module, which counts references and
+-- makes allocations fail, in a process of its own. The expected dtypes are
+-- the rows of the API catalog, section 21, the expected values what Lua and
+-- lcomplex compute.
 
 require "nlspec"
 local numlu = require "numlu"
@@ -1278,6 +1279,29 @@ describe("numlu.linalg", function()
               {"qr", {z33, new("3x2", "complex128"), work, work, work},
                C(":", {1, 2}), {full = true}},
               {"cholesky", {f33}, E}, {"cholesky", {z33}, C, {upper = true}},
+              -- svd: the copy, VT and the workspace; eig: the copy, for
+              -- float64 what geev returns, and the workspace; eigh computes
+              -- in V, without vectors in a copy
+              {"svd", {f33, f3, f33, work, work, work}, E},
+              {"svd", {z33, f3, z33, work, work}, C, OVER},
+              {"svd", {f3, work}, A, {vectors = false, overwrite = true}},
+              {"svd", {f3, work, work}, A:transpose(),
+               {vectors = false, full = true, overwrite = true}},
+              {"svd", {new("3x2", "float64"), new("2", "float64"),
+                       new("2x2", "float64"), work, work, work},
+               A(":", {1, 2})},
+              {"svd", {new("2x2", "float64"), new("2", "float64"), f33,
+                       work, work, work}, A({1, 2}, ":"), {full = true}},
+              {"eig", {z3, z33, work, work, work}, A},
+              {"eig", {z3, z33, work, work}, A, OVER},
+              {"eig", {z3, z33, work, work}, C},
+              {"eig", {z3, work}, C, {vectors = false, overwrite = true}},
+              {"eig", {z3, work, work, work}, E,
+               {vectors = false, overwrite = true}},
+              {"eigh", {f3, f33, work}, E},
+              {"eigh", {f3, z33, work}, C, OVER},
+              {"eigh", {f3, work, work}, A, {vectors = false}},
+              {"eigh", {f3, work}, C, {vectors = false, overwrite = true}},
               -- with errors in the data, before the last workspace
               {"solve", {f33, work, work}, O, A},
               {"solve", {f3, work, work}, N, x},
@@ -1289,7 +1313,13 @@ describe("numlu.linalg", function()
               {"lu", {f33, f33, f33, work, work}, O},
               {"lu", {f33, f33, f33, work, work}, N},
               {"qr", {f33, f33, work}, N}, {"cholesky", {f33}, O},
-              {"cholesky", {f33}, N}}
+              {"cholesky", {f33}, N},
+              {"svd", {f33, f3, f33, work}, N},
+              {"svd", {f33, f3, f33, work, work, work}, N,
+               {check_finite = false}},
+              {"eig", {z3, z33, work, work, work}, N},
+              {"eigh", {f3, f33}, N},
+              {"eigh", {f3, work}, N, {vectors = false}}}
    end
 
    it("gives its references and its copies back", function()

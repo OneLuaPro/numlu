@@ -864,6 +864,21 @@ def linalg_files(out):
                  np.asfortranarray(r))
 
 
+def eliminate(a, b):
+    """The solution of a x = b and the determinant of a."""
+    a, b, n, det = a.copy(), b.copy(), len(a), 1
+    for k in range(n):
+        p = k + np.argmax(np.abs(a[k:, k]))
+        if p != k:
+            a[[k, p]], b[[k, p]], det = a[[p, k]], b[[p, k]], -det
+        det = det * a[k, k]
+        b[k], a[k] = b[k] / a[k, k], a[k] / a[k, k]
+        for i in range(n):
+            if i != k:
+                b[i], a[i] = b[i] - a[i, k] * b[k], a[i] - a[i, k] * a[k]
+    return b, det
+
+
 def solve_files(out):
     """Linear systems (task linalg-solve, solve_spec.lua), per kind (float,
     complex): square (12 x 12) and sides (12 x 3) with the solution square_x,
@@ -875,20 +890,6 @@ def solve_files(out):
     compared with NumPy's results here."""
     d = os.path.join(out, "linalg")
     rng = np.random.Generator(np.random.PCG64(298))
-
-    def eliminate(a, b):
-        """The solution of a x = b and the determinant of a."""
-        a, b, n, det = a.copy(), b.copy(), len(a), 1
-        for k in range(n):
-            p = k + np.argmax(np.abs(a[k:, k]))
-            if p != k:
-                a[[k, p]], b[[k, p]], det = a[[p, k]], b[[p, k]], -det
-            det = det * a[k, k]
-            b[k], a[k] = b[k] / a[k, k], a[k] / a[k, k]
-            for i in range(n):
-                if i != k:
-                    b[i], a[i] = b[i] - a[i, k] * b[k], a[i] - a[i, k] * a[k]
-        return b, det
 
     for name, dtype, wide in (("float", np.float64, np.longdouble),
                               ("complex", np.complex128, np.clongdouble)):
@@ -975,10 +976,73 @@ def factor_files(out):
                  np.asfortranarray(r))
 
 
+def eigenpairs(a, near):
+    """The eigenvalues of the long double matrix a next to those in near and
+    the eigenvectors, columns of length 1 whose largest element is real and
+    positive. By inverse iteration in long double. Only three decimals of
+    near are used, so the result does not depend on the library it is from,
+    and always the same number of steps is taken."""
+    n, values, vectors = len(a), [], []
+    size = np.max(np.abs(a))
+    for start in near:
+        w, v = np.round(start, 3).astype(a.dtype), np.ones((n, 1), a.dtype)
+        for _ in range(12):
+            if np.max(np.abs(np.matmul(a, v) - w * v)) < 1e-17 * size:
+                break
+            y = eliminate(a - w * np.eye(n, dtype=a.dtype), v)[0]
+            length = np.sum(y.real**2 + y.imag**2)
+            w = w + np.sum(y.conj() * v) / length
+            v = y / np.sqrt(length)
+        assert np.max(np.abs(np.matmul(a, v) - w * v)) < 1e-16 * size
+        size_v = np.sort(np.abs(v[:, 0]))
+        assert size_v[-1] > 1.0001 * size_v[-2]
+        big = v[np.argmax(np.abs(v[:, 0])), 0]
+        values.append(w)
+        vectors.append(v[:, 0] * (np.abs(big) / big))
+    return np.array(values), np.array(vectors).T
+
+
+def eigen_files(out):
+    """Eigenvalues and singular values (task linalg-eig-svd, eigen_spec.lua)
+    of the matrices square and tall of solve_files, per kind: square_w and
+    square_v with square v = v diag(w), complex128, by the real part and then
+    the imaginary part; tall_s, tall_left and tall_right with tall = left
+    diag(s) right^H, from the eigenvalues of tall^H tall, and the largest
+    element of every column of right is positive. Computed in long double and
+    compared with NumPy's results here."""
+    d = os.path.join(out, "linalg")
+    for name, dtype, wide in (("float", np.float64, np.longdouble),
+                              ("complex", np.complex128, np.clongdouble)):
+        a, t = (np.load(os.path.join(d, "%s_%s.npy" % (name, part)))
+                for part in ("square", "tall"))
+        theirs = np.linalg.eigvals(a)
+        theirs = theirs[np.lexsort((theirs.imag, np.round(theirs.real, 6)))]
+        w, v = eigenpairs(a.astype(np.clongdouble), theirs)
+        assert np.allclose(w, theirs, 1e-10, 1e-12)
+        tw = t.astype(wide)
+        u, s, vh = np.linalg.svd(t, full_matrices=False)
+        squares, right = eigenpairs(np.matmul(tw.conj().T, tw), s * s)
+        root = np.sqrt(squares.real)
+        left = np.matmul(tw, right) / root
+        assert np.allclose(root, s, 1e-10, 1e-12)
+        assert np.allclose(left * root @ right.conj().T, t, 1e-10, 1e-12)
+        turn = np.sum(u.conj() * left, axis=0)
+        assert np.allclose(u * turn, left, 1e-10, 1e-12)
+        assert np.allclose(vh.conj().T * turn, right, 1e-10, 1e-12)
+        parts = {"square_w": w.astype(np.complex128),
+                 "square_v": v.astype(np.complex128),
+                 "tall_s": root.astype(np.float64),
+                 "tall_left": left.astype(dtype),
+                 "tall_right": right.astype(dtype)}
+        for part, r in parts.items():
+            save(os.path.join(d, "%s_%s.npy" % (name, part)),
+                 np.asfortranarray(r))
+
+
 GROUPS = [npy_files, create_files, compare_files, arith_files, own_files,
           vml_files, vmlz_files, mask_files, reduce_files, minmax_files,
           omit_files, sort_files, select_files, linalg_files,
-          solve_files, factor_files]
+          solve_files, factor_files, eigen_files]
 
 
 # ----------------------------------------------------------------------

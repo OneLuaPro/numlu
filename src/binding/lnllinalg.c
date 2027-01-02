@@ -9,9 +9,10 @@
 ** lnllinalg.c - the submodule numlu.linalg: the products matmul, dot, vdot,
 ** outer, cross and trace (task linalg-products), solve, lstsq, inv, pinv,
 ** det and matrix_power (task linalg-solve), lu, qr and cholesky (task
-** linalg-factor; design sections 4, 5, 10 and 13, #22, #28, #29, #30, #58,
-** #68, #93, #94, #104, #110, #115, #123, #141, #149, #157, #164, #223,
-** #234, #291, #296, #297, #298, #299; G59, G121, G126, G127, G128, G129).
+** linalg-factor), svd, eig and eigh (task linalg-eig-svd; design sections
+** 4, 5, 10 and 13, #22, #28, #29, #30, #58, #60, #68, #93, #94, #104, #110,
+** #115, #123, #141, #149, #157, #164, #223, #234, #291, #296, #297, #298,
+** #299, #300; G59, G121, G126, G127, G128, G129, G130).
 ** The other functions come with their tasks (PLAN.md, phase 3).
 **
 ** Every function runs in this order: the checks, the new arrays, then the
@@ -27,8 +28,9 @@ numlu.linalg: convenient linear algebra.
 
 Loaded with `require "numlu"` (field `numlu.linalg`) or
 `require "numlu.linalg"`; both give the same table. Working today are the
-products, `solve`, `lstsq`, `inv`, `pinv`, `det`, `matrix_power`, `lu`, `qr`
-and `cholesky`; `eig`, `svd`, `norm` and the others are still to come.
+products, `solve`, `lstsq`, `inv`, `pinv`, `det`, `matrix_power`, `lu`, `qr`,
+`cholesky`, `svd`, `eig` and `eigh`; `norm`, `cond` and `rank` are still to
+come.
 
 The functions return new arrays and leave their arguments as they are. They
 take arrays of every memory layout, views too. An array whose elements BLAS
@@ -52,11 +54,12 @@ matrix. Wrap the call in `assert` to stop there:
 
 **NaN and infinity** go through the products as IEEE 754 says: a NaN in `A`
 is in every element of the result that `A` contributes to, also where it
-meets a 0. `solve`, `lstsq`, `inv`, `pinv`, `det`, `lu`, `qr` and `cholesky`
+meets a 0. The functions that solve or decompose, from `solve` to `eigh`,
 look for them before they compute and return `nil` and a message such as
 `input contains NaN at (2, 3)`, the first place in column order;
 `{check_finite = false}` leaves that out and gives what LAPACK makes of
-them: NaN, an error or, for an infinity, even numbers that look right.
+them: NaN, an error or, for an infinity, even numbers that look right. Only
+`eig` has no such option.
 @module numlu.linalg
 */
 
@@ -573,21 +576,22 @@ static int l_trace(lua_State *L) {
 }
 
 /* ---- Functions on LAPACK ------------------------------------------------
-** solve, lstsq, inv, pinv, det, matrix_power, lu, qr and cholesky: they
-** have options, check their arguments for NaN and infinity (not
-** matrix_power with n >= 0) and return nil, a message and info where the
-** data give no result. Each one
-** creates its results, holds the arguments and then works on matrices of
-** its own, which LAPACK may overwrite; nothing up to lnl_callDrop raises an
-** error (G31). failed() says afterwards what went wrong. */
+** solve, lstsq, inv, pinv, det, matrix_power, lu, qr, cholesky, svd, eig
+** and eigh: they have options, check their arguments for NaN and infinity
+** (not matrix_power with n >= 0) and return nil, a message and info where
+** the data give no result. Each one creates its results, holds the
+** arguments and then works on matrices of its own, which LAPACK may
+** overwrite; nothing up to lnl_callDrop raises an error (G31). failed()
+** says afterwards what went wrong. */
 
 /* The options; a list is what a function allows */
 typedef struct Options {
   int unchecked;                /* {check_finite = false} */
   int overwrite;                /* {overwrite = true}: A may be used as the
                                    matrix that LAPACK overwrites */
-  int full;                     /* {full = true} of qr */
-  int upper;                    /* {upper = true} of cholesky */
+  int full;                     /* {full = true} of qr and svd */
+  int upper;                    /* {upper = true} of cholesky and eigh */
+  int vectors;                  /* not {vectors = false} */
   double rcond;                 /* -1 if it is not given */
 } Options;
 
@@ -618,7 +622,26 @@ static const lnl_Option upperOptions[] = {
   {"upper", LNL_OPT_BOOLEAN, NULL},
   {NULL, 0, NULL}
 };
-#define MOST_OPTIONS 3          /* in one of the lists */
+static const lnl_Option svdOptions[] = {
+  {"check_finite", LNL_OPT_BOOLEAN, NULL},
+  {"full", LNL_OPT_BOOLEAN, NULL},
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {"vectors", LNL_OPT_BOOLEAN, NULL},
+  {NULL, 0, NULL}
+};
+static const lnl_Option eigOptions[] = {        /* check_finite: l_eig */
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {"vectors", LNL_OPT_BOOLEAN, NULL},
+  {NULL, 0, NULL}
+};
+static const lnl_Option eighOptions[] = {
+  {"check_finite", LNL_OPT_BOOLEAN, NULL},
+  {"overwrite", LNL_OPT_BOOLEAN, NULL},
+  {"upper", LNL_OPT_BOOLEAN, NULL},
+  {"vectors", LNL_OPT_BOOLEAN, NULL},
+  {NULL, 0, NULL}
+};
+#define MOST_OPTIONS 4          /* in one of the lists */
 
 /* The value of the option name among those read with list, or NULL if it is
    not given or not in the list */
@@ -643,13 +666,14 @@ static int flag(const lnl_Option *list, const lnl_OptValue *v,
    machine precision (#295). */
 static void readOptions(lua_State *L, int arg, const char *fname,
                         const lnl_Option *list, Options *o) {
-  lnl_OptValue v[MOST_OPTIONS] = {{0}, {0}, {0}};
+  lnl_OptValue v[MOST_OPTIONS] = {{0}, {0}, {0}, {0}};
   const lnl_OptValue *rcond;
   lnl_checkOptions(L, arg, fname, list, v);
   o->unchecked = !flag(list, v, "check_finite", 1);
   o->overwrite = flag(list, v, "overwrite", 0);
   o->full = flag(list, v, "full", 0);
   o->upper = flag(list, v, "upper", 0);
+  o->vectors = flag(list, v, "vectors", 1);
   rcond = given(list, v, "rcond");
   o->rcond = rcond != NULL ? rcond->n : -1.0;
   if (rcond != NULL && !(rcond->n >= 0.0 && rcond->n < 1.0))
@@ -751,6 +775,7 @@ static int failed(lnl_Call *call, const Outcome *e, int top,
 #define NOSVD "the singular values did not converge (info = %I)"
 #define INDEFINITE "not positive definite: the leading minor of order %I " \
   "is not positive"
+#define NOEIG "the eigenvalues did not converge (info = %I)"
 
 /* to := from, with the check for NaN and infinity. Returns NL_OK or
    NL_ENOTFINITE. */
@@ -1766,6 +1791,342 @@ static int l_cholesky(lua_State *L) {
   return count > 0 ? count : 1;
 }
 
+/* ---- svd ---------------------------------------------------------------- */
+
+/* r := a^H, both new matrices of the same dtype */
+static int adjointInto(const nl_Array *r, const nl_Array *a) {
+  const int64_t *s = nl_arrayStrides(a);
+  const int64_t turned[2] = {s[1], s[0]};
+  nl_ArrayStore t;
+  const nl_Array *const in[1] = {&t.a};
+  nl_ConvCtx none = {NULL};
+  nl_Iter it;
+  int rc = nl_arrayView(&t.a, a->buffer, a->offset, a->dtype, 2,
+                        nl_arrayShape(r), turned, 0);
+  if (rc != NL_OK)
+    return rc;
+  rc = nl_iterInit(&it, r, 1, in, 0, NULL);     /* r is new: no copies */
+  if (rc == NL_OK) {
+    nl_iterRuns(&it, nl_kernConj[r->dtype] != NULL ? nl_kernConj[r->dtype]
+                : nl_kernConvert[r->dtype][r->dtype], &none);
+    nl_iterFree(&it);
+  }
+  nl_arrayRelease(&t.a);
+  return rc;
+}
+
+/***
+Singular value decomposition: `A = U diag(s) Vᴴ` with orthonormal columns in
+`U` and `V` and the singular values `s`, which are not negative and descend.
+For an m × n matrix and k = min(m, n), `U` is m × k, `s` has k elements and
+`V` is n × k. With `{full = true}` `U` is m × m and `V` n × n; the further
+columns complete the bases. `U * s:expand(1)` multiplies the columns of `U`
+by the singular values (not with `full` if m > n).
+
+**The third result is `V`**, whose columns are the right singular vectors, as
+in MATLAB. NumPy and LAPACK return `Vᴴ`; that is `V:adjoint()`.
+
+The singular values tell how `A` acts: the largest is the most that `A`
+stretches a vector, the number of those that are not close to 0 is the rank,
+and the largest divided by the smallest is the condition number. With
+`{vectors = false}` the function returns only them, in about half the time.
+
+Each pair of columns `U(":", j)` and `V(":", j)` is determined only up to a
+common sign, or for complex128 a common factor of magnitude 1; the function
+gives those of LAPACK.
+LAPACK: `dgesdd`, `zgesdd` · NumPy: `np.linalg.svd(a, full_matrices=False)`
+(the full form is its default), `np.linalg.svdvals(a)` · MATLAB:
+`[U, S, V] = svd(A, "econ")`, without `"econ"` the full form
+@function svd
+@param A a matrix (`numlu.array`)
+@tparam[opt] table opts `full = true` gives the square `U` and `V`;
+`vectors = false` gives only `s`, also with `full`; `check_finite` and
+`overwrite` as in `solve`
+@return `U`, a new array, float64 or complex128; with `vectors = false`
+`s`; or `nil`
+@return `s`, a new float64 vector. If the first result is `nil`, a message
+@return `V`, a new array of the dtype of `U`. If the first result is `nil`,
+LAPACK's `info`, or nothing if there is a NaN or an infinity
+@raise an `error()` for an array that is no matrix, one without elements, a
+storage type and wrong options
+@usage local linalg = numlu.linalg
+local A = numlu.array{{2, 0}, {0, -3}, {0, 0}}
+local U, s, V = assert(linalg.svd(A))
+print(s)
+--> numlu.array<float64>(2)
+-->   3.0  2.0
+print(numlu.allclose(linalg.matmul(U * s:expand(1), V:adjoint()), A))
+--> true
+print(linalg.svd(A, {vectors = false}))
+--> numlu.array<float64>(2)
+-->   3.0  2.0
+*/
+static int l_svd(lua_State *L) {
+  static const char fname[] = "numlu.linalg.svd";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *s, *u = NULL, *v = NULL;
+  nl_ArrayStore held, copy, vt;
+  nl_Array *const ops[1] = {&held.a};
+  int64_t m, n, k, shape[2];
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, svdOptions, &o);
+  checkMatrix(L, fname, a, NULL);
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  m = nl_arrayShape(a)[0];
+  n = nl_arrayShape(a)[1];
+  k = m < n ? m : n;
+  top = lua_gettop(L);
+  if (o.vectors) {
+    shape[0] = m;
+    shape[1] = o.full ? m : k;
+    u = lnl_newArray(&call, dtype, 2, shape, 0);
+  }
+  s = lnl_newArray(&call, NL_FLOAT64, 1, &k, 0);
+  if (o.vectors) {
+    shape[0] = n;
+    shape[1] = o.full ? n : k;
+    v = lnl_newArray(&call, dtype, 2, shape, 0);
+  }
+  copy.a.buffer = vt.a.buffer = NULL;
+  lnl_callHold(&call, 1, &arg, ops);
+  e.rc = loadMatrix(&call, &o, ops[0], dtype, &copy.a, &a, &e.bad);
+  if (e.rc == NL_OK && o.vectors) {
+    shape[0] = shape[1];
+    shape[1] = n;
+    e.rc = nl_arrayNew(&vt.a, dtype, 2, shape, 0, &call.lowMemory);
+  }
+  if (e.rc == NL_OK)
+    e.rc = be_gesdd(!o.vectors ? BE_NOVECTORS : o.full ? BE_ALLVECTORS
+                    : BE_ECONOMY, a, s, u, o.vectors ? &vt.a : NULL,
+                    &call.lowMemory, &e.info);
+  if (e.rc == NL_OK && e.info == 0 && o.vectors)
+    e.rc = adjointInto(v, &vt.a);
+  drop(&copy.a);
+  drop(&vt.a);
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype, "gesdd", NOSVD);
+  return count > 0 ? count : o.vectors ? 3 : 1;
+}
+
+/* ---- eig, eigh ---------------------------------------------------------- */
+
+/* Writes the eigenvalues of a float64 matrix into w and, if v is not NULL,
+   its eigenvectors into v, both complex128 and new. real has n rows in
+   column order: the real parts of the eigenvalues, the imaginary parts and
+   then the columns of geev, where the two of a conjugate pair hold the real
+   and the imaginary part of the first vector. */
+static void fromReal(const nl_Array *real, const nl_Array *w,
+                     const nl_Array *v) {
+  const int64_t n = nl_arrayShape(w)[0];
+  const double *re = (const double *)(const void *)nl_arrayData(real);
+  const double *im = re + n, *from = im + n;
+  nl_Complex *value = (nl_Complex *)(void *)nl_arrayData(w), *to;
+  int64_t i, j;
+  for (j = 0; j < n; j++)
+    value[j] = nl_complex(re[j], im[j]);
+  if (v == NULL)
+    return;
+  to = (nl_Complex *)(void *)nl_arrayData(v);
+  for (j = 0; j < n; j++, from += n, to += n) {
+    if (im[j] == 0.0 || j + 1 == n)
+      for (i = 0; i < n; i++)
+        to[i] = nl_complex(from[i], 0.0);
+    else {
+      for (i = 0; i < n; i++) {
+        to[i] = nl_complex(from[i], from[n + i]);
+        to[n + i] = nl_complex(from[i], -from[n + i]);
+      }
+      j++;                      /* both of the pair are done */
+      from += n;
+      to += n;
+    }
+  }
+}
+
+/* geev for the float64 matrix a, which it overwrites: w and v (may be NULL)
+   as in fromReal */
+static void eigReal(lnl_Call *call, const nl_Array *a, const nl_Array *w,
+                    const nl_Array *v, Outcome *e) {
+  const int64_t n = nl_arrayShape(a)[0];
+  const int64_t shape[2] = {n, v != NULL ? n + 2 : 2};
+  nl_ArrayStore real, wr, wi, vr;
+  wr.a.buffer = wi.a.buffer = vr.a.buffer = NULL;
+  e->rc = nl_arrayNew(&real.a, NL_FLOAT64, 2, shape, 0, &call->lowMemory);
+  if (e->rc == NL_OK)
+    e->rc = part(&wr.a, &real.a, 1, 0, n, 0, 1);
+  if (e->rc == NL_OK)
+    e->rc = part(&wi.a, &real.a, 1, 0, n, 1, 1);
+  if (e->rc == NL_OK && v != NULL)
+    e->rc = part(&vr.a, &real.a, 2, 0, n, 2, n);
+  if (e->rc == NL_OK)
+    e->rc = be_geev(a, &wr.a, &wi.a, NULL, v != NULL ? &vr.a : NULL,
+                    &call->lowMemory, &e->info, &e->bad);
+  if (e->rc == NL_OK && e->info == 0)
+    fromReal(&real.a, w, v);
+  drop(&wr.a);
+  drop(&wi.a);
+  drop(&vr.a);
+  drop(&real.a);
+}
+
+/***
+Eigenvalues and eigenvectors of a square matrix: `A V = V diag(w)`.
+The column `V(":", j)` belongs to `w[j]`, `A v = w[j] v`, and has the length
+1. Its largest element is real; for a float64 matrix the sign is open.
+
+**Both results are complex128, always**, also for a float64 matrix whose
+eigenvalues are all real: the dtype of a result never depends on the values.
+`w:real()` is the real part, and `w:imag():ne(0):any()` tells whether there is
+another one. The eigenvalues come in no particular order, but of a float64
+matrix the two of a conjugate pair stand together, the one with the positive
+imaginary part first. The eigenvectors can depend on each other, if an
+eigenvalue occurs several times: `V` is then singular or nearly so.
+
+For a symmetric or Hermitian matrix take `eigh`, which is several times
+faster, returns real eigenvalues in ascending order and orthonormal
+eigenvectors.
+
+`A` is always checked for NaN and infinity, and there is no option
+`check_finite`, because the `geev` of oneMKL crashes or destroys memory with
+them.
+LAPACK: `dgeev`, `zgeev` · NumPy: `np.linalg.eig(a)` (float64 results if all
+eigenvalues are real), `np.linalg.eigvals(a)` · MATLAB: `[V, D] = eig(A)`
+@function eig
+@param A a square matrix (`numlu.array`)
+@tparam[opt] table opts `vectors = false` gives only `w`, in less time;
+`overwrite` as in `solve`
+@return the eigenvalues `w`, a new complex128 vector; or `nil`
+@return the eigenvectors `V`, a new complex128 matrix, nothing with
+`vectors = false`. If `w` is `nil`, a message
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array that is no square matrix, one without
+elements, a storage type and wrong options
+@usage local linalg = numlu.linalg
+local A = numlu.array{{0, 1}, {-4, 0}}
+local w, V = assert(linalg.eig(A))
+print(w)
+--> numlu.array<complex128>(2)
+-->   0.0+2.0i  0.0-2.0i
+print(numlu.allclose(linalg.matmul(A, V), V * w:expand(1)))    --> true
+print(linalg.eig(numlu.array{{1, 2}, {numlu.nan, 3}}))
+--> nil  input contains NaN at (2, 1)
+*/
+static int l_eig(lua_State *L) {
+  static const char fname[] = "numlu.linalg.eig";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *w, *v = NULL;
+  nl_ArrayStore held, copy;
+  nl_Array *const ops[1] = {&held.a};
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, eigOptions, &o);
+  checkMatrix(L, fname, a, "");
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  o.unchecked = 1;              /* the copy: be_geev always checks (M5) */
+  top = lua_gettop(L);
+  w = lnl_newArray(&call, NL_COMPLEX128, 1, nl_arrayShape(a), 0);
+  if (o.vectors)
+    v = lnl_newArray(&call, NL_COMPLEX128, 2, nl_arrayShape(a), 0);
+  copy.a.buffer = NULL;
+  lnl_callHold(&call, 1, &arg, ops);
+  e.rc = loadMatrix(&call, &o, ops[0], dtype, &copy.a, &a, &e.bad);
+  if (e.rc == NL_OK && dtype == NL_FLOAT64)
+    eigReal(&call, a, w, v, &e);
+  else if (e.rc == NL_OK)
+    e.rc = be_geev(a, w, NULL, NULL, v, &call.lowMemory, &e.info, &e.bad);
+  drop(&copy.a);
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype, "geev", NOEIG);
+  return count > 0 ? count : o.vectors ? 2 : 1;
+}
+
+/***
+Eigenvalues and eigenvectors of a symmetric or Hermitian matrix:
+`A = V diag(w) Vᴴ` with orthonormal columns in `V` and real eigenvalues `w`,
+which ascend.
+The column `V(":", j)` belongs to `w[j]`. The last one belongs to the largest
+eigenvalue; `w:flip()` and `V:flip(2)` are views in descending order.
+
+Only one triangle of `A` is read, the lower one or, with `{upper = true}`,
+the upper one; the other is taken as its mirror image, without a check. The
+same holds for an imaginary part on the diagonal, which counts as 0. NaN and
+infinity are looked for in the whole matrix. For a matrix that is not
+symmetric the function computes the eigenvalues of another matrix; that one
+needs `eig`.
+
+Each column of `V` is determined only up to its sign, or for complex128 a
+factor of magnitude 1; the function gives those of LAPACK. `numlu.lapack` has
+the same computation as `syevd` and `heevd`, whose default is the upper
+triangle.
+LAPACK: `dsyevd`, `zheevd` · NumPy: `np.linalg.eigh(a)`, with
+`UPLO="U"` for the upper triangle, `np.linalg.eigvalsh(a)` · MATLAB:
+`[V, D] = eig(A)`, which looks whether `A` is symmetric
+@function eigh
+@param A a square matrix (`numlu.array`)
+@tparam[opt] table opts `upper = true` reads the upper triangle;
+`vectors = false` gives only `w`, in less time; `check_finite` and
+`overwrite` as in `solve`; the eigenvectors are computed in the new array, so
+`overwrite` saves memory only with `vectors = false`
+@return the eigenvalues `w`, a new float64 vector; or `nil`
+@return the eigenvectors `V`, a new matrix, float64 or complex128, nothing
+with `vectors = false`. If `w` is `nil`, a message
+@treturn integer with `nil`: LAPACK's `info`; missing if there is a NaN or
+an infinity
+@raise an `error()` for an array that is no square matrix, one without
+elements, a storage type and wrong options
+@usage local linalg = numlu.linalg
+local A = numlu.array{{2, 1}, {1, 2}}
+local w, V = assert(linalg.eigh(A))
+print(numlu.allclose(w, numlu.array{1, 3}))              --> true
+print(numlu.allclose(linalg.matmul(V * w:expand(1), V:adjoint()), A))
+--> true
+*/
+static int l_eigh(lua_State *L) {
+  static const char fname[] = "numlu.linalg.eigh";
+  static const int arg = 1;
+  lnl_Call call;
+  Options o;
+  Outcome e = {NL_OK, 0, NULL, {0, 0, 0.0}};
+  const nl_Array *a, *w, *v = NULL;
+  nl_ArrayStore held, copy;
+  nl_Array *const ops[1] = {&held.a};
+  int top, count, dtype;
+  lnl_callBegin(L, &call, fname);
+  a = lnl_checkArray(L, 1, fname);
+  readOptions(L, 2, fname, eighOptions, &o);
+  checkMatrix(L, fname, a, "");
+  dtype = computing(L, fname, a, NL_FLOAT64);
+  top = lua_gettop(L);
+  w = lnl_newArray(&call, NL_FLOAT64, 1, nl_arrayShape(a), 0);
+  if (o.vectors)
+    v = lnl_newArray(&call, dtype, 2, nl_arrayShape(a), 0);
+  copy.a.buffer = NULL;
+  lnl_callHold(&call, 1, &arg, ops);
+  if (o.vectors) {              /* LAPACK puts them in the matrix */
+    a = v;
+    e.rc = load(&call, &o, v, ops[0], &e.bad);
+  } else
+    e.rc = loadMatrix(&call, &o, ops[0], dtype, &copy.a, &a, &e.bad);
+  if (e.rc == NL_OK)
+    e.rc = be_syevd(o.upper ? BE_UPPER : BE_LOWER, o.vectors, a, w,
+                    &call.lowMemory, &e.info);
+  drop(&copy.a);
+  lnl_callDrop(&call);
+  count = failed(&call, &e, top, &o, dtype,
+                 dtype == NL_COMPLEX128 ? "heevd" : "syevd", NOEIG);
+  return count > 0 ? count : o.vectors ? 2 : 1;
+}
+
 /* ---- The submodule ------------------------------------------------------ */
 
 const luaL_Reg lnl_linalgFuncs[] = {
@@ -1773,6 +2134,8 @@ const luaL_Reg lnl_linalgFuncs[] = {
   {"cross", l_cross},
   {"det", l_det},
   {"dot", l_dot},
+  {"eig", l_eig},
+  {"eigh", l_eigh},
   {"inv", l_inv},
   {"lstsq", l_lstsq},
   {"lu", l_lu},
@@ -1782,6 +2145,7 @@ const luaL_Reg lnl_linalgFuncs[] = {
   {"pinv", l_pinv},
   {"qr", l_qr},
   {"solve", l_solve},
+  {"svd", l_svd},
   {"trace", l_trace},
   {"vdot", l_vdot},
   {NULL, NULL}
